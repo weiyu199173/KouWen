@@ -155,25 +155,42 @@ class PinnedActionEvidence:
         from .session_seed import SessionSeed
         from .first_decision import trial_scroll_command
         from .scroll_trial import scroll_trial_source_allowed
+        from .chained_trial import is_c2_trial,direct_trial_source_allowed,c2_command_key,C2_MAX_ACTIONS
         o=seed._owner
         trial=getattr(getattr(getattr(o,"_direct_owner_runtime",None),"selection",None),"c_trial",None)
-        return (type(seed) is SessionSeed and scroll_trial_source_allowed(trial,seed.binding.source)
-                and o is not None and getattr(o,"_kouwen_active_c_seed",None) is seed
+        actual=(type(seed) is SessionSeed and o is not None
+                and getattr(o,"_kouwen_active_c_seed",None) is seed
                 and getattr(o,"_kouwen_active_c_job",None) is o.job and o.job is not None and not o.job.done()
-                and seed._brain.cfg.max_turns==1 and seed._sent and seed.lease.scroll_target_bound
-                and trial_scroll_command(seed.command) and seed.lease.scroll_target_matches(seed.frame,seed.command)
-                and native_clock_required(o) and seed._task_current())
+                and seed._sent and native_clock_required(o) and seed._task_current())
+        if not actual:return False
+        if is_c2_trial(trial):
+            return (direct_trial_source_allowed(trial,seed.binding.source) and seed._c2
+                    and seed._brain.cfg.max_turns==C2_MAX_ACTIONS and seed.lease.c2_target_bound
+                    and seed._c2_action_key is not None and c2_command_key(seed._c2_action_cmd)==seed._c2_action_key)
+        return (scroll_trial_source_allowed(trial,seed.binding.source)
+                and seed._brain.cfg.max_turns==1 and seed.lease.scroll_target_bound
+                and trial_scroll_command(seed.command) and seed.lease.scroll_target_matches(seed.frame,seed.command))
 
     @staticmethod
     def _action(seed):
-        a=seed._action
-        if (a is None or a.verb!="scroll" or a.frame is not seed.frame
-                or a.identity!=seed.binding.frame_identity or a.line!=seed.command.as_written):return None,None
-        acted=[r for r in seed.action_ledger.actions if not r.cleanup]
-        if (len(acted)!=1 or acted[0].cmd_id!=a.cmd_id or acted[0].source!=a.identity
-                or acted[0].verb!="scroll" or acted[0].cancelled or acted[0].conflict
-                or seed.action_ledger.incomplete):return None,None
-        return a,acted[0]
+        from .chained_trial import c2_command_key,C2_MAX_ACTIONS
+        a=seed._action;acted=[r for r in seed.action_ledger.actions if not r.cleanup]
+        if a is None or seed.action_ledger.incomplete or not acted:return None,None
+        if seed._c2:
+            cmd=seed._c2_action_cmd
+            if (cmd is None or c2_command_key(cmd)!=seed._c2_action_key or a.verb!=cmd.verb
+                    or a.line!=cmd.as_written or a.identity.epoch!=seed.binding.frame_identity.epoch
+                    or a.identity.mapping!=seed.binding.frame_identity.mapping or len(acted)>C2_MAX_ACTIONS
+                    or any(r.effect is None or r.native_ok is not True or r.cancelled or r.conflict
+                           for r in acted[:-1])):
+                return None,None
+        elif (a.verb!="scroll" or a.frame is not seed.frame or a.identity!=seed.binding.frame_identity
+                or a.line!=seed.command.as_written or len(acted)!=1):
+            return None,None
+        current=acted[-1]
+        if (current.cmd_id!=a.cmd_id or current.source!=a.identity or current.verb!=a.verb
+                or current.cancelled or current.conflict):return None,None
+        return a,current
 
     @classmethod
     def capture_source(cls,seed):
@@ -181,7 +198,7 @@ class PinnedActionEvidence:
         # immutable ledger record and _remember_action, never from the model.
         try:
             from .native_frame_factory import native_factory,hex64
-            if (not cls._trial(seed) or not seed._first_active or seed._ack is not None
+            if (not cls._trial(seed) or not (seed._first_active or seed._c2) or seed._ack is not None
                     or getattr(seed,"_effect_pin",None) is not None):return None
             a,record=cls._action(seed)
             if a is None or record.native_ok is not None or record.effect is not None:return None

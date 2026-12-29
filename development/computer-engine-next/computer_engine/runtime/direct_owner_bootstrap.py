@@ -12,6 +12,7 @@ from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
     describe_direct_first,reserve_direct_first)
 from .first_decision import FIRST_VERBS,FirstDecisionAttempt
 from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,is_scroll_trial,scroll_trial_source_allowed)
+from .chained_trial import C2_FOCUS_CAPABILITY,is_c2_trial,is_direct_trial,direct_trial_source_allowed
 from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
@@ -34,7 +35,7 @@ class DirectOwnerSelection:
         if (type(self.generation) is not int or not 0<self.generation<2**63
                 or not self.clock_ref or self.clock_ref!=local_clock_ref() or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384):
             raise ValueError("actual direct owner clock and generation required")
-        if self.c_trial is not None and not is_scroll_trial(self.c_trial):
+        if self.c_trial is not None and not is_direct_trial(self.c_trial):
             raise ValueError("unsupported direct C trial")
 
 def selection_from_environment():
@@ -252,13 +253,14 @@ class DirectOwnerBootstrap:
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
-        if is_scroll_trial(self.selection.c_trial):
+        if is_direct_trial(self.selection.c_trial):
             grants={tuple(row) for row in g["allowed"]}
             permitted={("A",None)}
-            if scroll_trial_source_allowed(self.selection.c_trial,header["source"]):permitted.add(("C","new"))
+            if direct_trial_source_allowed(self.selection.c_trial,header["source"]):permitted.add(("C","new"))
             if (not multi or g["screen"]!="selected-display" or g["input"]!="selected-display"
                     or not g.get("target_signature") or g["dsh_configuration"] is not None
                     or "prior_c" in g or not {("A",None)}<=grants<=permitted
+                    or is_c2_trial(self.selection.c_trial) and ("C","new") in grants and C2_FOCUS_CAPABILITY not in self.owner.capabilities
                     or any(t["alias"]!="new" or t["allowed"]!=[["C","new"]]
                            for t in header["targets"])):
                 return None
@@ -286,7 +288,7 @@ class DirectOwnerBootstrap:
             if frame is None:return None
             receipt=f.receipt_for(f.latest_frame)
             if receipt is None or receipt.target_signature!=g.get("target_signature"):return None
-            if is_scroll_trial(self.selection.c_trial):
+            if is_direct_trial(self.selection.c_trial):
                 from .verified_readback import native_clock_required
                 if (receipt.source_kind!="x11_sync" or not native_clock_required(self.owner)
                         or self.owner.platform!="linux" or self.owner.mode!="drive"
@@ -309,7 +311,9 @@ class DirectOwnerBootstrap:
                     f=native_factory(self.owner)
                     p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS,
                         allow_scroll_target=(is_scroll_trial(self.selection.c_trial) and multi
-                            and scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}))
+                            and scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}),
+                        allow_c2_target=(is_c2_trial(self.selection.c_trial) and multi
+                            and direct_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}))
                     if p.lease is None:raise ValueError("actual current native frame lease unavailable")
                 verbs=frozenset()
                 if any(row[0]=="C" for row in g["allowed"]):

@@ -140,6 +140,8 @@ class StandaloneIntegration(unittest.TestCase):
             self.assertEqual(kw["drive_selected"],driving)
             self.assertEqual(kw["direct_review"]["input"],self.config.input)
             if driving:self.assertEqual(kw["direct_selection"].c_trial,self.c_trial)
+            from desktop.assistant.native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+            self.assertEqual(kw["direct_review"].get("c2_focus") is True,self.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION)
             reader=asyncio.StreamReader();writer=AOnlyWriter(reader);pipe=NativePipeOwner(reader,writer)
             await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],
                 drive_selected=kw["drive_selected"],direct_review=kw["direct_review"],display=kw["display"])
@@ -840,6 +842,16 @@ class StandaloneVoiceC1Integration(unittest.TestCase):
             self.assertFalse(self.processes[0].stopped)
             self.assertTrue(self.consent.revoke(self.owner))
             self.eventually(lambda:self.processes[0].stopped)
+
+
+class StandaloneVoiceC2Integration(StandaloneVoiceC1Integration):
+    """The new C2 scope uses the same actual Host, direct ASR and Stop ingress.
+
+    The inherited case deliberately proves an old keyboard grant cannot be
+    promoted, and neither a pending C nor a concurrent A can borrow authority.
+    It does not assert physical input: the native/engine suites own that test.
+    """
+    from desktop.assistant.native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION as c_trial
 
 
 class StandaloneEntry(unittest.TestCase):

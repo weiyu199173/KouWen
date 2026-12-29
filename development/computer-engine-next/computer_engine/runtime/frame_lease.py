@@ -14,7 +14,7 @@ class FrameLease:
     last-post boundary remain authoritative.
     """
     def __init__(self, binding: Binding, *, ring, mailbox, authority, now_ns,
-                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None):
+                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None,c2_witness_factory=None):
         if type(binding) is not Binding or binding.frame_identity is None:
             raise ValueError("bound frame required")
         if readback is not None and type(readback) is not VerifiedReadback:
@@ -27,6 +27,11 @@ class FrameLease:
         self._clock, self._age, self._target = clock_ref, max_age_ns, target_current
         if scroll_witness_factory is not None and (not callable(scroll_witness_factory) or readback is not None):
             raise ValueError("exact fresh scroll witness factory required")
+        if c2_witness_factory is not None and (not callable(c2_witness_factory) or readback is not None
+                or scroll_witness_factory is not None):
+            raise ValueError("exact fresh C2 pointer witness required")
+        self._c2_factory=c2_witness_factory
+        self._c2_command=None
         self._readback = readback
         self._scroll_factory=scroll_witness_factory
         self._scroll_command=None
@@ -144,6 +149,27 @@ class FrameLease:
 
     def scroll_target_current(self, frame, cmd):
         return self.scroll_target_matches(frame,cmd) and self.original_for_owner() is frame
+
+    @property
+    def c2_target_bound(self):
+        return self._c2_command is not None
+
+    def bind_c2_target(self,frame,cmd):
+        from .chained_trial import c2_command_allowed,c2_command_key
+        if (self._c2_factory is None or self._c2_command is not None or frame is not self._original
+                or not self._allowed(input=True) or not c2_command_allowed(cmd,first=True)):return False
+        try:
+            witness=self._c2_factory(self.binding,frame,(cmd.args["x"],cmd.args["y"]))
+            if not callable(witness) or not self._allowed(input=True):return False
+            self._c2_command=c2_command_key(cmd)
+            self._target=witness
+            return True
+        except Exception:return False
+
+    def c2_target_current(self,frame,cmd):
+        from .chained_trial import c2_command_key
+        return (self._c2_command is not None and frame is self._original
+                and self._c2_command==c2_command_key(cmd) and self.original_for_owner() is frame)
 
     def original_for_model(self):
         """Current exact image for authorized model recipient, not input grant."""

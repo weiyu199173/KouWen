@@ -108,6 +108,54 @@ def parse_portal_diagnostic(d):
         p=PortalProducerDiagnostic(**p)
     return PortalBufferDiagnostic(h,d["memory_kind"],d["format_has_modifier"],p)
 
+@dataclass(frozen=True,slots=True,repr=False)
+class NativeFocusReceipt:
+    frame_seq:int
+    capture_epoch:int
+    layout_revision:int
+    target_signature:str
+    clock_ref:str
+    observed_mono_ns:int
+    token:str
+    navigation:bool
+    rect:tuple[int,int,int,int]
+    def wire(self):
+        return {"v":1,"frame_seq":self.frame_seq,"capture_epoch":self.capture_epoch,
+            "layout_revision":self.layout_revision,"target_signature":self.target_signature,
+            "clock_ref":self.clock_ref,"observed_mono_ns":self.observed_mono_ns,
+            "token":self.token,"editable":True,"navigation":self.navigation,"rect":list(self.rect)}
+    def same_field(self,other):
+        return (type(other) is NativeFocusReceipt and self.token==other.token and self.rect==other.rect
+                and self.target_signature==other.target_signature and self.clock_ref==other.clock_ref
+                and self.capture_epoch==other.capture_epoch and self.layout_revision==other.layout_revision
+                and self.navigation==other.navigation)
+
+def parse_native_focus(owner,d,g,signature,received_ns):
+    from .chained_trial import C2_FOCUS_CAPABILITY
+    if "kouwen_focus" not in d:return None
+    w=d["kouwen_focus"]
+    keys={"v","frame_seq","capture_epoch","layout_revision","target_signature","clock_ref",
+          "observed_mono_ns","token","editable","navigation","rect"}
+    if (C2_FOCUS_CAPABILITY not in owner.capabilities or not exact(w,keys)
+            or type(w["v"]) is not int or w["v"]!=1 or w["editable"] is not True
+            or type(w["navigation"]) is not bool or not hex64(w["token"])
+            or w["target_signature"]!=signature or not hex64(signature)
+            or g["source_kind"]!="x11_sync" or g["scope_kind"]!="screen"
+            or w["clock_ref"]!=g["clock_ref"] or type(w["frame_seq"]) is not int
+            or w["frame_seq"]!=g["seq"] or type(w["capture_epoch"]) is not int
+            or w["capture_epoch"]!=g["capture_epoch"] or type(w["layout_revision"]) is not int
+            or w["layout_revision"]!=g["layout_revision"] or type(w["observed_mono_ns"]) is not int
+            or not g["captured_mono_ns"]<=w["observed_mono_ns"]<=received_ns
+            or w["observed_mono_ns"]-g["captured_mono_ns"]>350_000_000
+            or type(w["rect"]) is not list or len(w["rect"])!=4
+            or any(type(v) is not int or not -(1<<31)<=v<(1<<31) for v in w["rect"])):
+        raise ValueError("invalid native C2 focus receipt")
+    x,y,width,height=w["rect"];l,t,W,H=g["region"]
+    if not (width>0 and height>0 and l<=x and t<=y and x+width<=l+W and y+height<=t+H):
+        raise ValueError("native C2 focus outside selected display")
+    return NativeFocusReceipt(w["frame_seq"],w["capture_epoch"],w["layout_revision"],signature,
+        w["clock_ref"],w["observed_mono_ns"],w["token"],w["navigation"],tuple(w["rect"]))
+
 @dataclass(frozen=True,slots=True)
 class NativeFrameReceipt:
     native_session:str
@@ -131,6 +179,7 @@ class NativeFrameReceipt:
     received_ns:int=field(compare=False)
     portal_diagnostic:PortalBufferDiagnostic|None=None
     target_signature:str|None=None
+    focus:NativeFocusReceipt|None=None
     def mapping(self):
         return FrameMapping(str(self.display),self.layout_revision,*self.source_size,*self.frame_size,self.region)
     def epoch(self,generation):
@@ -210,9 +259,10 @@ def parse_geometry(owner,raw,event):
             if g["buffer_seq"] is None:raise ValueError("Portal diagnostic lacks its buffer sequence")
             portal_diagnostic=parse_portal_diagnostic(g["portal_diagnostic"])
     else:raise ValueError("unknown native frame source")
+    focus=parse_native_focus(owner,d,g,target_signature,now)
     receipt=NativeFrameReceipt(g["native_session"],g["seq"],g["display"],g["scope_kind"],g["scope_ref"],g["source_ref"],
         g["source_kind"],g["clock_ref"],g["capture_epoch"],g["layout_revision"],tuple(g["source_size"]),tuple(g["frame_size"]),
-        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic,target_signature)
+        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic,target_signature,focus)
     receipt.mapping() # actual dimensions/aspect/region, independently checked
     return frame,receipt
 
@@ -411,8 +461,24 @@ class NativeFrameFactory:
         return (type(binding) is Binding and
                 (binding.source=="text" if trial is None else scroll_trial_source_allowed(trial,binding.source)))
 
+    def focus_for(self,frame):
+        from .chained_trial import C2_FOCUS_CAPABILITY
+        r=self.receipt_for(frame)
+        return r.focus if r is not None and C2_FOCUS_CAPABILITY in self.owner.capabilities else None
+
+    def _c2_source_allowed(self,binding):
+        from .chained_trial import is_c2_trial,direct_trial_source_allowed
+        trial=getattr(getattr(getattr(self.owner,"_direct_owner_runtime",None),"selection",None),"c_trial",None)
+        return type(binding) is Binding and is_c2_trial(trial) and direct_trial_source_allowed(trial,binding.source)
+
     def create_scroll_target_witness(self,binding,frame,point):
-        """One local C1 authorized scroll point on the original signed frame.
+        return self._create_point_witness(binding,frame,point)
+
+    def create_c2_target_witness(self,binding,frame,point,*,identity=None,max_age_ns=3_000_000_000):
+        return self._create_point_witness(binding,frame,point,c2=True,source_identity=identity,max_age_ns=max_age_ns)
+
+    def _create_point_witness(self,binding,frame,point,*,c2=False,source_identity=None,max_age_ns=3_000_000_000):
+        """One local authorized point on the original signed frame.
 
         This opt-in witness compares exact decoded RGB pixels of a fixed,
         bounded neighborhood around the parsed model point in every retained
@@ -424,13 +490,23 @@ class NativeFrameFactory:
         """
         try:
             from .verified_readback import native_clock_required
-            if (not self._scroll_source_allowed(binding) or binding.dsh_session_ref is not None
+            source_allowed=self._c2_source_allowed if c2 else self._scroll_source_allowed
+            if (not source_allowed(binding) or binding.dsh_session_ref is not None
                     or binding.owner_generation!=self.generation or binding.frame_identity is None
                     or type(point) is not tuple or len(point)!=2 or any(type(v) is not int for v in point)):
                 return None
-            original=binding.frame_identity;mailbox=self.mailbox;o=self.owner
-            if (mailbox is None or original.epoch!=mailbox.epoch or self.identity_for(frame)!=original
-                    or original.clock_ref!=self.clock_ref or not 0<=self.now_ns()<binding.deadline_ns):
+            base=binding.frame_identity
+            original=source_identity if c2 and source_identity is not None else base
+            mailbox=self.mailbox;o=self.owner
+            def current_age():
+                now=self.now_ns()
+                if not c2 or source_identity is None:return 0<=now<binding.deadline_ns
+                return (type(max_age_ns) is int and 0<max_age_ns<=3_000_000_000
+                        and 0<=now-original.captured_ns<=max_age_ns)
+            if (type(original) is not FrameIdentity or original.epoch!=base.epoch
+                    or original.mapping!=base.mapping or original.frame_seq<base.frame_seq
+                    or mailbox is None or original.epoch!=mailbox.epoch or self.identity_for(frame)!=original
+                    or original.clock_ref!=self.clock_ref or not current_age()):
                 return None
             x,y=point;mapping=original.mapping
             mapping.to_region(x,y) # same physical pixel mapping; never rewrite the model's point
@@ -443,12 +519,12 @@ class NativeFrameFactory:
             signature=source.target_signature
 
             def screen_live():
-                return (self._scroll_source_allowed(binding) and self.live() and self.mailbox is mailbox and o.platform=="linux"
+                return (source_allowed(binding) and self.live() and self.mailbox is mailbox and o.platform=="linux"
                         and o.mode=="drive" and o.consent is True and "drive" in o.modes
                         and o.capture_mode=="screen" and not o.private_capture and o.frames_held is None
                         and str(o.display)==mapping.display_ref
                         and DISPLAY_WITNESS_CAPABILITY in o.capabilities and native_clock_required(o)
-                        and 0<=self.now_ns()<binding.deadline_ns)
+                        and current_age())
 
             def signed(f,i):
                 r=self.receipt_for(f)
@@ -501,13 +577,15 @@ class NativeFrameFactory:
             return witness
         except Exception:return None
 
-    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None,allow_scroll_target=False):
+    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None,allow_scroll_target=False,allow_c2_target=False):
         """Use only the actual existing FrameLease and trusted Host authority.
         Default witness is exact unchanged current pixels; an actual original
         owner-specific target verifier can supply a stronger proof separately.
         """
         from .frame_lease import FrameLease
-        if (type(allow_scroll_target) is not bool or allow_scroll_target and
+        if (type(allow_c2_target) is not bool or allow_c2_target and
+                (allow_scroll_target or target_current is not None or readback is not None or not self._c2_source_allowed(binding))
+                or type(allow_scroll_target) is not bool or allow_scroll_target and
                 (target_current is not None or readback is not None or not self._scroll_source_allowed(binding))
                 or self.latest is None or self.mailbox is None or binding.frame_identity is None
                 or binding.owner_generation!=self.generation
@@ -515,7 +593,8 @@ class NativeFrameFactory:
                 or not any(self.identity_for(f)==binding.frame_identity for f,_,_,_ in self._identities)):
             return None
         witness=self.exact_target_current if target_current is None else target_current
-        options={"scroll_witness_factory":self.create_scroll_target_witness} if allow_scroll_target else {}
+        options={"scroll_witness_factory":self.create_scroll_target_witness} if allow_scroll_target else (
+            {"c2_witness_factory":self.create_c2_target_witness} if allow_c2_target else {})
         try:return FrameLease(binding,ring=self.owner.ring,mailbox=self.mailbox,authority=authority,
             now_ns=self.now_ns,clock_ref=self.clock_ref,max_age_ns=max_age_ns,target_current=witness,readback=readback,**options)
         except (TypeError,ValueError):return None

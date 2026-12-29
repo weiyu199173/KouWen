@@ -116,6 +116,17 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
             if (not continuation or len(images)!=2 or tools or not callable(detail)
                     or detail(images) is not True):
                 raise ProviderError("invalid original native continuation detail scope")
+        # New C2 continuation only: one bounded complete line is not exposed
+        # to the original dispatcher until strict SSE actually terminates.
+        prepare=getattr(self,"_kouwen_c2_continuation",None) if continuation and not self._direct_effect else None
+        buffered=[]
+        if prepare is not None:
+            from freefall.types import Message
+            from .chained_trial import C2_CONTINUE_PROMPT
+            context=getattr(self,"_kouwen_c2_context",None)
+            if not callable(prepare) or not callable(context) or not full_completion or len(images)!=1:
+                raise ProviderError("invalid bounded C2 continuation source")
+            messages=[Message("system",messages[0].content+C2_CONTINUE_PROMPT+context(images[0])),messages[1]]
         # Original Freefall DeepSeek streaming path, no extra HTTP client.
         self._kouwen_role="verify" if self._direct_effect else "continuation" if continuation else "first"
         previous=self.timing
@@ -125,9 +136,18 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         try:
             async for delta in iterator:
                 if not self._check():raise ProviderError("retired direct first receiver")
-                yield delta
+                if prepare is None:yield delta
+                else:
+                    buffered.append(delta)
+                    if sum(len(part.encode("utf-8")) for part in buffered)>2048:
+                        raise ProviderError("bounded C2 continuation exceeds one line")
             if not self._check():raise ProviderError("retired direct first receiver")
             complete=True
+            if prepare is not None:
+                line=prepare(images[0],"".join(buffered)) if self.timing.full_completion_verified is True else None
+                if type(line) is not str or not self._check():
+                    raise ProviderError("bounded C2 continuation not admitted")
+                yield line+"\n"
             if not self._direct_effect and full_completion and self.timing.full_completion_verified:
                 self._direct_first_complete=True
         except (Exception,asyncio.CancelledError,GeneratorExit) as exc:

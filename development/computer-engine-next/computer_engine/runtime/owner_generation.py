@@ -91,17 +91,20 @@ class OwnerGeneration:
         provider,decider=_spec(provider),_spec(decider)
         if direct_selection is not None:
             from .direct_owner_bootstrap import DirectOwnerSelection,KEY_SLOT,NAME
-            from .scroll_trial import is_scroll_trial
+            from .chained_trial import is_c2_trial,is_direct_trial
             if (type(direct_selection) is not DirectOwnerSelection or not callable(direct_activation_current)
                     or provider!=NAME or decider!="local"
                     or direct_review is None or direct_review["receiver"]["owner_generation"]!=direct_selection.generation
                     or set(provider_env)!={KEY_SLOT} or not isinstance(provider_env[KEY_SLOT],str) or not provider_env[KEY_SLOT]):
                 raise ValueError("explicit reviewed direct first activation and independently configured key required")
-            if is_scroll_trial(direct_selection.c_trial) and (
+            if is_direct_trial(direct_selection.c_trial) and (
                     mode!="drive" or drive_selected is not True or display is None
                     or direct_review["screen"]!="selected-display" or direct_review["input"]!="selected-display"
                     or not direct_review.get("target_signature")):
                 raise ValueError("scroll trial requires exact reviewed display Drive")
+            if (is_c2_trial(direct_selection.c_trial) and direct_review.get("c2_focus") is not True
+                    or not is_c2_trial(direct_selection.c_trial) and "c2_focus" in direct_review):
+                raise ValueError("exact C2 native review required")
             if direct_activation_current() is not True:raise OwnerLaunchStageError("activationBeforeBrain")
         elif direct_activation_current is not None or direct_review is not None:raise ValueError("missing actual direct owner selection")
         home=Path(runtime_home)

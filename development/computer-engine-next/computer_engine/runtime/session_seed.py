@@ -113,13 +113,15 @@ class SessionSeed:
         self._entered=self._offered=self._sent=self._first_active=False
         self._ack=self._ack_t=self._verify_frame=self._proof=None
         self._action=None
-        self._effect_pin=None # one historical C1 action pair, never an input frame/lease
+        self._effect_pin=None # one active historical action pair, never an input frame/lease
+        self._c2=False;self._c2_plan=None;self._c2_action_cmd=None;self._c2_action_key=None
+        self._c2_focus=None;self._c2_candidate_focus=None
         from .action_ledger import ActionLedger
         self.action_ledger=ActionLedger(self)
 
     def cancel(self):
         self._cancelled.set()
-        self._effect_pin=None
+        self._effect_pin=None;self._c2_plan=None;self._c2_focus=None;self._c2_candidate_focus=None
         detail=getattr(self,"_kouwen_native_detail_slot",None)
         if detail is not None:detail.retire()
         self.lease.cancel()
@@ -151,6 +153,7 @@ class SessionSeed:
         self._brain,self._owner,self._native_id=brain,owner,native_id
         brain._kouwen_session_seed=self
         brain.gate._kouwen_scope_admit=self.gate_scope
+        if self._c2:brain.gate._kouwen_c2_navigation_target=self.c2_navigation_target
 
     def plan_request(self, owner, task):
         """Only the original Session.plan may use the verified Host final.
@@ -231,6 +234,121 @@ class SessionSeed:
         self._action=PostedAction(item["cmd_id"],cmd.verb,cmd.as_written,frame,identity)
         self._ack=self._ack_t=self._verify_frame=None
 
+    def _c2_focus_for(self,frame,cmd=None):
+        """Exact original native focus evidence, never a UI/model assertion."""
+        try:
+            from .native_frame_factory import native_factory
+            from .chained_trial import C2_FOCUS_CAPABILITY
+            o=self._owner;f=native_factory(o)
+            if (not self._c2 or self._c2_focus is None or f is None or
+                    C2_FOCUS_CAPABILITY not in o.capabilities or not self._task_current()
+                    or o.state.get("held")!=[]):return None
+            latest=f.latest_fresh(self.lease._age)
+            source=f.focus_for(frame);actual=f.focus_for(f.latest_frame)
+            if (latest is None or source is None or actual is None or not source.same_field(self._c2_focus)
+                    or not source.same_field(actual) or (cmd is not None and cmd.verb=="press" and not source.navigation)):
+                return None
+            return source
+        except Exception:return None
+
+    def c2_navigation_target(self,cmd,frame):
+        """Adapt *only* a positively proved navigation-field capability.
+
+        The installed original gate still evaluates this normalized role and
+        its known screen/target/system/text floors. This is not a made-up AX
+        element identifier, generic focus guess, or rule denial override.
+        Native owner independently rechecks the exact sidecar before input.
+        """
+        if (not self._c2 or cmd.verb!="press" or not self.c2_target_current(frame,cmd)):
+            return None
+        focus=self._c2_focus_for(frame,cmd)
+        if focus is None or focus.navigation is not True:return None
+        return {"role":"AXSearchField"} # normalized search/address navigation semantic only
+
+    def c2_continuation_context(self,frame):
+        focus=self._c2_focus_for(frame)
+        if focus is None:return "\nNo native editable focus attested for this observation: only pointer actions now."
+        return ("\nActual native verified editable focus present; navigation Return is "
+                +("attested." if focus.navigation else "not attested."))
+
+    def prepare_c2_continuation(self,frame,raw):
+        """One complete strict model line after its actual provider exhausted.
+        This local witness is not usable on a different observation or line.
+        """
+        try:
+            from .chained_trial import parse_c2_line,c2_command_key,C2_MAX_ACTIONS
+            from .native_frame_factory import native_factory
+            if (not self._c2 or self._first_active or self._c2_plan is not None
+                    or self._effect_pin is not None or not self._task_current()
+                    or not self.action_ledger.ready or self._proof is None
+                    or len([a for a in self.action_ledger.actions if not a.cleanup])>=C2_MAX_ACTIONS):
+                return None
+            i=self._identity(frame);f=native_factory(self._owner)
+            if (i is None or f is None or not self._checked_next(frame,i)
+                    or i.mapping!=self.binding.frame_identity.mapping
+                    or not 0<=self.lease._now()-i.captured_ns<=self.lease._age):return None
+            cmd=parse_c2_line(raw,frame,self.space)
+            if cmd is None:return None
+            if cmd.verb in ("click","scroll"):
+                witness=f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
+                                                   identity=i,max_age_ns=self.lease._age)
+                if not callable(witness):return None
+                focus=None
+            else:
+                focus=self._c2_focus_for(frame,cmd)
+                if focus is None:return None
+                witness=None
+            self._c2_plan=(frame,i,c2_command_key(cmd),witness,focus)
+            if not self.c2_target_current(frame,cmd):
+                self._c2_plan=None;return None
+            return cmd.as_written
+        except Exception:
+            self._c2_plan=None;return None
+
+    def c2_target_current(self,frame,cmd):
+        try:
+            from .chained_trial import c2_command_allowed,c2_command_key,C2_MAX_ACTIONS
+            from .native_frame_factory import native_factory
+            if (not self._c2 or not self._task_current() or not c2_command_allowed(cmd,first=self._first_active)
+                    or not self.action_ledger.ready or self._effect_pin is not None
+                    or len([a for a in self.action_ledger.actions if not a.cleanup])>=C2_MAX_ACTIONS):return False
+            if self._first_active:return not self._sent and self.lease.c2_target_current(frame,cmd)
+            p=self._c2_plan;f=native_factory(self._owner);i=self._identity(frame)
+            if (p is None or p[0] is not frame or p[1]!=i or p[2]!=c2_command_key(cmd)
+                    or i is None or f is None or not self._checked_next(frame,i)
+                    or not 0<=self.lease._now()-i.captured_ns<=self.lease._age):return False
+            latest=f.latest_fresh(self.lease._age)
+            if latest is None or i.mapping!=latest.mapping:return False
+            if p[3] is not None:return p[3](i,latest) is True
+            return p[4] is not None and self._c2_focus_for(frame,cmd)==p[4]
+        except Exception:return False
+
+    def _c2_wire_current(self,cmd,frame,item):
+        if not self._c2:return True
+        if not self.c2_target_current(frame,cmd):return False
+        if cmd.verb in ("click","scroll"):
+            expected={"x":cmd.args["x"],"y":cmd.args["y"],"display":frame.meta.get("display",0)}
+            return (item.get("target")==expected and "kouwen_focus" not in item
+                    and str(expected["display"])==self.binding.frame_identity.mapping.display_ref)
+        focus=self._c2_focus_for(frame,cmd)
+        if focus is None or "kouwen_focus" in item or item.get("target") is not None:return False
+        # Native owner consumes the exact original retained sidecar and
+        # independently rechecks its real local focus immediately before keys.
+        item["kouwen_focus"]=focus.wire()
+        return True
+
+    def _pin_current_action(self,cmd):
+        from .verified_readback import PinnedActionEvidence
+        if self._c2:
+            from .chained_trial import c2_command_key
+            self._c2_action_cmd=cmd;self._c2_action_key=c2_command_key(cmd);self._c2_plan=None
+            self._c2_candidate_focus=None
+        self._effect_pin=PinnedActionEvidence.capture_source(self)
+        if self._effect_pin is None:return False
+        timing=getattr(self.provider,"_kouwen_timing",None)
+        if timing is not None:timing.count("verify","effectHistoricalSourcePinned")
+        return True
+
     def before_post(self, cmd, frame, item, owner):
         """Independent last-moment veto after the original WireSink awaits."""
         try:
@@ -239,7 +357,7 @@ class SessionSeed:
                     or item.get("line")!=cmd.raw or item.get("seq")!=frame.seq
                     or item.get("frame_seq")!=frame.seq or item.get("mode")!="drive"
                     or self.scope_current(self.binding,cmd,frame,owner,self._native_id) is not True
-                    or not self._task_current()):
+                    or not self._task_current() or not self._c2_wire_current(cmd,frame,item)):
                 return False
             if self._first_active:
                 if (self._sent or not self._offered or frame is not self._first_frame()
@@ -257,12 +375,7 @@ class SessionSeed:
                     return False
                 self._sent=True  # before native request: never retry uncertain effects
                 self._remember_action(cmd,frame,item,self.binding.frame_identity)
-                if self.lease.scroll_target_bound:
-                    from .verified_readback import PinnedActionEvidence
-                    self._effect_pin=PinnedActionEvidence.capture_source(self)
-                    if self._effect_pin is None:return False
-                    timing=getattr(self.provider,"_kouwen_timing",None)
-                    if timing is not None:timing.count("verify","effectHistoricalSourcePinned")
+                if (self.lease.scroll_target_bound or self._c2) and not self._pin_current_action(cmd):return False
                 return True
             # Continuation stays on this same task/Brain, after proved first
             # readback and original native/gate path. Never grant new scope.
@@ -276,6 +389,7 @@ class SessionSeed:
             if not self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],identity,owner=owner):
                 return False
             self._remember_action(cmd,frame,item,identity)
+            if self._c2 and not self._pin_current_action(cmd):return False
             return True
         except Exception:
             return False
@@ -426,6 +540,24 @@ class SessionSeed:
             else:await asyncio.sleep(0)
         return None
 
+    def _set_verifier_frame(self,f):
+        self._verify_frame=f
+        from .verified_readback import PinnedActionEvidence
+        if type(self._effect_pin) is PinnedActionEvidence:
+            i=self._identity(f)
+            pin=self._effect_pin.with_readback(self,f,i) if i is not None else None
+            if pin is None:self._verify_frame=None;return None
+            self._effect_pin=pin
+            timing=getattr(self.provider,"_kouwen_timing",None)
+            if timing is not None:timing.count("verify","effectHistoricalReadbackPinned")
+            if self._c2:
+                from .native_frame_factory import native_factory
+                factory=native_factory(self._owner)
+                self._c2_candidate_focus=factory.focus_for(f) if factory is not None else None
+        elif self._c2:
+            self._verify_frame=None;return None
+        return f
+
     async def get_readback_frame(self):
         if self._action is None or self._ack is None or not self._task_current():
             return None
@@ -442,17 +574,8 @@ class SessionSeed:
                 if stamp is None:return None
                 f=await self._scroll_readback_frame(action,timeout,required)
                 if f is None:return None
-                self._verify_frame=f
-                from .verified_readback import PinnedActionEvidence
-                if type(self._effect_pin) is PinnedActionEvidence:
-                    i=self._identity(f)
-                    pin=self._effect_pin.with_readback(self,f,i) if i is not None else None
-                    if pin is None:
-                        self._verify_frame=None;return None
-                    self._effect_pin=pin
-                    timing=getattr(self.provider,"_kouwen_timing",None)
-                    if timing is not None:timing.count("verify","effectHistoricalReadbackPinned")
-                return f
+                return self._set_verifier_frame(f)
+            if self._c2 and stamp is None:return None
             def proved(f):
                 i=self._identity(f)
                 return i is not None and readback_after_ack(base,i,f,self._ack,required=required)
@@ -460,8 +583,7 @@ class SessionSeed:
                 # Genuinely legacy native transport, same original wait.
                 f=await s.ring.wait_next_after(action.frame.seq,self._ack_t,timeout,self._ack["at"])
                 if not proved(f):return None
-                self._verify_frame=f
-                return f
+                return self._set_verifier_frame(f)
             # Real absolute command-return bound. Inspect retained accepted
             # observations first; a cached/predating frame whose relative
             # capture time looks new is not readback. Continue using only
@@ -474,15 +596,13 @@ class SessionSeed:
                 for f in reversed(s.ring.latest(16)):
                     if f.seq<=action.frame.seq:break
                     if proved(f):
-                        self._verify_frame=f
-                        return f
+                        return self._set_verifier_frame(f)
                 left=deadline-asyncio.get_running_loop().time()
                 if left<=0:return None
                 f=await s.ring.wait_next_after(cursor,self._ack_t,left,self._ack["at"])
                 if f is None:return None
                 if proved(f):
-                    self._verify_frame=f
-                    return f
+                    return self._set_verifier_frame(f)
                 cursor=max(cursor,f.seq)
             return None
         except Exception:
@@ -527,6 +647,22 @@ class SessionSeed:
         if not self.action_ledger.verified(proof):
             return reject("effectLedgerRejected")
         self._proof=proof
+        if self._c2:
+            from .native_frame_factory import native_factory
+            f=native_factory(self._owner);after=self._c2_candidate_focus
+            actual=f.focus_for(f.latest_frame) if f is not None else None
+            valid=after is not None and after.same_field(actual)
+            cmd=self._c2_action_cmd
+            if cmd.verb=="click" and valid:
+                x,y=self._action.identity.mapping.to_region(cmd.args["x"],cmd.args["y"])
+                l,t,w,h=after.rect
+                self._c2_focus=after if l<=x<l+w and t<=y<t+h else None
+            elif cmd.verb=="type" and valid and after.same_field(self._c2_focus):
+                self._c2_focus=after
+            else:self._c2_focus=None
+            # Historical proof establishes ONLY the completed action. The
+            # next action must create its own current retained source/pin.
+            self._effect_pin=None;self._c2_candidate_focus=None
         return True
 
     def _checked_next(self, frame, identity=None):
@@ -542,6 +678,10 @@ class SessionSeed:
         # owner-attested newest frame, or the exact still-valid readback.
         if brain is not self._brain or not self._task_current() or self._proof is None or not self.action_ledger.ready:
             return None
+        if self._c2:
+            return next((candidate for candidate in reversed(self._owner.ring.latest(16))
+                         if self._checked_next(candidate) and
+                         0<=self.lease._now()-self._identity(candidate).captured_ns<=self.lease._age),None)
         detail=getattr(self,"_kouwen_native_detail_slot",None)
         selected=detail.preferred_main() if detail is not None else None
         if selected is not None:return selected

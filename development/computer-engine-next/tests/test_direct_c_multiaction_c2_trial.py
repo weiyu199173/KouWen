@@ -1,0 +1,182 @@
+"""Actual C2 owner/Brain; offline synthetic native geometry, focus and HTTP only."""
+import asyncio,json,time,unittest
+from unittest.mock import patch
+import httpx
+from freefall.providers import _http
+from tests.test_direct_owner_bootstrap_regression import CLOCK
+from tests.test_direct_c_keyboard_scroll_trial import C1Trial
+from tests.test_direct_c_original_scheduler import sse
+from computer_engine.runtime.chained_trial import C2_TRIAL,C2_FOCUS_CAPABILITY
+from computer_engine.runtime.direct_first_provider import BASE_URL
+from computer_engine.runtime.direct_action_effect import EFFECT_NAME,VERIFIED,UNKNOWN
+from computer_engine.runtime.session import ComputerSession
+
+class C2Trial(unittest.IsolatedAsyncioTestCase):
+    fixture_witness_signature="f"*64
+    fixture_trial=C2_TRIAL
+    header=C1Trial.header;event=C1Trial.event;send=C1Trial.send
+    transaction=C1Trial.transaction;submit=C1Trial.submit;accept=C1Trial.accept
+    finish=C1Trial.finish;physical=C1Trial.physical
+
+    async def asyncSetUp(self):
+        create=ComputerSession.create
+        async def actual_create(owner,data):
+            return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),C2_FOCUS_CAPABILITY]))
+        with patch.object(ComputerSession,"create",actual_create):
+            await C1Trial.asyncSetUp(self)
+        self.proposal="click 500 500"
+        self.plans=["scroll 750 500 0 120","click 750 500"]
+        self.plan_count=0;self.verify_count=0;self.desired=3
+        self.refuse_effect_at=None;self.truncated=False;self.wait_at=None
+        self.focus_fixture=False;self.focus_live=False;self.focus_navigation=True
+        self.focus_token="d"*64;self.focus_rows=[]
+        self.continuation_started=asyncio.Event();self.release_continuation=None
+        receive=self.s.receive;original_send=self.ws.send
+        async def focus_capture(msg):
+            if not isinstance(msg,bytes):
+                m=json.loads(msg)
+                if m.get("type")=="media.frame.meta" and self.focus_live:
+                    d=m["data"];g=d["kouwen_geometry"]
+                    d["kouwen_focus"]=dict(v=1,frame_seq=g["seq"],capture_epoch=g["capture_epoch"],
+                        layout_revision=g["layout_revision"],target_signature=g["target_signature"],
+                        clock_ref=g["clock_ref"],observed_mono_ns=time.monotonic_ns(),
+                        token=self.focus_token,editable=True,navigation=self.focus_navigation,rect=[120,70,150,70])
+                    self.focus_rows.append(d["kouwen_focus"]);msg=json.dumps(m)
+            return await receive(msg)
+        self.s.receive=focus_capture
+        async def wire(raw):
+            m=json.loads(raw);d=m["data"]
+            if m["type"]=="computer.commands":
+                for cmd in d["cmds"]:
+                    if cmd["line"].startswith("click"):
+                        self.focus_live=self.focus_fixture
+                        self.frame_color="red" if not self.commands else "green"
+                    if cmd["line"].startswith(("type","press")):
+                        # Synthetic native endpoint must receive original exact sidecar.
+                        self.assertIn(cmd.get("kouwen_focus"),self.focus_rows)
+            await original_send(raw)
+            if m["type"]=="computer.commands":
+                for cmd in d["cmds"]:
+                    if cmd["line"].startswith("type"):await self.frame("magenta",self.at+.15)
+                    elif cmd["line"].startswith("press"):
+                        self.focus_live=False
+                        await self.frame("cyan",self.at+.15)
+        self.ws.send=wire
+        async def http(req):
+            self.assertEqual(str(req.url),BASE_URL+"/chat/completions")
+            body=json.loads(await req.aread())
+            self.posts.append(body)
+            content=body["messages"][-1]["content"]
+            self.assertIsInstance(content,list)
+            payload=next(x["text"] for x in content if x["type"]=="text")
+            pics=[x for x in content if x["type"]=="image_url"]
+            try:data=json.loads(payload)
+            except ValueError:data=None
+            complete=True
+            if isinstance(data,dict) and "utterance" in data:
+                self.lanes.append("first");self.assertEqual(len(pics),1)
+                if data["utterance"]=="synthetic ordinary question":
+                    text='{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
+                else:text=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=data["utterance"],proposal=self.proposal))
+            elif isinstance(data,dict) and "questions" in data:
+                self.lanes.append("verify");self.assertEqual(len(pics),2)
+                self.verify_count+=1;self.verify_started.set()
+                self.assertEqual(self.verify_count,len(self.physical()))
+                if self.wait_at==self.verify_count:await self.wait_verify.wait()
+                rows=[]
+                for q in data["questions"]:
+                    row=dict(name=q["name"],type=q["type"])
+                    if q["name"]==EFFECT_NAME:row["choice"]=UNKNOWN if self.refuse_effect_at==self.verify_count else VERIFIED
+                    else:row["probability"]=(.99 if self.verify_count>=self.desired else .05) if q["name"]=="step_done" else 0.
+                    rows.append(row)
+                text=json.dumps({"answers":rows})
+            else:
+                self.lanes.append("continue");self.assertEqual(len(pics),1)
+                self.assertIn("synthetic continuous operation",payload)
+                self.assertEqual(len(self.physical()),self.plan_count+1)
+                self.continuation_started.set()
+                if self.release_continuation is not None:await self.release_continuation.wait()
+                text=self.plans[self.plan_count];self.plan_count+=1
+                complete=not self.truncated
+            return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text,complete=complete))
+        client=httpx.AsyncClient(transport=httpx.MockTransport(http));self.addAsyncCleanup(client.aclose)
+        self.enterContext(patch.object(_http,"client",return_value=client))
+
+    async def start_c(self,source="voice",seq=1):
+        h,tx=self.transaction(seq,source=source,final="synthetic continuous operation")
+        _,r=await self.submit(h,tx);self.assertEqual(r["route"],"C");self.assertFalse(self.physical())
+        return await self.accept(h,tx,r)
+
+    def seed(self):
+        return self.s.last_planned[1]._kouwen_session_seed
+
+    def assert_verified_chain(self,expected):
+        self.assertEqual([c["line"] for c in self.physical()],expected)
+        n=len(expected);self.assertEqual(self.lanes,["first","verify"]+["continue","verify"]*(n-1))
+        self.assertEqual(self.states,["running","verified"])
+        seed=self.seed()
+        self.assertTrue(seed.action_ledger.ready)
+        self.assertEqual(seed._brain.cfg.max_turns,4)
+        self.assertEqual(len(seed.action_ledger.actions),n)
+        self.assertIsNone(seed._effect_pin)
+        for a in seed.action_ledger.actions:
+            self.assertIsNotNone(a.effect);self.assertGreater(a.effect.frame_seq,a.source.frame_seq)
+            self.assertGreaterEqual(a.effect.captured_ns,a.native_clock.mono_ns)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]
+        self.assertEqual([counts[k]["counts"]["postAttempt"] for k in ("first","continuation","verify")],[1,n-1,n])
+        self.assertEqual(counts["native"]["counts"]["independentEffect"],n)
+
+    async def test_one_voice_final_three_pointer_actions_same_real_brain(self):
+        await self.start_c();await self.finish()
+        self.assert_verified_chain(["click 160 90 left","scroll 240 90 0 120","click 240 90 left"])
+
+    async def test_unknown_second_effect_stops_third(self):
+        self.refuse_effect_at=2
+        await self.start_c("text");await self.finish()
+        self.assertEqual(len(self.physical()),2)
+        self.assertEqual(self.lanes,["first","verify","continue","verify"])
+        self.assertEqual(self.states,["running","unknown"])
+        self.assertFalse(self.seed().action_ledger.ready)
+
+    async def test_two_lines_never_post_a_prefix(self):
+        self.plans=["scroll 750 500 0 120\nclick 750 500"]
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.lanes,["first","verify","continue"])
+        self.assertEqual(self.states,["running","unknown"])
+
+    async def test_truncated_continuation_never_posts_prefix(self):
+        self.truncated=True
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.lanes,["first","verify","continue"])
+        self.assertEqual(self.states,["running","unknown"])
+
+    async def test_stop_between_second_ack_and_effect(self):
+        self.wait_at=2;self.wait_verify=asyncio.Event()
+        r=await self.start_c();await asyncio.wait_for(self.verify_started.wait(),2)
+        async with asyncio.timeout(2):
+            while self.verify_count<2:await asyncio.sleep(.001)
+        old=self.s.job
+        await self.s.receive(json.dumps(dict(type="kouwen.speech.cancel",
+            data=dict(scope="task",id=str(r["native_ref"]["native_task_id"])))))
+        self.assertTrue(old.done());self.assertEqual(len(self.physical()),2)
+        self.assertNotIn("verified",self.states);self.assertIsNone(self.s._direct_owner_runtime.executing)
+
+    async def test_keyboard_requires_actual_attested_field(self):
+        self.plans=["type synthetic"]
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.states,["running","unknown"])
+
+    async def test_synthetic_native_same_field_click_type_return(self):
+        self.focus_fixture=True;self.plans=["type synthetic","press return"]
+        await self.start_c();await self.finish()
+        self.assert_verified_chain(["click 160 90 left","type synthetic","press return"])
+        self.assertEqual(len([c for c in self.physical() if c.get("kouwen_focus") is not None]),2)
+
+    async def test_missing_focus_protocol_rejects_c_before_provider(self):
+        self.s.capabilities.remove(C2_FOCUS_CAPABILITY)
+        h,_=self.transaction(source="voice")
+        await self.send(h);await self.event("unavailable")
+        self.assertFalse(self.posts);self.assertFalse(self.physical())

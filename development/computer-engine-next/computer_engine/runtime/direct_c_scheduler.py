@@ -15,6 +15,7 @@ from freefall.decide.structured import StructuredDecider
 from .c_scheduler import CDispatchReceipt, CExecutionBarrier, NativeCTaskRef
 from .first_decision import FirstDecisionResult,trial_scroll_command,_proposal_valid
 from .scroll_trial import is_scroll_trial,scroll_trial_source_allowed
+from .chained_trial import is_c2_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,C2_MAX_ACTIONS
 from .first_decision_ipc import FIELDS, digest, text_hash, valid_header, valid_direct_grant, valid_direct_accept
 from .native_frame_factory import NativeFrameFactory, native_factory
 from .unified_route import Binding, ClaimedDecision
@@ -56,15 +57,15 @@ class DirectCScheduler:
                     or f.latest is None or f.latest.epoch!=b.frame_identity.epoch
                     or f.latest.mapping.display_ref!=str(o.display) or o.display not in o.displays):
                 return frozenset()
-            if is_scroll_trial(permit.runtime.selection.c_trial):
+            if is_direct_trial(permit.runtime.selection.c_trial):
                 from .verified_readback import native_clock_required
                 receipt=f.receipt_for(f.latest_frame)
-                if (not scroll_trial_source_allowed(permit.runtime.selection.c_trial,permit.header["source"]) or permit.header["v"]!=2
+                if (not direct_trial_source_allowed(permit.runtime.selection.c_trial,permit.header["source"]) or permit.header["v"]!=2
                         or {tuple(r) for r in g["allowed"]}!={("A",None),("C","new")}
                         or "prior_c" in g or receipt is None or receipt.source_kind!="x11_sync"
                         or receipt.target_signature!=g.get("target_signature") or not native_clock_required(o)):
                     return frozenset()
-                return frozenset({"scroll"})
+                return frozenset({"click","scroll"}) if is_c2_trial(permit.runtime.selection.c_trial) else frozenset({"scroll"})
             verbs=POINTER_FIRST
             if set(o.displays)=={o.display}:
                 verbs|=frozenset(("press","type"))
@@ -129,6 +130,13 @@ class DirectCScheduler:
                     or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
                                            c_trial=permit.runtime.selection.c_trial)):
                 return reject("bounded trial admits only one original authorized scroll")
+            c2=is_c2_trial(permit.runtime.selection.c_trial)
+            if c2 and (h["v"]!=2 or not direct_trial_source_allowed(permit.runtime.selection.c_trial,h["source"])
+                    or d.relation!="new" or result.target_proposal.alias!="new" or "prior_c" in g
+                    or result.verbs!=frozenset({"click","scroll"}) or not result.lease.c2_target_bound
+                    or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
+                                           c_trial=permit.runtime.selection.c_trial)):
+                return reject("bounded C2 first pointer proposal unavailable")
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")
@@ -154,7 +162,7 @@ class DirectCScheduler:
             if (type(f) is not NativeFrameFactory or f.generation!=b.owner_generation or f.clock_ref!=i.clock_ref
                     or result.lease._mailbox is not f.mailbox or f.owner is not o
                     or current_original is None
-                    or (f.identity_for(current_original,o)!=i if single_scroll and result.lease.scroll_target_bound
+                    or (f.identity_for(current_original,o)!=i if (single_scroll and result.lease.scroll_target_bound) or c2
                         else f.bound_frame_current(b,current_original) is not True)
                     or f.latest_fresh(result.lease._age) is None):
                 return reject("actual native frame, clock or current target unavailable")
@@ -320,7 +328,10 @@ class DirectCScheduler:
                 # The same already bound exact point is independently checked
                 # at the very last original gate/WireSink post. Other modes
                 # retain the original full-screen exact witness.
-                if single_scroll and result.lease.scroll_target_bound:
+                if c2:
+                    seed=context_holder["seed"]
+                    if seed is None or not seed.c2_target_current(frame,cmd):return False
+                elif single_scroll and result.lease.scroll_target_bound:
                     if ident!=i or not result.lease.scroll_target_current(frame,cmd):return False
                 elif f.exact_target_current(ident,latest) is not True:return False
                 if cmd.verb in COORD:
@@ -354,6 +365,12 @@ class DirectCScheduler:
                     or context_holder["witness"] is not None or not recipient(brain)
                     or not permit_current()):
                 return False
+            if c2:
+                if not c2_command_allowed(seed.command,first=True) or not seed.lease.c2_target_bound:return False
+                brain.cfg.max_turns=C2_MAX_ACTIONS
+                seed._c2=True;context_holder["seed"]=seed
+                permit.provider._kouwen_c2_continuation=seed.prepare_c2_continuation
+                permit.provider._kouwen_c2_context=seed.c2_continuation_context
             if single_scroll:
                 if (not trial_scroll_command(seed.command) or
                         seed.lease.scroll_target_bound and not seed.lease.scroll_target_matches(seed.frame,seed.command)):
