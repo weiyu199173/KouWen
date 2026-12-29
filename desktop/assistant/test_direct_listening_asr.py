@@ -313,3 +313,24 @@ class ActualDirectListening(unittest.TestCase):
 
 class ActualC1DirectListening(ActualDirectListening):
     from .native_c_trial import C_TRIAL_KEYBOARD_SCROLL as c_trial
+
+
+class DirectAsrParserCategoryTests(unittest.TestCase):
+    def test_http200_json_failure_categories_do_not_export_body_or_weaken_acceptance(self):
+        for payload,category in (
+            (b'not-json',"responseJsonMalformed"),
+            (b'{"text":"one","text":"two"}',"responseJsonMalformed"),
+            (b'{"error":"synthetic private"}',"responseJsonError"),
+            (b'{"duration_ms":-1,"text":"ok"}',"responseJsonDuration"),
+            (b'{"text":3}',"responseJsonSchema"),
+            (b'{"text":" "}',"responseTextEmpty"),
+            (json.dumps({"text":"x"*2001}).encode(),"responseTextTooLong"),
+            (json.dumps({"text":"line\nline"}).encode(),"responseTextControl"),
+            (json.dumps({"text":KEY}).encode(),"responseTextSecret")):
+            counts=[]
+            self.assertIsNone(direct._parse(payload,KEY,counts.append))
+            self.assertEqual(counts,[category])
+            self.assertIn(category,direct.ASR_DIAGNOSTICS)
+        counts=[]
+        self.assertEqual(direct._parse(json.dumps({"text":"你好"}).encode(),KEY,counts.append),"你好")
+        self.assertFalse(counts)

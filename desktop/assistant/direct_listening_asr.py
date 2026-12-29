@@ -43,6 +43,8 @@ ASR_DIAGNOSTICS = frozenset((
     "http413", "http415", "http422", "http429", "http503", "httpOther4xx",
     "httpOther5xx", "httpRedirect", "httpOther", "responseFramingRejected",
     "responseBodyInvalid", "responseJsonRejected", "responseAccepted", "sourceWithdrawn",
+    "responseJsonMalformed", "responseJsonSchema", "responseJsonError", "responseJsonDuration",
+    "responseTextEmpty", "responseTextTooLong", "responseTextControl", "responseTextSecret",
     "deadlineExceeded", "timeout", "tlsVerifyFailed", "tlsFailed", "transportFailed", "httpProtocolFailed",
     "otherFailure",
 ))
@@ -102,27 +104,33 @@ def _invalid_constant(_):
     raise ValueError("invalid JSON constant")
 
 
-def _parse(raw, key):
+def _parse(raw, key, mark=lambda _:None):
     # Actual official RC.1 speech-to-text-deepseek/lib/index.js:
     # recognized = z.object({text: z.string(), duration_ms: z.number().optional()})
     # request_id is NOT required. Optional metadata does not become output.
-    if not 0 < len(raw) <= MAX_RESPONSE:
+    # Report only local fixed category, never returned text or provider body.
+    def rejected(category):
+        mark(category)
         return None
+    if not 0 < len(raw) <= MAX_RESPONSE:
+        return rejected("responseJsonMalformed")
     try:
         obj = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_invalid_constant)
-        if type(obj) is not dict or "error" in obj:
-            return None
+        if type(obj) is not dict:return rejected("responseJsonSchema")
+        if "error" in obj:return rejected("responseJsonError")
         if "duration_ms" in obj and (type(obj["duration_ms"]) not in (int, float)
                                      or not math.isfinite(obj["duration_ms"]) or obj["duration_ms"] < 0):
-            return None
+            return rejected("responseJsonDuration")
         text = obj.get("text")
-        if (type(text) is not str or not text.strip() or len(text) > 2000
-                or any(unicodedata.category(c).startswith("C") or unicodedata.category(c) in ("Zl", "Zp") for c in text)
-                or key in text):
-            return None
+        if type(text) is not str:return rejected("responseJsonSchema")
+        if not text.strip():return rejected("responseTextEmpty")
+        if len(text)>2000:return rejected("responseTextTooLong")
+        if any(unicodedata.category(c).startswith("C") or unicodedata.category(c) in ("Zl","Zp") for c in text):
+            return rejected("responseTextControl")
+        if key in text:return rejected("responseTextSecret")
         return text
     except (ValueError, TypeError, UnicodeError, OverflowError, RecursionError):
-        return None
+        return rejected("responseJsonMalformed")
 
 
 def _remaining(deadline):
@@ -302,7 +310,7 @@ def _read_response(response, sock, deadline, current, key, mark):
         return None
     # http.client only sets the remaining length to zero/None after the actual
     # final framing. It throws on truncated chunked transfer decoding.
-    result = _parse(data, key)
+    result = _parse(data, key, mark)
     if result is None:mark("responseJsonRejected")
     return result
 
