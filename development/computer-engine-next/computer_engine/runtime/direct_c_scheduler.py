@@ -7,7 +7,7 @@ same-task final requires the existing Host's independently retained revision
 and release/effect handoff, never a fabricated enqueue/readback witness.
 """
 from __future__ import annotations
-import asyncio
+import asyncio,time
 from dataclasses import asdict
 from freefall.commands import Command
 from freefall.server.dispatch import SessionBrain, WireGate, WireSink
@@ -101,7 +101,7 @@ class DirectCScheduler:
             h=dict(permit.header);g=dict(permit.grant);a=dict(permit.accepted)
             i=b.frame_identity
             if h.get("v")==2:
-                from .multi_target_wire import valid_header as validate
+                from .multi_target_wire import valid_header as validate,valid_v2_direct_accept as validate_accept
                 # Explicit target claim: preserve original request/frame
                 # identity while selecting independently pre-bound task.
                 proposal=result.target_proposal
@@ -109,13 +109,13 @@ class DirectCScheduler:
                     return reject("not the original v2 C proposal")
                 if type(claim) is not TargetClaim and proposal.alias!="new":
                     return reject("old C needs exact selected execution claim")
-            else:validate=valid_header
-            if (i is None or not validate(h) or not valid_direct_grant(g) or not valid_direct_accept(a)
+            else:validate=valid_header;validate_accept=valid_direct_accept
+            if (i is None or not validate(h) or not valid_direct_grant(g) or not validate_accept(a)
                     or h.get("direct_grant")!=g or g["configuration"]!=CONFIGURATION
                     or any(h.get(k)!=getattr(b,k) for k in FIELDS)
                     or h["text_hash"]!=text_hash(b.final_text)
                     or h["clock_ref"]!=i.clock_ref
-                    or {k:v for k,v in a.items() if k!="retained_final"}!={"route":"C","relation":d.relation,"task_id":x.task_id,
+                    or {k:v for k,v in a.items() if k not in {"retained_final","transition","retained_goal_deadline_ns"}}!={"route":"C","relation":d.relation,"task_id":x.task_id,
                             "revision":x.revision,"authority_epoch":b.authority_epoch,
                             "frame_hash":digest(asdict(i)),"configuration":g["configuration"],
                             "dsh_configuration":g["dsh_configuration"]}
@@ -143,7 +143,18 @@ class DirectCScheduler:
                     or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
                                            c_trial=permit.runtime.selection.c_trial)):
                 return reject("bounded C2 first pointer proposal unavailable")
-            if c2 and (not c3 or d.relation=="new"):
+            slot=None
+            if c3 and result.target_proposal.transition is not None:
+                from .c3_new_goal import retain_new_goal
+                slot=retain_new_goal(permit.runtime,permit,result,claim)
+                if slot is None:return reject("exact retained independent goal unavailable","owner_input_unavailable")
+                return CDispatchReceipt("deferred","distinct retained goal; old input not reused")
+            if c3 and "c3_reobserve_new" in g:
+                slot=permit.runtime._c3_new_goal
+                if (slot is None or d.relation!="new" or d.goal!=slot.goal
+                        or not slot.fresh_current(h,result.lease.original_for_owner(),i)):
+                    return reject("exact retained new goal observation unavailable","owner_input_unavailable")
+            if c2 and (not c3 or d.relation=="new") and not (slot is not None and slot.handoff is not None):
                 from .c2_quiescence import new_c_issue
                 issue=new_c_issue(permit.runtime,permit)
                 if issue is not None:
@@ -158,7 +169,7 @@ class DirectCScheduler:
                         or type(claim) is TargetClaim and (x.prior_revision!=previous.revision or x.native_task_id!=previous.native_task_id)
                         or previous.owner_generation!=b.owner_generation or previous.project_ref!=b.project_ref):
                     return reject("exact prior native execution grant unavailable","blocked_prior_outcome")
-            if (not continuation and (d.relation!="new" or h["v"]==1 and prior_g is not None)) or permit.native_ref is not None:
+            if (not continuation and (d.relation!="new" or prior_g is not None and slot is None)) or permit.native_ref is not None:
                 return reject("same-task update requires actual Host retention and release/effect handoff","blocked_prior_outcome")
             from .active_c_handoff import handoffs
             pending_handoff=handoffs(o).get((x.profile_ref,x.task_id))
@@ -401,6 +412,36 @@ class DirectCScheduler:
                         and permit.execution_current() is True)
             except Exception:return False
 
+        def admit_new_goal(r,c):
+            return (slot is not None and r is result and c is claim and x.revision==1
+                    and slot.fresh_current(h,result.lease.original_for_owner(),i)
+                    and permit.request_current() is True)
+
+        async def start_new_goal(seed,frame,owner,nid,brain):
+            # Only original scheduled transfer may switch native lane. Old
+            # task ID remains retired; current original new ID/rev1 are exact.
+            try:
+                def current(f0):
+                    return (slot is not None and permit.runtime._c3_new_goal is slot and slot.state=="ready"
+                        and time.monotonic_ns()<slot.deadline and seed is context_holder["seed"]
+                        and seed._owner is o and owner is o and seed._native_id==nid
+                        and brain is context_holder["brain"] and o.current==nid and o.planning is None
+                        and not seed._entered and not seed._cancelled.is_set()
+                        and f0 is seed.frame and seed.lease.original_for_owner() is f0
+                        and current_identity(b,f0,o,nid)==i and seed.lease.c2_target_current(f0,seed.command)
+                        and permit.execution_current() is True)
+                if not current(frame):return False
+                if slot.handoff is not None:
+                    from .native_handoff_wire import native_channel
+                    from .active_c_handoff import handoffs
+                    lane=native_channel(o)
+                    if (lane is None or not await lane.resume_new(slot.handoff,result,claim,nid,current)
+                            or not current(frame) or lane.consumed(slot.handoff) is not True):
+                        return False
+                    handoffs(o).pop((slot.prior.profile_ref,slot.prior.task_id),None)
+                return current(frame) and slot.consume()
+            except Exception:return False
+
         def identity_for(frame,owner):
             return f.identity_for(frame,o) if owner is o and scope_live() else None
 
@@ -424,7 +465,10 @@ class DirectCScheduler:
                     if not configure_selected_goal(seed,brain,permit,prior_context=(claim.target.context if continuation and type(claim) is TargetClaim else "")):return False
                 if c3:
                     from .chained_trial import C3_CONTINUE_PROMPT
-                    permit.provider._kouwen_c3_prompt=C3_CONTINUE_PROMPT
+                    from .c3_goal_progress import C3_CONTINUATION_PROMPT
+                    permit.provider._kouwen_c3_prompt=C3_CONTINUE_PROMPT+C3_CONTINUATION_PROMPT
+                    permit.provider._kouwen_c3_open_progress=seed.open_c3_progress
+                    permit.provider._kouwen_c3_discard_progress=seed.discard_c3_progress
                 permit.provider._kouwen_c2_continuation=seed.prepare_c2_continuation
                 permit.provider._kouwen_c2_context=seed.c2_continuation_context
             if single_scroll:
@@ -452,7 +496,10 @@ class DirectCScheduler:
             identity_for=identity_for,effect_current=effect_current,configure_seed=configure_seed,
             execution_barrier=barrier,advance_current=advance,
             approved_context=approved,context_current=context_current,
-            resume_preflight=resume_preflight if c3 and pending_handoff is not None else None)
+            resume_preflight=resume_preflight if c3 and pending_handoff is not None else None,
+            new_goal_admit=admit_new_goal if slot is not None else None,
+            new_goal_start=start_new_goal if slot is not None else None,
+            new_goal_abort=slot.cancel if slot is not None else None)
         if receipt.status=="scheduled":
             if (type(receipt.native_ref) is not NativeCTaskRef or type(permit.native_ref) is not NativeCTaskRef
                     or not receipt.native_ref.matches(x,permit.native_ref.native_task_id)

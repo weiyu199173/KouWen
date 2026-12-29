@@ -58,3 +58,5 @@ C3新目标关系的原v2 wire+Host软件阶段：23/23 exact wire parser/旧协
 07:27 负责人确认下一次真人验收为未知真实持续目标，不预告具体内容、不使用事先编写的URL、坐标、测试话术或固定动作顺序；在此之前只准备通用真实链路，取消小里程碑真人复验。此前已验收main与历史C1/C2独立保留，不擅自合入main。
 
 D-only完整官方RC1源代码候选：沿ec71136必要工作区资源适配及真实官方Session模块；exclusive D-only模式严格独立签名ready `kouwen-native-owner-d-only-v1`，元数据setup无digest时不可执行；已审review SHA256匹配当前实际workflow/preset/workspace/receiver后才可派发goal-only原完整Session。该模式不启用官方ASR/旧first/旧单任务固定通道，不复制叩问API key，不为A/C启动或查询DSH。Node27通过、1既有环境相关跳过；6组真实 pinned RC1 SDK 夹具均通过（非真实用户模型/DSH实例），完整Session新建、续接、改口、作用域、精确Stop与未知不重发。当前仅独立bridge源码，C3 Host lazy D与单独D-enabled review及真机仍未完成，不安装。
+
+07:38 按负责人最终指示完成选定C3机械观察闭环源码：每个真实原生输入只等待原ACK、释放侧证与更新实际画面；模型下一轮直接根据完整当前目标、实际当前画面及短抽象进度决定action/observe/wait/goal_check。原17步合成原Brain/owner链路首决策1、后续17、整体目标独立核验1、17次原生输入ACK与结算，独立逐步语义效果核验0；5种指针动作、只读观察/等待均回归。目标完成的准确简短反馈只允许最终明确goal_check提出并在真实新画面上独立核对，未完成或不明确时继续规划，非成功时不出具结果。最后物理额度耗尽仍允许最多3个只读观察/整体核验，不授权第N+1个输入；未实际完成则保留进度暂停。原C1/C2保持各自语义，旧main不修改。选定C3独立新TaskID queue/replace原两阶段native+原scheduler源代码已入本候选，多项合成新目标控制回归，非真实桌面。仍待完整文档原生能力、已结算异常恢复、真实D-only官方适配、整体软件回归及独立安装候选，先不启动、不要求用户预告其下次持续任务。

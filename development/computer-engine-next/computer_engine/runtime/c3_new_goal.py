@@ -1,0 +1,198 @@
+"""One bounded retained independent C3 goal on the existing native owner.
+
+No model, task allocation, input, or second scheduler. Exact initial proposal
+is retired after Host retention. Queue observes the original task terminal;
+replace freezes the exact original task then uses its strict native release.
+A fresh request with the same retained final may acquire a new native task ID
+only through the actual original C scheduler.
+"""
+from dataclasses import asdict
+from copy import deepcopy
+import asyncio,time
+from .first_decision_ipc import digest,hex64,text_hash
+from .chained_trial import is_c3_trial,C3_POINTER_CAPABILITY
+from .c3_goal_slices import GoalSliceLifecycle
+from .active_c_handoff import ActiveCHandoff,handoffs,_freeze_native_owner
+from .native_handoff_wire import native_channel,native_required
+from .c2_quiescence import idle_issue,ledger_issue
+
+C3_NEW_HANDOFF_CAPABILITY="kouwen.c3.handoff-new.v1"
+_FINAL_FIELDS=("profile_ref","project_ref","owner_generation","source","source_epoch","authority_epoch",
+               "utterance_id","utterance_revision","task_id","revision","text_hash")
+
+class PendingNewGoal:
+    __slots__=("runtime","old_permit","prior","job","seed","header","token","deadline","transition",
+               "goal","cancel_witness","state","handoff","worker","frame_floor")
+    def __init__(self,rt,old,header,a,goal):
+        self.runtime=rt;self.old_permit,self.prior,self.job,self.seed=old
+        self.header=deepcopy(header);self.token=a["retained_final"];self.deadline=a["retained_goal_deadline_ns"]
+        self.transition=a["transition"];self.goal=goal
+        self.cancel_witness=None;self.state="retained";self.handoff=None;self.worker=None
+        self.frame_floor=None
+    def live(self):
+        rt=self.runtime;o=rt.owner
+        return (rt._c3_new_goal is self and self.state not in ("cancelled","expired","spent")
+                and time.monotonic_ns()<self.deadline and rt.live() and rt._c2_last_transfer is not None
+                and rt._c2_last_transfer[1:]==(self.prior,self.job,self.seed)
+                and o._kouwen_c_native.get((self.prior.profile_ref,self.prior.task_id))==self.prior
+                and rt.scope_epoch==self.header["authority_epoch"]
+                and rt.scope_key==rt.key(self.header,self.header["direct_grant"]))
+    def bind_cancel(self,header,reserved):
+        from .multi_target_wire import V2_BASE,valid_reply_wire
+        try:
+            if (self.cancel_witness is not None or self.header!=header or not self.live()
+                    or not valid_reply_wire(reserved) or reserved["op"]!="reserved"
+                    or reserved["header_hash"]!=digest(header)):return False
+            self.cancel_witness={k:reserved[k] for k in V2_BASE};self.cancel_witness["op"]="cancel"
+            return True
+        except Exception:return False
+    def cancel(self,reason="cancelled"):
+        if self.state in ("cancelled","spent","expired"):return False
+        self.state=reason
+        if self.runtime._c3_new_goal is self:self.runtime._c3_new_goal=None
+        # Queue never stops its old goal. If replacement already froze it,
+        # leave native lane frozen; do not claim release or replay anything.
+        if self.handoff is not None and self.handoff.phase!="cancelled":
+            self.handoff.phase="cancelled"
+            lane=native_channel(self.runtime.owner)
+            if lane is not None and lane.handoff is self.handoff:lane.close()
+            task=self.handoff.freeze_worker
+            if task is not None and self.job.done() and not task.done():task.cancel()
+        if self.worker is not None and self.worker is not asyncio.current_task() and not self.worker.done():
+            self.worker.cancel()
+        return True
+    def matches_fresh(self,header):
+        try:
+            g=header["direct_grant"]
+            return (self.live() and self.state=="ready" and self.cancel_witness is not None
+                    and g.get("c3_reobserve_new")==self.token and g.get("prior_c")==asdict(self.prior)
+                    and header["request_id"]!=self.header["request_id"] and all(header[k]==self.header[k] for k in _FINAL_FIELDS)
+                    and len(header["targets"])==1 and header["targets"][0]["alias"]=="new"
+                    and header["targets"][0]["task_id"]==self.header["task_id"]
+                    and self.runtime.key(header,g)==self.runtime.scope_key)
+        except Exception:return False
+    def fresh_current(self,header,frame,identity):
+        if not self.matches_fresh(header) or self.frame_floor is None:return False
+        i=self.frame_floor
+        if (identity is None or identity.epoch!=i.epoch or identity.mapping!=i.mapping
+                or identity.frame_seq<i.frame_seq or identity.captured_ns<i.captured_ns):return False
+        if self.handoff is not None:
+            lane=native_channel(self.runtime.owner)
+            return lane is not None and lane.release_current(self.handoff,frame,identity)
+        return True
+    def consume(self):
+        if self.runtime._c3_new_goal is not self or self.state!="ready":return False
+        self.state="spent";self.runtime._c3_new_goal=None
+        return True
+
+def retain_new_goal(rt,permit,result,claim):
+    try:
+        o=rt.owner;old=rt._c2_last_transfer;h=permit.header;a=permit.accepted
+        if (not is_c3_trial(rt.selection.c_trial) or rt._c3_new_goal is not None
+                or h["direct_grant"].get("c3_new_goal") is not True
+                or claim.proposal.transition not in ("queue","replace") or claim.proposal.transition!=a.get("transition")
+                or claim.execution.revision!=1 or claim.execution.native_task_id is not None
+                or claim.execution.task_id!=h["task_id"] or old is None or asdict(old[1])!=h["direct_grant"]["prior_c"]
+                or old[1].task_id==h["task_id"] or not hex64(a.get("retained_final"))
+                or type(a.get("retained_goal_deadline_ns")) is not int
+                or not 0<a["retained_goal_deadline_ns"]-time.monotonic_ns()<=rt.selection.c3_max_seconds*1_000_000_000
+                or permit.request_current() is not True or o._kouwen_c_native.get((old[1].profile_ref,old[1].task_id))!=old[1]
+                or type(old[3]._c3_goal) is not GoalSliceLifecycle or old[3]._c3_goal.selection is not rt.selection
+                or old[3]._c3_goal.state not in ("running","paused","completed","stopped")
+                or C3_POINTER_CAPABILITY not in o.capabilities):
+            return None
+        if a["transition"]=="replace" and not old[2].done() and (
+                not native_required(o) or C3_NEW_HANDOFF_CAPABILITY not in o.capabilities):return None
+        slot=PendingNewGoal(rt,old,h,a,result.decision.goal)
+        if not result._adoption.acquire(blocking=False):return None
+        result.lease.cancel() # the old-view proposed new input is NEVER adopted
+        rt._c3_new_goal=slot
+        return slot
+    except Exception:return None
+
+def _released_settled(slot):
+    # Exact checked native RELEASE is the current no-held evidence during a
+    # frozen native lane. The rolling client.state reporter may legitimately
+    # pause. All actual posted ledger entries must still have strict ACKs.
+    from .verified_readback import command_clock,COMMAND_CLOCK_FIELD,finite_time
+    o=slot.runtime.owner;s=slot.seed;l=s.action_ledger
+    lane=native_channel(o)
+    if (lane is None or lane.handoff is not slot.handoff or lane.evidence is None
+            or lane.evidence.status!="released" or l.incomplete or o.held or s._brain.gate.held):
+        return False
+    for a in l.actions:
+        c=a.native_clock
+        if (a.native_ok is not True or a.cancelled or a.conflict or not finite_time(a.native_at)
+                or c is None or a.source.epoch!=s.binding.frame_identity.epoch
+                or a.source.mapping!=s.binding.frame_identity.mapping
+                or not command_clock({COMMAND_CLOCK_FIELD:dict(clock_ref=c.clock_ref,mono_ns=c.mono_ns)},
+                                     a.source,required=True)[0]):
+            return False
+    return bool(l.actions) or (not s._sent and s._action is None and not l._observed_input)
+
+async def observe_new_goal(o,header,receipt,emit):
+    """Called after the exact private deferred reply is constructed."""
+    rt=o._direct_owner_runtime;slot=rt._c3_new_goal
+    status="unverified";frame_hash=None;matched=False
+    try:
+        if (slot is None or slot.header!=header or not slot.live() or slot.cancel_witness is None
+                or receipt.get("transition")!=slot.transition or receipt.get("retained_final")!=slot.token
+                or receipt.get("retained_goal_deadline_ns")!=slot.deadline):return
+        matched=True
+        slot.worker=asyncio.current_task()
+        left=(slot.deadline-time.monotonic_ns())/1e9
+        async with asyncio.timeout(left):
+            old=slot.seed;goal=old._c3_goal;ref=slot.prior
+            if slot.transition=="replace" and not slot.job.done():
+                if (o.current!=ref.native_task_id or o.job is not slot.job
+                        or o._kouwen_active_c_seed is not old or goal.state!="running"
+                        or handoffs(o) or C3_NEW_HANDOFF_CAPABILITY not in o.capabilities):
+                    return
+                h=ActiveCHandoff(ref,old,slot.job);slot.handoff=h
+                handoffs(o)[(ref.profile_ref,ref.task_id)]=h
+                goal.state="handoff";goal.reason="explicit_independent_goal_replacement"
+                old.cancel() # old exact seed veto before awaiting release
+                h.freeze_worker=asyncio.create_task(_freeze_native_owner(o,h))
+                await asyncio.shield(h.freeze_worker)
+                if not slot.live() or not _released_settled(slot):return
+                callback=getattr(old,"_c3_interrupted_emit",None)
+                if not callable(callback) or callback(slot) is not True:return
+                goal.state="interrupted";goal.reason="released_for_independent_goal"
+            else:
+                # A queue never cancels old. Replace racing a normal terminal
+                # also preserves that native outcome instead of relabeling.
+                if not slot.job.done():
+                    try:await asyncio.shield(slot.job)
+                    except asyncio.CancelledError:
+                        if asyncio.current_task().cancelling() or not slot.job.done():raise
+                await asyncio.sleep(0) # original terminal/retire callbacks
+                if not slot.live() or idle_issue(o) is not None or slot.old_permit.phase!="retired":return
+                if ledger_issue(old) is not None:return
+                if getattr(old,"_c3_terminal_status",None) not in ("verified","stopped"):
+                    # Unfinished paused goal must never be treated as completed.
+                    # Explicit replace can truthfully close a queued retired
+                    # goal, but requires the separate exact paused-stop UI seam.
+                    return
+            from .native_frame_factory import native_factory
+            f=native_factory(o);base=old.binding.frame_identity
+            last=getattr(old._proof,"identity",None)
+            if last is not None and last.epoch==base.epoch and last.mapping==base.mapping:
+                base=last
+            event=o._frame_meta_changed
+            while slot.live() and f is not None:
+                event.clear()
+                i=f.latest_fresh(3_000_000_000);frame=f.latest_frame
+                if (i is not None and i.epoch==base.epoch and i.mapping==base.mapping
+                        and i.captured_ns>=base.captured_ns and i.frame_seq>=base.frame_seq
+                        and 0<=f.now_ns()-i.captured_ns<=3_000_000_000
+                        and (slot.handoff is None or native_channel(o).release_current(slot.handoff,frame,i))):
+                    slot.frame_floor=i;slot.state="ready"
+                    if slot.handoff is not None:slot.handoff.phase="ready"
+                    status="ready";frame_hash=digest(asdict(i));break
+                await event.wait()
+    except asyncio.CancelledError:raise
+    except Exception:pass
+    finally:
+        if matched and slot is not None and status!="ready":slot.cancel("expired" if time.monotonic_ns()>=slot.deadline else "cancelled")
+        try:emit(dict(receipt,status=status,frame_hash=frame_hash))
+        except Exception:pass

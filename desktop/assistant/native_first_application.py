@@ -808,6 +808,8 @@ class NativeFirstApplication:
             elif (receipt.get("v")!=2 or (receipt.get("target_set_hash"),receipt.get("receipt_hash"),
                         receipt.get("target_alias"),receipt.get("execution_ref"))!=evidence):return False
             old,new=entry[9],receipt["status"]
+            feedback=receipt.get("goal_feedback")
+            if "goal_feedback" in receipt and (receipt.get("v")!=2 or new!="verified" or entry[4].c_trial!=C_TRIAL_GOAL_CONTINUOUS):return False
             if new=="retired_unknown" and (receipt.get("v")!=2 or entry[4].c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION):return False
             if new=="goal_paused" and (receipt.get("v")!=2 or entry[4].c_trial!=C_TRIAL_GOAL_CONTINUOUS):return False
             # An unfinished C3 paused goal is terminal for the previous
@@ -831,7 +833,8 @@ class NativeFirstApplication:
                 while len(rows)>3:rows.popitem(last=False)
             if row is not None and (row["taskId"],row["revision"],row.get("route"))==(ref.task_id,ref.revision,"C"):
                 row.update(status="computer_"+("unknown" if new=="retired_unknown" else new),text="")
-            self.projection.conversation_status(rid,ref.task_id,ref.revision,"computer_"+("unknown" if new=="retired_unknown" else new))
+                if feedback is not None:row["goalFeedback"]=feedback
+            self.projection.conversation_status(rid,ref.task_id,ref.revision,"computer_"+("unknown" if new=="retired_unknown" else new),goal_feedback=feedback)
             self._c_observed=(*entry[:9],new,*entry[10:])
             return True
 

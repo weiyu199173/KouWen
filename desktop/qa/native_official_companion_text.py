@@ -476,7 +476,7 @@ class CompanionHost(Host):
                     choices.append(NativeFirstStopChoice(app,"P",b.task_id,b.revision,"停止本次待判别指令"))
             ref=app.native_c_prior()
             observed=getattr(app,"_c_observed",None)
-            if ref is not None and observed is not None and len(observed)>9 and observed[9] in ("scheduled","running","handoff"):
+            if ref is not None and observed is not None and len(observed)>9 and observed[9] in ("scheduled","running","handoff","goal_paused"):
                 choices.append(NativeFirstStopChoice(app,"C",ref.task_id,ref.revision,"停止电脑操作（当前任务）"))
             turn=app.ingress._active_turn
             if turn is not None and turn.accepted and not turn.veto.is_set():
@@ -497,7 +497,7 @@ class CompanionHost(Host):
                         or kept.deadline<=time.monotonic_ns()):continue
                 ref=kept.execution_ref or kept.binding
                 if not any((x.task_id,x.revision)==(ref.task_id,ref.revision) for x in choices):
-                    choices.append(NativeFirstStopChoice(app,"C",ref.task_id,ref.revision,"停止等待核验的改口任务"))
+                    choices.append(NativeFirstStopChoice(app,"C",ref.task_id,ref.revision,"取消等待的新任务" if getattr(kept,"transition",None) in ("queue","replace") else "停止等待的改口任务"))
             if app.dsh is not None:
                 # Original lifecycle views may contain both a still-live
                 # submitted revision and a definitively unadmitted newer

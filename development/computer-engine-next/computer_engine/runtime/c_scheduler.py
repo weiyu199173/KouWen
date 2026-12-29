@@ -97,7 +97,8 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                              retire_native, resume_current, scope_current,
                              observation_current, identity_for, effect_current,
                              approved_context="", context_current=None, execution_barrier=None, advance_current=None,
-                             configure_seed=None, resume_preflight=None):
+                             configure_seed=None, resume_preflight=None,
+                             new_goal_admit=None,new_goal_start=None,new_goal_abort=None):
     """Run on the authenticated owner's serialized event lane.
 
     host_current(result,claim,native_id_or_none,brain_or_none): exact current
@@ -147,6 +148,8 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             or advance_current is not None and not callable(advance_current)
             or configure_seed is not None and not callable(configure_seed)
             or resume_preflight is not None and not callable(resume_preflight)
+            or any(v is not None for v in (new_goal_admit,new_goal_start,new_goal_abort))
+               and (relation!="new" or not all(callable(v) for v in (new_goal_admit,new_goal_start,new_goal_abort)))
             or execution_barrier is not None and (type(execution_barrier) is not CExecutionBarrier
                  or not execution_barrier.pending or execution_barrier.bound)):
         lease.cancel()
@@ -160,7 +163,9 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
         lease.cancel()
         return CDispatchReceipt("blocked_active","existing execution remains; retain final and reobserve after actual handoff",
                           getattr(owner,"_kouwen_c_native",{}).get(key))
-    allowed,why=handoff_admission(owner,b,relation,execution=x)
+    if new_goal_admit is not None:
+        allowed,why=(new_goal_admit(result,claim) is True,"exact retained new goal observation unavailable")
+    else:allowed,why=handoff_admission(owner,b,relation,execution=x)
     if not allowed:
         lease.cancel()
         return CDispatchReceipt("blocked_prior_outcome",why)
@@ -297,6 +302,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             # reservation synchronously if transfer fails or Stop races it.
             def cancel_pending(reason="provider transfer not confirmed"):
                 seed.cancel()
+                if new_goal_abort is not None:new_goal_abort()
                 if refs.get(key) is not ref:return
                 # A failed resume reservation never overwrites the exact
                 # old executed reference when no original input was sent.
@@ -313,6 +319,13 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             async def gated_plan():
                 try:
                     if await execution_barrier.wait():
+                        if new_goal_start is not None:
+                            if await new_goal_start(seed,seed.frame,owner,t.id,brain) is True:
+                                return await owner.plan(brain,t)
+                            cancel_pending("strict independent goal activation unavailable; no new input")
+                            try:await owner.publish_tasks(t.id)
+                            except Exception:pass
+                            return
                         if strict_resume:
                             lane=native_channel(owner)
                             def resume_current_frame(frame):

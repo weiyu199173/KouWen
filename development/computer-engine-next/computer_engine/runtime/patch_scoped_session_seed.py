@@ -232,6 +232,70 @@ EDITS += [('freefall/brain/loop.py',
   '                    result.status, result.verified_p = "done", p\n'
   '                    result.summary = "verified complete after the original scoped action"')]
 
+# Selected C3 strict non-input proposals stay off the native dispatcher.
+EDITS += [('freefall/brain/loop.py',
+  '                elif not guard.text.strip() and not self._stopping():\n'
+  '                    # A stream of role or usage events can end normally.',
+  '                elif (not guard.text.strip() and seed is not None and seed._c3_noninput is not None\n'
+  '                      and seed._c3_noninput.current(seed,original=True)):\n'
+  '                    pass  # exact strict C3 non-input proposal; intentionally no native line\n'
+  '                elif not guard.text.strip() and not self._stopping():\n'
+  '                    # A stream of role or usage events can end normally.'),
+ ('freefall/brain/loop.py',
+  '        if n_cmds == 0 and not cut and not skipped and not stopped:\n'
+  '            self.feedback.append("Your last reply had no valid command lines. Reply with commands only.")',
+  '        if (n_cmds == 0 and not cut and not skipped and not stopped\n'
+  '                and not (seed is not None and seed._c3_noninput is not None)):\n'
+  '            self.feedback.append("Your last reply had no valid command lines. Reply with commands '
+  'only.")'),
+ ('freefall/brain/loop.py',
+  '            if prepared is not None:\n'
+  '                prepared.end_first_turn()\n'
+  '            if prepared is not None or seed is not None and seed.pending_effect():',
+  '            if prepared is not None:\n'
+  '                prepared.end_first_turn()\n'
+  '            if prepared is None and seed is not None and seed._c3_noninput is not None:\n'
+  '                from computer_engine.runtime.c3_noninput import consume_noninput\n'
+  '                observed=await consume_noninput(seed,self,turn,n,stopped)\n'
+  '                if self._stopping():\n'
+  '                    result.status, result.summary = "stopped", "interrupted"\n'
+  '                    break\n'
+  '                if observed is True:\n'
+  '                    result.status,result.summary,result.verified_p="done","independent current goal '
+  'observation",None\n'
+  '                    break\n'
+  '                if observed is None:\n'
+  '                    result.status,result.summary="goal_paused","goal not complete; current observation '
+  'unavailable"\n'
+  '                    break\n'
+  '                self._turn_mutated=False\n'
+  '                continue\n'
+  '            if prepared is not None or seed is not None and seed.pending_effect():')]
+
+
+# Selected C3 plans from the real settled scene, with no per-action semantic model query.
+EDITS += [('freefall/brain/loop.py',
+  '            if prepared is not None or seed is not None and seed.pending_effect():\n'
+  '                checked=seed',
+  '            if (seed is not None and getattr(seed, "_c3_goal", None) is not None\n'
+  '                    and seed._c3_goal.selection is not None\n'
+  '                    and (prepared is not None or seed.pending_effect())):\n'
+  '                if stopped or (prepared is not None and n!=1) or self._stopping():\n'
+  '                    result.status,result.summary="goal_paused","goal retained; input not settled"\n'
+  '                    if self._stopping():result.status,result.summary="stopped","interrupted"\n'
+  '                    break\n'
+  '                settled=await seed.observe_selected_c3_action()\n'
+  '                if self._stopping():\n'
+  '                    result.status,result.summary="stopped","interrupted"\n'
+  '                    break\n'
+  '                if not settled or not seed._c3_goal.after_verified_turn(turn):\n'
+  '                    result.status,result.summary="goal_paused","goal retained; actual state/budget unavailable"\n'
+  '                    break\n'
+  '                self._turn_mutated=False\n'
+  '                continue  # next model decision reads current scene; no action-success model call\n'
+  '            if prepared is not None or seed is not None and seed.pending_effect():\n'
+  '                checked=seed')]
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name

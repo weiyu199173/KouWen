@@ -1150,6 +1150,7 @@ class HostFirstProjection:
         rid=item["requestId"]
         row=dict(taskId=item["taskId"],revision=item["revision"],requestId=rid,
                  route=route,status=status,text=item["text"] if route=="A" else "")
+        if route=="C" and status=="computer_verified" and item.get("goalFeedback"):row["goalFeedback"]=item["goalFeedback"]
         if route=="A" and item.get("inputText"):row["inputText"]=item["inputText"]
         prior=self._conversation.get(rid)
         if prior is not None:
@@ -1180,7 +1181,7 @@ class HostFirstProjection:
             total-=size(expired)
             self._c_started.pop(old,None)
 
-    def conversation_status(self,request_id,task_id,revision,status):
+    def conversation_status(self,request_id,task_id,revision,status,*,goal_feedback=None):
         # Caller already verified actual native C ref/receipt. Never recreate
         # an unrelated expired history row, or infer elapsed time from text.
         with self.host.lock:
@@ -1188,7 +1189,7 @@ class HostFirstProjection:
             if row is not None and (row["taskId"],row["revision"],row["route"])==(task_id,revision,"C"):
                 if status.startswith("computer_update_") or status=="computer_reobserved":
                     if row["status"] not in ("computer_deferred","computer_goal_queued","computer_goal_replacing","computer_reobserved"):return
-                self._conversation_record(dict(row,status=status))
+                self._conversation_record(dict(row,status=status,**({"goalFeedback":goal_feedback} if goal_feedback is not None else {})))
 
     def _scope_current(self,ticket):
         return (self.host.assistant is ticket.profile and self.host.dsh_project==ticket.project

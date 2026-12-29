@@ -871,7 +871,13 @@ class FirstOwnerIPC:
                         retained_goal_deadline_ns=exact_accept["direct_accept"].get("retained_goal_deadline_ns"))
                     base={k:v for k,v in reply.items() if k!="local_only"}
                     base.update(op="reobserve",retained_final=token)
-                    from .direct_c_handoff import observe_deferred
+                    if p.transition is not None:
+                        from .c3_new_goal import observe_new_goal as observe_deferred
+                        rt=self.session._direct_owner_runtime;slot=rt._c3_new_goal
+                        if slot is None or not slot.bind_cancel(e.header,e.reserved):
+                            if slot is not None:slot.cancel()
+                            return None
+                    else:from .direct_c_handoff import observe_deferred
                     def emit(value):
                         if valid_v2_reply(value):self._emit(value)
                     job=asyncio.create_task(observe_deferred(self.session,e.header,base,emit))

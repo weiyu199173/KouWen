@@ -120,13 +120,23 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         # to the original dispatcher until strict SSE actually terminates.
         prepare=getattr(self,"_kouwen_c2_continuation",None) if continuation and not self._direct_effect else None
         buffered=[];buffered_bytes=0
+        open_progress=getattr(self,"_kouwen_c3_open_progress",None) if prepare is not None else None
+        discard_progress=getattr(self,"_kouwen_c3_discard_progress",None) if open_progress is not None else None
         if prepare is not None:
             from freefall.types import Message
             from .chained_trial import C2_CONTINUE_PROMPT
             context=getattr(self,"_kouwen_c2_context",None)
             if not callable(prepare) or not callable(context) or not full_completion or len(images)!=1:
                 raise ProviderError("invalid bounded C2 continuation source")
-            messages=[Message("system",messages[0].content+getattr(self,"_kouwen_c3_prompt",C2_CONTINUE_PROMPT)+context(images[0])),messages[1]]
+            progress=""
+            if open_progress is not None:
+                if not callable(open_progress) or not callable(discard_progress):
+                    raise ProviderError("invalid reviewed C3 progress owner")
+                progress=open_progress(images[0])
+                if type(progress) is not str:
+                    discard_progress();raise ProviderError("C3 current progress unavailable")
+            messages=[Message("system",messages[0].content+getattr(self,"_kouwen_c3_prompt",C2_CONTINUE_PROMPT)
+                              +context(images[0])+progress),messages[1]]
         # Original Freefall DeepSeek streaming path, no extra HTTP client.
         self._kouwen_role="verify" if self._direct_effect else "continuation" if continuation else "first"
         previous=self.timing
@@ -139,16 +149,22 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
                 if prepare is None:yield delta
                 else:
                     buffered_bytes+=len(delta.encode("utf-8"))
-                    if buffered_bytes>2048:
-                        raise ProviderError("bounded C2 continuation exceeds one line")
+                    if buffered_bytes>(4096 if open_progress is not None else 2048):
+                        raise ProviderError("bounded scoped continuation exceeds one envelope")
                     buffered.append(delta)
             if not self._check():raise ProviderError("retired direct first receiver")
             complete=True
             if prepare is not None:
                 line=prepare(images[0],"".join(buffered)) if self.timing.full_completion_verified is True else None
-                if type(line) is not str or not self._check():
-                    raise ProviderError("bounded C2 continuation not admitted")
-                yield line+"\n"
+                if not self._check():raise ProviderError("bounded scoped continuation not admitted")
+                if type(line) is str:yield line+"\n"
+                elif open_progress is not None:
+                    from .c3_noninput import NonInputProposal
+                    if type(line) is not NonInputProposal:
+                        raise ProviderError("C3 continuation not admitted")
+                    # Valid exact non-input proposal retained by the original
+                    # seed. Nothing is emitted to the physical dispatcher.
+                else:raise ProviderError("bounded C2 continuation not admitted")
             if not self._direct_effect and full_completion and self.timing.full_completion_verified:
                 self._direct_first_complete=True
         except (Exception,asyncio.CancelledError,GeneratorExit) as exc:
@@ -161,6 +177,7 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
                 if failure is None:failure=exc
                 raise
             finally:
+                if discard_progress is not None:discard_progress()
                 if not complete:self.timing.full_completion_verified=False
                 probe=getattr(self.timing,"_kouwen_direct_probe",None) if self.timing is not previous else None
                 if probe is not None:probe.close(self.timing,complete,failure)

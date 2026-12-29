@@ -9,7 +9,7 @@ from dataclasses import dataclass,field,replace
 import hmac,hashlib,re,secrets,time,weakref
 from .frame_contract import FrameIdentity
 from .verified_readback import (VerifiedReadback,NativeCommandClock,command_clock,native_clock_required,COMMAND_CLOCK_FIELD,
-    finite_time,matches_frame,retained)
+    finite_time,matches_frame,retained,SettledFrameReadback)
 
 CMD_ID=re.compile(r"c_[0-9]{12,20}\Z")
 ACTING=frozenset(("click","double","drag","type","press","hold","scroll","open","copy",
@@ -28,6 +28,7 @@ class SentAction:
     cancelled:bool=False
     conflict:bool=False
     effect:FrameIdentity|None=field(default=None,repr=False)
+    observed_state:FrameIdentity|None=field(default=None,repr=False)
     # Optional owner-local observation marks; never exported, not native ACK
     # timestamps and not used in permission/readback decisions.
     post_intent_ns:int|None=field(default=None,repr=False,compare=False)
@@ -39,6 +40,7 @@ class _GoalCheckpointAck:
     cmd_id:str
     native_at:float
     native_clock:NativeCommandClock
+    outcome:str="verified"
 
 class ActionLedger:
     def __init__(self,seed):
@@ -63,6 +65,14 @@ class ActionLedger:
         return len(self._goal_checkpointed)+sum(not a.cleanup for a in self._entries.values())
     @property
     def checkpointed_count(self):return len(self._goal_checkpointed)
+    @property
+    def verified_effect_count(self):
+        return sum(a.outcome=="verified" for a in self._goal_checkpointed.values())+sum(not a.cleanup and a.effect is not None for a in self._entries.values())
+    def settled_identity(self,a):
+        if a.effect is not None:return a.effect
+        goal=getattr(self.seed,"_c3_goal",None)
+        if goal is not None and getattr(goal,"selection",None) is not None:return a.observed_state
+        return None
     def checkpoint_goal_prefix(self,goal):
         """Only exact fully verified action facts; retain latest full proof.
 
@@ -77,12 +87,12 @@ class ActionLedger:
                     or goal.seed is not s or not s._task_current() or not self.ready
                     or not rows or self.input_count>goal.max_actions):
                 return False
-            if (any(a.cleanup or a.effect is None or a.native_ok is not True or a.native_clock is None
+            if (any(a.cleanup or self.settled_identity(a) is None or a.native_ok is not True or a.native_clock is None
                     or a.cancelled or a.conflict or not finite_time(a.native_at) for a in rows)
                     or s._proof is None or rows[-1].cmd_id!=s._proof.command_id
-                    or rows[-1].effect!=s._proof.identity):return False
+                    or self.settled_identity(rows[-1])!=s._proof.identity):return False
             for a in rows[:-1]:
-                self._goal_checkpointed[a.cmd_id]=_GoalCheckpointAck(a.cmd_id,a.native_at,a.native_clock)
+                self._goal_checkpointed[a.cmd_id]=_GoalCheckpointAck(a.cmd_id,a.native_at,a.native_clock,"verified" if a.effect is not None else "observed_state")
                 self._entries.pop(a.cmd_id)
             return True
         except Exception:
@@ -91,7 +101,7 @@ class ActionLedger:
 
     @property
     def unresolved(self):
-        return tuple(a for a in self._entries.values() if a.conflict or not a.cancelled and a.effect is None)
+        return tuple(a for a in self._entries.values() if a.conflict or not a.cancelled and self.settled_identity(a) is None)
     @property
     def ready(self):return not self.incomplete and not self.unresolved
     def record(self,cmd_id,verb,line,identity,*,owner,cleanup=False):
@@ -145,10 +155,10 @@ class ActionLedger:
         ok=reply["ok"];at=float(reply["at"])
         valid,stamp=command_clock(reply,a.source,required=native_clock_required(self._owner()) and ok)
         if not valid:
-            self._entries[cmd_id]=replace(a,conflict=True,effect=None);return False
+            self._entries[cmd_id]=replace(a,conflict=True,effect=None,observed_state=None);return False
         if (a.native_ok is not None and (a.native_ok is not ok or a.native_at!=at or a.native_clock!=stamp)
                 or a.cancelled and ok):
-            self._entries[cmd_id]=replace(a,conflict=True,effect=None);return False
+            self._entries[cmd_id]=replace(a,conflict=True,effect=None,observed_state=None);return False
         if a.native_ok is None:
             m,_=self._metric() if a.post_intent_ns is not None else (None,None)
             received=None
@@ -167,20 +177,21 @@ class ActionLedger:
             a=self._entries.get(cmd_id)
             if a is None:continue
             if a.native_ok is True or a.effect is not None:
-                self._entries[cmd_id]=replace(a,conflict=True,effect=None)
+                self._entries[cmd_id]=replace(a,conflict=True,effect=None,observed_state=None)
             else:self._entries[cmd_id]=replace(a,cancelled=True)
-    def _matches(self,a,proof,frame=None,identity=None,*,allow_historical=False):
+    def _matches(self,a,proof,frame=None,identity=None,*,allow_historical=False,observed=False):
         o=self._owner()
         historical=False
-        if allow_historical and type(proof) is VerifiedReadback and proof.historical_pin is not None:
+        if type(proof) is not (SettledFrameReadback if observed else VerifiedReadback):return False
+        if allow_historical and proof.historical_pin is not None and proof.historical_pin is not None:
             from .verified_readback import PinnedActionEvidence
             pin=proof.historical_pin
             historical=(type(pin) is PinnedActionEvidence and pin is getattr(self.seed,"_effect_pin",None)
                          and pin.readback_identity(self.seed,proof.original)==proof.identity)
             if not historical:return False
-        elif type(proof) is VerifiedReadback and proof.historical_pin is not None:
+        elif proof.historical_pin is not None:
             return False # historical evidence cannot reconcile or grant a later action
-        return (a is not None and type(proof) is VerifiedReadback
+        return (a is not None
                 and a.native_ok is True and a.native_at is not None and not a.conflict and not a.cancelled
                 and proof.binding==self.seed.binding and proof.command_id==a.cmd_id
                 and (proof.source_identity or proof.binding.frame_identity)==a.source
@@ -208,6 +219,21 @@ class ActionLedger:
             self._entries[a.cmd_id]=replace(a,effect=proof.identity)
             return True
         except Exception:return False
+    def observed_settled(self,proof):
+        # Mechanical settlement + actual new scene only; no semantic effect.
+        try:
+            goal=getattr(self.seed,"_c3_goal",None)
+            a=self._entries.get(proof.command_id)
+            if (goal is None or getattr(goal,"selection",None) is None or a is None or a.cleanup
+                    or a.effect is not None or a.observed_state is not None or a.native_clock is None
+                    or not self._matches(a,proof,allow_historical=True,observed=True)):
+                return False
+            self._entries[a.cmd_id]=replace(a,observed_state=proof.identity)
+            m,_=self._metric()
+            if m is not None:m.count("native","c3SettledObservation")
+            return True
+        except Exception:return False
+
     def reconcile(self,frame,identity,proofs):
         """Only unresolved entries need independently produced readbacks.
         A whole-task probability, successful ACK, screenshot change, naked

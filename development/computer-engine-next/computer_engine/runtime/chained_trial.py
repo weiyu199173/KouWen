@@ -137,7 +137,7 @@ def c3_pointer_receipt_matches(cmd,reply):
     except (TypeError,KeyError,ValueError):return False
 
 C3_CONTINUE_PROMPT=(
-    "\nC3 exact reviewed native pointer profile: exactly ONE complete action line, no prose or second line. "
+    "\nC3 exact reviewed native pointer profile: for the JSON action field exactly ONE complete action line, no prose or second line. "
     "move X Y, click X Y [left|right|middle] (single), double X Y or click X Y left x2, "
     "drag X1 Y1 X2 Y2 (different endpoints on selected screen; one bounded straight drag), "
     "scroll X Y DX DY (nonzero multiples of 120, combined magnitude at most 480). "

@@ -616,6 +616,9 @@
     computer_unknown:['操作结果待核对','本轮操作已结束，但结果证据不足，请勿直接重试。',true],
     computer_stopped:['电脑操作已停止','本轮执行已中止；已发出的操作可能仍需核对。',true],
     computer_handoff:['原操作已暂停','正在改口接续；原操作的结果并未因暂停而确认。',true],
+    computer_goal_queued:['目标已排队','当前目标完成后继续这个目标。',false],
+    computer_goal_replacing:['正在切换目标','先释放当前输入并获取新画面，再开始新目标。',false],
+    computer_interrupted:['原目标已中断','新目标已经接续；原目标没有被标记完成。',true],
     computer_goal_paused:['目标暂停 · 保留进度','任务尚未完成；保留原目标和进度，等待可继续的观察或新指令。',false],
     dsh_submitted:['DSH 委托','已提交原 DSH 任务，结果待返回。',false],
     dsh_queued:['DSH 等待执行','原任务在官方等待队列。',false],
@@ -640,7 +643,10 @@
   // Verification and the actual verified C result belong in the task/
   // conversation detail, not a separate desktop notification to dismiss.
   // Uncertainty remains uncertainty; real failures and Stop still notify.
-  const cVerificationDetails=new Set(['computer_deferred','computer_reobserved','computer_unknown','computer_verified','computer_goal_paused']);
+  const cVerificationDetails=new Set(['computer_deferred','computer_reobserved','computer_unknown','computer_verified','computer_goal_paused','computer_goal_queued','computer_goal_replacing','computer_interrupted']);
+  function validGoalFeedback(r){
+    return !Object.hasOwn(r,"goalFeedback")||(r.route==="C"&&r.status==="computer_verified"&&typeof r.goalFeedback==="string"&&r.goalFeedback.length>0&&r.goalFeedback.length<=1024&&r.goalFeedback===r.goalFeedback.trim()&&!/[\p{C}\u2028\u2029]/u.test(r.goalFeedback));
+  }
   function firstFacts(s){
     const v=s?.nativeFirstDecision;
     if(!v||typeof v!=='object'||Object.keys(v).length!==2||!isId(v.scope,ID32)||
@@ -653,7 +659,7 @@
          typeof r.text!=='string'||r.text.length>16384||
          (Object.hasOwn(r,'route')&&!['A','C','D'].includes(r.route))||
          (Object.hasOwn(r,'inputText')&&(typeof r.inputText!=='string'||!r.inputText.trim()||r.inputText.length>16384))||
-         Object.keys(r).some(k=>!['taskId','revision','requestId','status','text','route','inputText'].includes(k)))return null;
+         !validGoalFeedback(r)||Object.keys(r).some(k=>!['taskId','revision','requestId','status','text','route','inputText','goalFeedback'].includes(k)))return null;
       if(r.status==='answer'&&(r.route!=='A'||!r.text.trim())||
          r.status==='provisional'&&(r.route!=='A'||!r.text)||
          r.status.startsWith('computer_')&&r.route!=='C'||
@@ -667,7 +673,7 @@
       // control ID. No action/permission or DSH Session reference is exposed.
       out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed&&r.status!=='answer'&&!detailOnly]),
         firstInput:true,firstRoute:r.route||null,firstDetailOnly:detailOnly,ordinaryReadable:r.status==='answer',
-        firstQuestion:r.inputText||'',firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
+        firstQuestion:r.inputText||'',firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:r.goalFeedback||body||label,
         boundTaskId:r.taskId,boundRevision:r.revision,
         // Internal display latch only. The original Host's actual
         // admitted/receipt record may bind a v2 request-shaped preview
@@ -692,15 +698,15 @@
          !isRevision(r.revision)||!['A','C','D'].includes(r.route)||!Object.hasOwn(firstLabels,r.status)||
          typeof r.text!=='string'||r.text.length>16384||
          (Object.hasOwn(r,'inputText')&&(typeof r.inputText!=='string'||r.inputText.length>16384))||
-         Object.keys(r).some(k=>!['taskId','requestId','revision','route','status','text','inputText','elapsedMs'].includes(k)))return null;
+         !validGoalFeedback(r)||Object.keys(r).some(k=>!['taskId','requestId','revision','route','status','text','inputText','elapsedMs','goalFeedback'].includes(k)))return null;
       if(r.route==='A'?(r.status!=='answer'||!r.text.trim()||!r.inputText?.trim()||Object.hasOwn(r,'elapsedMs')):
          (r.text!==''||Boolean(r.inputText)||r.route==='C'&&!r.status.startsWith('computer_')||r.route==='D'&&!r.status.startsWith('dsh_')))return null;
       const timed=Object.hasOwn(r,'elapsedMs');
       if(timed&&(r.route!=='C'||!Number.isSafeInteger(r.elapsedMs)||r.elapsedMs<0||
-        !['computer_verified','computer_handoff','computer_stopped','computer_unknown','computer_goal_paused'].includes(r.status)))return null;
+        !['computer_verified','computer_handoff','computer_stopped','computer_unknown','computer_goal_paused','computer_interrupted'].includes(r.status)))return null;
       seen.add(r.requestId);
       records.push(Object.freeze({requestId:r.requestId,route:r.route,status:r.status,question:r.inputText||'',
-        reply:r.route==='A'?r.text:'',label:firstLabels[r.status][0],
+        reply:r.route==='A'?r.text:r.goalFeedback||'',label:firstLabels[r.status][0],
         summary:r.route==='A'?'':firstLabels[r.status][1],...(timed?{elapsedMs:r.elapsedMs}:{})}));
     }
     return Object.freeze({scope:v.scope,records:Object.freeze(records)});

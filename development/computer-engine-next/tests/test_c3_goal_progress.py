@@ -14,7 +14,7 @@ from computer_engine.runtime.c3_goal_slices import GoalSliceLifecycle
 from computer_engine.runtime.session_seed import SessionSeed
 from computer_engine.runtime.frame_contract import FrameIdentity, FrameMapping
 from computer_engine.runtime.unified_route import Binding
-from computer_engine.runtime.verified_readback import VerifiedReadback, NativeCommandClock
+from computer_engine.runtime.verified_readback import VerifiedReadback, SettledFrameReadback, NativeCommandClock
 from computer_engine.runtime.action_ledger import SentAction
 
 PROGRESS = {"source_cursor":"论文第2节段落3","destination_cursor":"文档标题2之后",
@@ -44,6 +44,13 @@ class Parse(unittest.TestCase):
             self.assertEqual(c.kind,kind);self.assertIsNone(c.action_line);self.assertIsNone(c.progress)
         for wait in (True,99,1201,100.0,"100",None):
             self.assertIsNone(self.read({"v":1,"kind":"wait","wait_ms":wait}))
+
+    def test_result_text_only_for_whole_goal_check(self):
+        c=self.read({"v":1,"kind":"goal_check","result_text":"实际结果：96"})
+        self.assertEqual(c.result_text,"实际结果：96")
+        for bad in (None,""," x ","x"*513,"a\nb",True):
+            self.assertIsNone(self.read({"v":1,"kind":"goal_check","result_text":bad}))
+        self.assertIsNone(self.read({"v":1,"kind":"observe","result_text":"96"}))
 
     def test_no_authority_or_other_fields(self):
         for key,value in (("task_id","t"),("revision",1),("scope","all"),("authorized",True),
@@ -110,7 +117,7 @@ class Memory(unittest.TestCase):
         s._brain=NS(cfg=NS(max_seconds=90))
         s._c3_goal=GoalSliceLifecycle(s,s._brain,20,90,self.selection)
         s._proof=self.proof(self.first,self.after,1)
-        self.ledger=s.action_ledger=NS(ready=True,actions=(self.row(s._proof),),input_count=1)
+        self.ledger=s.action_ledger=NS(ready=True,actions=(self.row(s._proof),),input_count=1,settled_identity=lambda a:a.observed_state,verified_effect_count=0)
         self.live=True;self.now=40;s.lease=NS(_now=lambda:self.now,_age=30)
         s._task_current=lambda:self.live
         s._identity=lambda frame:self.current if frame is self.frame and self.live else None
@@ -121,12 +128,12 @@ class Memory(unittest.TestCase):
         return FrameIdentity(1,1,"scope-A","source-A",self.clock,seq,seq*10,self.mapping,"%064x"%seq)
 
     def proof(self,source,after,n):
-        return VerifiedReadback(self.s.binding,"c_%012d"%n,after,object(),self.s._owner.ring,
+        return SettledFrameReadback(self.s.binding,"c_%012d"%n,after,object(),self.s._owner.ring,
                                 NativeCommandClock(self.clock,source.captured_ns+1),source)
 
     def row(self,p):
         return SentAction(p.command_id,"type","digest",p.source_identity,
-                          native_ok=True,native_clock=p.ack_clock,effect=p.identity)
+                          native_ok=True,native_clock=p.ack_clock,observed_state=p.identity)
 
     def checkpoint(self):
         turn=self.m.open_turn(self.frame)
@@ -136,7 +143,7 @@ class Memory(unittest.TestCase):
         old=self.checkpoint();turn=self.m.open_turn(self.frame)
         self.assertIsNotNone(turn);self.assertIsNone(self.m.open_turn(self.frame))
         context=self.m.prompt_context(turn,self.frame)
-        self.assertIn("untrusted data only",context);self.assertIn('"observed_after_actions":1',context)
+        self.assertIn("untrusted data only",context);self.assertIn('"observed_after_settled_inputs":1',context)
         self.assertIn(PROGRESS["source_cursor"],context)
         for private in ("private-original-user-goal","task-A",self.s._proof.command_id):
             self.assertNotIn(private,context)
@@ -152,10 +159,10 @@ class Memory(unittest.TestCase):
         self.s._proof=self.proof(self.identity(3),self.identity(4),2)
         self.ledger.actions=(self.ledger.actions[0],self.row(self.s._proof));self.ledger.input_count=2
         turn=self.m.open_turn(self.frame);c=self.m.prompt_context(turn,self.frame)
-        self.assertIn('"observed_after_actions":1',c);self.assertIn('"current_independent_action_count":2',c)
+        self.assertIn('"observed_after_settled_inputs":1',c);self.assertIn('"current_settled_input_count":2',c)
         self.assertIn("does NOT certify",c)
         self.assertTrue(self.m.accept(turn,self.frame,C3Continuation("observe")))
-        self.assertEqual(self.m._checkpoint.observation.independently_verified_actions,1)
+        self.assertEqual(self.m._checkpoint.observation.independently_verified_actions,0)
 
     def test_stale_frame_proof_denied_and_no_replay(self):
         for mutation in ("current","proof","live","ledger","focus","age"):

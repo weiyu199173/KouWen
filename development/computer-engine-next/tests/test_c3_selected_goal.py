@@ -63,12 +63,13 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
     async def finish(self):
         await asyncio.wait_for(self.s.job,15)
         async with asyncio.timeout(1):
-            while self.states[-1] not in ("verified","unknown","retired_unknown","goal_paused","stopped"):
+            while not self.states or self.states[-1] not in ("verified","unknown","retired_unknown","goal_paused","stopped"):
                 await asyncio.sleep(.001)
     async def test_real_selected_c3_goal_exceeds_dormant_ceiling_without_extra_first_request(self):
         claim=await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),17)
-        self.assertEqual(self.lanes,["first","verify"]+["continue","verify"]*16)
+        self.assertEqual(self.lanes,["first"]+["continue"]*17+["goal_check"])
+        self.assertEqual(self.goal_check_count,1);self.assertEqual(self.verify_count,0)
         self.assertEqual(self.states,["running","verified"])
         self.assertEqual(len(self.s.tasks.list()),1)
         seed=self.seed()
@@ -79,6 +80,8 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seed._c3_goal.state,"completed")
         self.assertEqual(seed.action_ledger.input_count,17)
         self.assertLessEqual(len(seed.action_ledger.actions),5);self.assertTrue(seed.action_ledger.ready)
+        self.assertEqual(seed.action_ledger.verified_effect_count,0)
+        self.assertTrue(all(a.observed_state is not None and a.effect is None for a in seed.action_ledger.actions))
         self.assertEqual(self.s.tasks.get(seed._native_id).status,"done")
         self.assertEqual(self.config.max_turns,4)
         self.assertNotIn("最多4动作",self.posts[0]["messages"][0]["content"])
@@ -91,8 +94,26 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.states,["running","verified"])
         self.assertEqual([c["line"].split()[0] for c in self.physical()],["click","double","drag","scroll","move"])
         self.assertEqual(len(self.physical()),5)
-        self.assertEqual(self.lanes,["first","verify"]+["continue","verify"]*4)
+        self.assertEqual(self.lanes,["first"]+["continue"]*5+["goal_check"])
+        self.assertEqual(self.goal_check_count,1);self.assertEqual(self.verify_count,0)
         self.assertTrue(self.seed().action_ledger.ready)
+
+    async def test_c3_feedback_only_after_whole_goal_proof(self):
+        self.desired=1;self.goal_feedback_candidate="synthetic exact result 96"
+        receipts=[];original=self.ws.send
+        async def collect(raw):
+            event=json.loads(raw)
+            if event["data"].get("op")=="computer_state":receipts.append(event["data"])
+            return await original(raw)
+        self.ws.send=collect
+        await self.start_c();await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+        self.assertNotIn("goal_feedback",receipts[0])
+        self.assertEqual(receipts[-1]["goal_feedback"],self.goal_feedback_candidate)
+        from computer_engine.runtime.multi_target_wire import valid_reply_wire
+        self.assertTrue(valid_reply_wire(receipts[-1]))
+        self.assertFalse(valid_reply_wire(dict(receipts[-1],status="unknown")))
+        self.assertFalse(valid_reply_wire(dict(receipts[-1],goal_feedback="x"*513)))
 
     async def test_c3_missing_native_pointer_receipt_never_verifies(self):
         self.desired=1;self.omit_pointer_receipt=True
@@ -102,11 +123,68 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.lanes,["first"])
         self.assertFalse(self.seed().action_ledger.ready)
 
+    async def test_c3_observe_wait_real_fresh_frame_then_action_progress(self):
+        self.desired=2
+        progress=dict(source_cursor="source page one",destination_cursor="destination paragraph one",
+                      verified_progress="first abstract extent observed")
+        self.plans=[dict(v=1,kind="observe",progress=progress),dict(v=1,kind="wait",wait_ms=100),
+                    "click 750 500"]
+        frames=[]
+        async def after_turn_frame():
+            if self.plan_count>=2:return
+            async def incoming():
+                await asyncio.sleep(.18)
+                await self.frame("blue" if self.plan_count==1 else "yellow",self.at+.15)
+            frames.append(asyncio.create_task(incoming()))
+        self.before_continuation=after_turn_frame
+        await self.start_c();await self.finish()
+        await asyncio.gather(*frames)
+        self.assertEqual(len(self.physical()),2)
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual(self.lanes,["first","continue","continue","continue","continue","goal_check"])
+        seed=self.seed()
+        self.assertEqual(seed._c3_noninput_turn_count,3) # observe, wait, independent goal_check
+        self.assertEqual(seed.action_ledger.input_count,2)
+        self.assertEqual(seed._brain.cfg.max_turns,7)
+        self.assertIn("destination paragraph one",self.posts[2]["messages"][0]["content"])
+
+    async def test_c3_observe_no_fresh_frame_pauses_not_success(self):
+        self.desired=2;self.plans=[dict(v=1,kind="observe"),"click 750 500"]
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.states,["running","goal_paused"])
+        self.assertEqual(self.lanes,["first","continue"])
+
 class SelectedPause(SelectedGoal):
     fixture_budget=8
     test_real_selected_c3_goal_exceeds_dormant_ceiling_without_extra_first_request=None
     test_c3_native_pointer_profile_multiple_primitives=None
     test_c3_missing_native_pointer_receipt_never_verifies=None
+    test_c3_observe_wait_real_fresh_frame_then_action_progress=None
+    test_c3_observe_no_fresh_frame_pauses_not_success=None
+    async def test_last_physical_credit_keeps_independent_read_only_goal_check(self):
+        self.desired=self.fixture_budget
+        claim=await self.start_c();await self.finish()
+        seed=self.seed()
+        self.assertEqual(len(self.physical()),self.fixture_budget)
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual(self.goal_check_count,1);self.assertEqual(self.verify_count,0)
+        self.assertEqual(seed._c3_goal.final_reads,1)
+        self.assertEqual(seed.action_ledger.input_count,self.fixture_budget)
+        self.assertTrue(seed.action_ledger.ready)
+        self.assertEqual(self.s.tasks.get(claim["native_ref"]["native_task_id"]).status,"done")
+
+    async def test_final_read_only_unknown_three_times_pauses_without_extra_input(self):
+        self.desired=self.fixture_budget;self.goal_unknown=True
+        await self.start_c();await self.finish()
+        seed=self.seed()
+        self.assertEqual(len(self.physical()),self.fixture_budget)
+        self.assertEqual(self.states,["running","goal_paused"])
+        self.assertEqual(self.goal_check_count,3);self.assertEqual(self.verify_count,0)
+        self.assertEqual(seed._c3_goal.final_reads,3)
+        self.assertEqual(seed._c3_goal.reason,"resource_action_budget")
+        self.assertTrue(seed.action_ledger.ready)
+
     async def test_reviewed_budget_is_real_pause_not_goal_completion(self):
         self.desired=9
         claim=await self.start_c();await self.finish()
@@ -175,11 +253,12 @@ class SelectedPause(SelectedGoal):
         self.assertEqual(current["native_ref"]["task_id"],prior["task_id"])
         self.assertEqual(current["native_ref"]["revision"],2)
         new=self.seed();self.assertIsNot(new,old)
-        self.assertEqual(new._c3_goal.earlier_verified,8)
+        self.assertEqual(new._c3_goal.earlier_verified,0) # no per-action semantic success claims
         self.assertEqual(new._c3_goal.prior_context,"previous authorized synthetic goal")
         self.assertEqual(len(self.s.tasks.list()),1)
         self.assertEqual(self.lanes.count("first"),2)
-        self.assertEqual(self.lanes.count("verify"),9)
+        self.assertEqual(self.lanes.count("verify"),0)
+        self.assertEqual(self.lanes.count("goal_check"),1)
 
     async def test_active_revision_requires_real_release_fresh_same_final_and_no_replay(self):
         from computer_engine.runtime.native_handoff_wire import KIND
@@ -236,6 +315,8 @@ class MissingPointerCapability(SelectedGoal):
     test_real_selected_c3_goal_exceeds_dormant_ceiling_without_extra_first_request=None
     test_c3_native_pointer_profile_multiple_primitives=None
     test_c3_missing_native_pointer_receipt_never_verifies=None
+    test_c3_observe_wait_real_fresh_frame_then_action_progress=None
+    test_c3_observe_no_fresh_frame_pauses_not_success=None
     async def test_c3_without_pointer_capability_never_enters_C_route(self):
         h,_=self.transaction()
         await self.send(h);await self.event("unavailable")

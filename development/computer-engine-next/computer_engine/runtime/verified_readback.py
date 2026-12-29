@@ -182,7 +182,7 @@ class PinnedActionEvidence:
                     or a.line!=cmd.as_written or a.identity.epoch!=seed.binding.frame_identity.epoch
                     or a.identity.mapping!=seed.binding.frame_identity.mapping
                     or len(acted)>C2_MAX_ACTIONS+(1 if seed._c3_goal is not None else 0)
-                    or any(r.effect is None or r.native_ok is not True or r.cancelled or r.conflict
+                    or any(seed.action_ledger.settled_identity(r) is None or r.native_ok is not True or r.cancelled or r.conflict
                            for r in acted[:-1])):
                 return None,None
         elif (a.verb!="scroll" or a.frame is not seed.frame or a.identity!=seed.binding.frame_identity
@@ -395,3 +395,30 @@ class VerifiedReadback:
                 and f.captured_ns >= seen.captured_ns
                 and (f.frame_seq != seen.frame_seq or
                      (f == seen and frame is self.original)))
+
+
+class SettledFrameReadback(VerifiedReadback):
+    """Selected C3 actual returned native input + fresh selected frame.
+    No semantic action success assertion. Exact class is distinct from
+    VerifiedReadback; never constitutes a whole-goal completion proof.
+    """
+    __slots__=()
+
+    @classmethod
+    def observe(cls,binding,*,ring,command_id,native_reply,source_identity,frame,identity,current):
+        # The actual source was validated before post and is retained as an
+        # immutable identity in the original action ledger. No two-frame
+        # semantic comparison is requested, so old image retention is not a
+        # requirement. The NEW frame must always be real, current, retained.
+        try:
+            if (type(binding) is not Binding or binding.frame_identity is None
+                    or type(source_identity) is not FrameIdentity or source_identity.epoch!=binding.frame_identity.epoch
+                    or source_identity.mapping!=binding.frame_identity.mapping or source_identity.frame_seq<binding.frame_identity.frame_seq
+                    or type(native_reply) is not dict or native_reply.get("cmd_id")!=command_id or native_reply.get("ok") is not True
+                    or not finite_time(native_reply.get("at")) or not retained(ring,frame)
+                    or not matches_frame(frame,identity)):return None
+            ok,stamp=command_clock(native_reply,source_identity,required=True)
+            if not ok or stamp is None or not readback_after_ack(source_identity,identity,frame,native_reply,required=True):return None
+            if current(binding,command_id,frame,identity) is not True or not retained(ring,frame) or not matches_frame(frame,identity):return None
+            return cls(binding,command_id,identity,frame,ring,stamp,source_identity,None)
+        except Exception:return None

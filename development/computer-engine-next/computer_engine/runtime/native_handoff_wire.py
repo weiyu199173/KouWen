@@ -132,12 +132,18 @@ class NativeHandoffChannel:
         d=m["data"]
         if (type(d) is not dict or type(d.get("v")) is not int or d["v"]!=1
                 or not strict_ticket(d.get("binding"),p.ticket)):return False
-        if d.get("op")=="rejected" and exact(d,("v","op","binding","stage")) and d["stage"]==p.stage:
+        if d.get("op")=="rejected" and exact(d,("v","op","binding","stage")) and (d["stage"]==p.stage or
+                    p.stage in ("resume_new_prepared","resume_new_activated") and d["stage"] in ("resume_new","resume_new_activate")):
             p.future.set_result(None);return True
         if p.stage=="release" and exact(d,("v","op","binding","receipt")) and d["op"]=="release_receipt":
             evidence=NativeReleaseEvidence.parse(p.ticket,self.owner.id,d["receipt"],p.nack)
             if evidence is None:return False
             p.future.set_result(evidence);return True
+        if p.stage in ("resume_new_prepared","resume_new_activated") and d.get("op")==p.stage:
+            expected={**p.payload,"op":p.stage}
+            if exact(d,expected) and all(type(d[x]) is type(expected[x]) and d[x]==expected[x] for x in expected):
+                p.future.set_result(True);return True
+            return False
         if p.stage=="resume" and d.get("op")=="resume_receipt":
             # Resume acknowledgment repeats *every* exact current proposal
             # binding field (including actual retained frame, not a UI seq).
@@ -230,6 +236,55 @@ class NativeHandoffChannel:
             self.close();raise
         except Exception:
             self.close();return False
+    async def resume_new(self,h,result,claim,native_id,current):
+        """C3 only: prepare distinct new native task, then require actual
+        TaskUpdated activation echo BEFORE the original physical plan starts.
+        The old task never resumes and old same-task Resume is unchanged.
+        """
+        from .c3_new_goal import C3_NEW_HANDOFF_CAPABILITY
+        from .chained_trial import is_c3_trial
+        from .c_execution import exact_c_coordinates
+        rt=getattr(self.owner,"_direct_owner_runtime",None)
+        slot=getattr(rt,"_c3_new_goal",None)
+        try:
+            if (self._resume_attempted or self.handoff is not h or not self.live()
+                    or h.phase!="ready" or self.ticket is None or self.evidence is None
+                    or C3_NEW_HANDOFF_CAPABILITY not in self.owner.capabilities
+                    or not is_c3_trial(rt.selection.c_trial) or slot is None or slot.handoff is not h
+                    or slot.state!="ready" or not callable(current)):return False
+            d,b,x=exact_c_coordinates(result,claim);f=b.frame_identity;p=self.ticket
+            frame=result.lease.original_for_owner()
+            if (d.relation!="new" or x.revision!=1 or x.native_task_id is not None
+                    or not uint(native_id,1) or native_id<=p.native_task_id or current(frame) is not True
+                    or b.owner_generation!=p.owner_generation or b.authority_epoch!=p.authority_epoch
+                    or task_hash(x)==p.task_ref_hash or request_hash(b)==p.old_request_hash
+                    or scope_hash(f)!=p.scope_hash or not self.release_current(h,frame,f)):
+                return False
+            self._resume_attempted=True
+            payload={"v":1,"op":"resume_new","binding":p.wire(),"new_native_task_id":native_id,
+                     "new_task_ref_hash":task_hash(x),"new_revision":1,"authority_epoch":b.authority_epoch,
+                     "request_hash":request_hash(b),"scope_hash":scope_hash(f),
+                     "frame_seq":f.frame_seq,"frame_hash":f.content_sha256}
+            prepared=await self._exchange("resume_new_prepared",p,payload)
+            if prepared is not True or not self.live() or current(frame) is not True or self._pending is not None:
+                self.close();return False
+            # The native client keeps its old pause active; register the exact
+            # activation waiter BEFORE publishing the actual new original
+            # active task row. No plan or input can run in this interval.
+            pending=Pending("resume_new_activated",p,asyncio.get_running_loop().create_future(),payload)
+            self._pending=pending
+            try:
+                await self.owner.publish_tasks(native_id)
+                async with asyncio.timeout(TIMEOUT):activated=await pending.future
+            finally:
+                if self._pending is pending:self._pending=None
+            self._resume_proved=(activated is True and self.live() and current(frame) is True
+                and result.lease.original_for_owner() is frame and self.release_current(h,frame,f))
+            if not self._resume_proved:self.close()
+            return self._resume_proved
+        except asyncio.CancelledError:self.close();raise
+        except Exception:self.close();return False
+
     def consumed(self,h):
         if self.handoff is not h or not self._resume_proved or not self.live():return False
         self.handoff=self.ticket=self.evidence=None

@@ -489,25 +489,20 @@ class NativeFrameFactory:
             if (not self._c3_source_allowed(binding) or not c3_command_allowed(cmd,first=True)
                     or cmd.verb not in C3_POINTER_VERBS):return None
             if cmd.verb!="drag":
-                return self.create_c2_target_witness(binding,frame,(cmd.args["x"],cmd.args["y"]),
-                    identity=identity,max_age_ns=max_age_ns)
-            # Exact immutable current full frame across both endpoints and
-            # the intervening corridor; a drag cannot safely ignore visual
-            # changes along its path. Both endpoint maps are independently
-            # bounded; original native gate also checks real mapping.
-            i=binding.frame_identity if identity is None else identity
-            a=cmd.args;points=((a["x1"],a["y1"]),(a["x2"],a["y2"]))
-            for x,y in points:i.mapping.to_region(x,y)
-            witnesses=[self.create_c2_target_witness(binding,frame,p,identity=identity,max_age_ns=max_age_ns) for p in points]
-            if not all(callable(w) for w in witnesses):return None
-            def current(original,latest):
-                return (self._c3_source_allowed(binding) and original==i
-                        and self.exact_target_current(original,latest)
-                        and all(w(original,latest) is True for w in witnesses))
-            return current
+                return self._create_point_witness(binding,frame,(cmd.args["x"],cmd.args["y"]),
+                    c2=True,source_identity=identity,max_age_ns=max_age_ns,clip_c3=True)
+            # One exact bounded rectangle containing BOTH endpoints, their
+            # normal point margins and the entire straight drag corridor in
+            # every retained observation. Unrelated UI animation outside
+            # this region need not invalidate the real selected target.
+            a=cmd.args
+            return self._create_point_witness(binding,frame,(a["x1"],a["y1"]),
+                c2=True,source_identity=identity,max_age_ns=max_age_ns,
+                extra_point=(a["x2"],a["y2"]),clip_c3=True)
         except Exception:return None
 
-    def _create_point_witness(self,binding,frame,point,*,c2=False,source_identity=None,max_age_ns=3_000_000_000):
+    def _create_point_witness(self,binding,frame,point,*,c2=False,source_identity=None,max_age_ns=3_000_000_000,
+                              extra_point=None,clip_c3=False):
         """One local authorized point on the original signed frame.
 
         This opt-in witness compares exact decoded RGB pixels of a fixed,
@@ -520,7 +515,11 @@ class NativeFrameFactory:
         """
         try:
             from .verified_readback import native_clock_required
-            source_allowed=self._c2_source_allowed if c2 else self._scroll_source_allowed
+            if (type(clip_c3) is not bool or clip_c3 and not c2
+                    or extra_point is not None and (not clip_c3 or type(extra_point) is not tuple or len(extra_point)!=2
+                        or any(type(v) is not int for v in extra_point) or extra_point==point)):return None
+            source_allowed=(self._c3_source_allowed if clip_c3 else
+                            self._c2_source_allowed if c2 else self._scroll_source_allowed)
             if (not source_allowed(binding) or binding.dsh_session_ref is not None
                     or binding.owner_generation!=self.generation or binding.frame_identity is None
                     or type(point) is not tuple or len(point)!=2 or any(type(v) is not int for v in point)):
@@ -542,7 +541,16 @@ class NativeFrameFactory:
             mapping.to_region(x,y) # same physical pixel mapping; never rewrite the model's point
             w,h=mapping.frame_width,mapping.frame_height
             rx=max(48,min(96,w//10));ry=max(36,min(96,h//6))
-            box=(x-rx,y-ry,x+rx+1,y+ry+1)
+            if extra_point is None:box=(x-rx,y-ry,x+rx+1,y+ry+1)
+            else:
+                x2,y2=extra_point
+                mapping.to_region(x2,y2) # independently validate actual destination
+                box=(min(x,x2)-rx,min(y,y2)-ry,max(x,x2)+rx+1,max(y,y2)+ry+1)
+            if clip_c3:
+                # Every relevant visible pixel at a real display edge is
+                # retained, with no invented off-screen margin or padding.
+                # Native mapping already proved both points in-display.
+                box=(max(0,box[0]),max(0,box[1]),min(w,box[2]),min(h,box[3]))
             full_roi=0<=box[0]<box[2]<=w and 0<=box[1]<box[3]<=h and w*h<=4*1024*1024
             source=self.receipt_for(frame)
             if source is None or not hex64(source.target_signature):return None

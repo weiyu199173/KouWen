@@ -116,6 +116,13 @@ class DirectPermit:
         if self.phase!="prepared" or not self.request_current() or result.decision is None or result.decision.binding!=self.binding:
             return False
         if [accept["route"],accept["relation"]] not in self.grant["allowed"]:return False
+        transition=getattr(result.target_proposal,"transition",None)
+        if accept.get("transition")!=transition:return False
+        if transition is not None and (not is_c3_trial(self.runtime.selection.c_trial)
+                or self.grant.get("c3_new_goal") is not True
+                or type(accept.get("retained_goal_deadline_ns")) is not int
+                or not 0<accept["retained_goal_deadline_ns"]-time.monotonic_ns()<=self.runtime.selection.c3_max_seconds*1_000_000_000):
+            return False
         self.accepted=dict(accept);self.phase="accepted"
         if is_direct_trial(self.runtime.selection.c_trial) and accept["route"]=="C":
             self.runtime.c1_verified_scroll=None
@@ -199,6 +206,7 @@ class DirectOwnerBootstrap:
         self.scope_epoch=None;self.scope_key=None;self.scheduler=None
         self.c1_verified_scroll=None # only previous independently verified direction in exact scope
         self._c2_last_transfer=None # one exact original transfer, independent of visual outcome
+        self._c3_new_goal=None # one Host-retained independent goal, no task/physical claim
         self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
         from .direct_timing import MARKER,DirectTiming
         self.metrics=DirectTiming() if os.environ.get(MARKER)=="1" else None
@@ -273,6 +281,7 @@ class DirectOwnerBootstrap:
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
+        if {"c3_new_goal","c3_reobserve_new"}&set(g) and not is_c3_trial(self.selection.c_trial):return None
         if is_direct_trial(self.selection.c_trial):
             grants={tuple(row) for row in g["allowed"]}
             c3=is_c3_trial(self.selection.c_trial)
@@ -297,17 +306,25 @@ class DirectOwnerBootstrap:
                 old_goal=getattr(previous[3],"_c3_goal",None) if previous is not None else None
                 # Do not orphan an independent unfinished logical goal by
                 # publishing another new candidate in the same reviewed owner.
-                if (any(t["alias"]=="new" for t in header["targets"]) and old_goal is not None
-                        and old_goal.state not in ("completed","stopped")):
+                fresh="c3_reobserve_new" in g;initial=g.get("c3_new_goal") is True
+                slot=self._c3_new_goal
+                if fresh:
+                    if slot is None or not slot.matches_fresh(header):return None
+                elif initial:
+                    if slot is not None:return None
+                elif (any(t["alias"]=="new" for t in header["targets"]) and
+                      (slot is not None or old_goal is not None and old_goal.state not in ("completed","stopped"))):
                     return None
-                if any(t["alias"]=="t1" for t in header["targets"])!=("prior_c" in g):return None
+                if not fresh and any(t["alias"]=="t1" for t in header["targets"])!=("prior_c" in g):return None
                 if "prior_c" in g:
                     from dataclasses import asdict
                     if previous is None:return None
                     old,ref,job,seed=previous;goal=getattr(seed,"_c3_goal",None)
                     if (asdict(ref)!=g["prior_c"] or seed.binding.authority_epoch!=header["authority_epoch"]
                             or seed._owner is not self.owner or goal is None or goal.selection is not self.selection
-                            or goal.state not in ("running","paused","handoff")
+                            or goal.state not in (("completed","stopped","interrupted") if fresh else
+                                                 ("running","paused","handoff","completed","stopped") if initial
+                                                 else ("running","paused","handoff"))
                             or self.owner._kouwen_c_native.get((ref.profile_ref,ref.task_id))!=ref):
                         return None
         # Native session's actual no-device capability is fixed at the
@@ -383,7 +400,8 @@ class DirectOwnerBootstrap:
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
                     on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial,
-                    prior_verified_scroll=prior_scroll)
+                    prior_verified_scroll=prior_scroll,allow_new_transition=g.get("c3_new_goal") is True,
+                    retained_goal=self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else None)
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return None
@@ -414,6 +432,11 @@ class DirectOwnerBootstrap:
                     and ref.matches(seed.execution,ref.native_task_id)
                     and getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))==ref)
         try:
+            slot=self._c3_new_goal
+            if slot is not None and slot.cancel_witness==value:
+                slot.cancel()
+                async def no_input():return None
+                return no_input()
             if p is not None and p.phase=="transferred" and p._transfer_stop is not None:
                 expected,ref,job,seed=p._transfer_stop
                 if (value==expected and p.native_ref==ref and seed.binding is p.binding and matches(ref,job,seed)):
@@ -476,6 +499,7 @@ class DirectOwnerBootstrap:
     def stop(self):
         # A real owner-wide Stop/revoke retires a queued goal as well; it
         # cannot silently resume later when this owner closes.
+        if self._c3_new_goal is not None:self._c3_new_goal.cancel()
         paused=self.stop_paused_goal()
         if paused is not None:
             try:asyncio.create_task(paused)

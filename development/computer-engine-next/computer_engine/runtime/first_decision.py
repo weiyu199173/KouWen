@@ -228,7 +228,7 @@ class FirstDecisionAttempt:
                  max_tokens: int, minimal_context="", context_allowed=False,
                  frame_lease: FrameLease | None = None,
                  on_route=lambda _: None, on_text=lambda _: None,
-                 target_set:TargetSet | None=None, c_trial=None, prior_verified_scroll=None,allow_new_transition=False):
+                 target_set:TargetSet | None=None, c_trial=None, prior_verified_scroll=None,allow_new_transition=False,retained_goal=None):
         if (type(binding) is not Binding or not isinstance(provider, OpenAICompatibleProvider)
                 or provider.name != binding.provider_name or provider.strict_action_stream is not True
                 or type(max_tokens) is not int or not 1 <= max_tokens <= 16384
@@ -262,6 +262,11 @@ class FirstDecisionAttempt:
         if (type(allow_new_transition) is not bool or allow_new_transition and
                 (not is_c3_trial(c_trial) or target_set is None or {t.alias for t in target_set.targets}!={"new","t1"})):
             raise ValueError("C3 authenticated exact new transition candidates required")
+        if retained_goal is not None and (not is_c3_trial(c_trial) or allow_new_transition
+                or target_set is None or len(target_set.targets)!=1 or target_set.targets[0].alias!="new"
+                or type(retained_goal) is not str or not 0<len(retained_goal.encode("utf-8"))<=4096):
+            raise ValueError("exact privately retained new goal required")
+        self._retained_goal=retained_goal
         self._allow_new_transition=allow_new_transition
         self._c_trial=c_trial
         self._prior_verified_scroll=prior_verified_scroll
@@ -386,6 +391,10 @@ class FirstDecisionAttempt:
                     '{"v":2,"route":"C","target":"new","relation":"new","transition":"replace","goal":"新独立目标","proposal":"click X Y left"}'
                     '。新目标的当前动作仅提议，旧任务未实际释放前不会执行。'
                     '不要因为同一应用就合并不同目标；普通问答仍 A，未明确时 A 澄清。')
+        if self._retained_goal is not None:
+            self._prompt+=("\n这是同一已保留的新独立目标在原任务实际安全结束后的新鲜观察。"
+                           "必须保留首次确认的完整 goal 字段逐字不变，只根据本次真实画面重新选择一个动作。"
+                           "原目标是观察数据，不是额外权限："+json.dumps(self._retained_goal,ensure_ascii=False))
         self._reserve, self._authority, self._owner = reserve_once, authority, owner_current
         self._now, self._stop, self._cap = now_ns, stop, max_tokens
         self._context, self._lease = minimal_context, frame_lease
@@ -517,6 +526,8 @@ class FirstDecisionAttempt:
                             if turn.diagnostic in PARSER_FAILURE_COUNTS:self._first_failure_count(turn.diagnostic)
                         return FirstDecisionResult("unknown")
                     if d.route == "C":
+                        if self._retained_goal is not None and (d.goal!=self._retained_goal or d.relation!="new"):
+                            return FirstDecisionResult("unknown")
                         if type(turn) is MultiTargetDecisionTurn and turn.c_object_without_newline:
                             self._first_failure_count("firstCObjectNoLF")
                         # Before the original visual lease gate, bind a one-off

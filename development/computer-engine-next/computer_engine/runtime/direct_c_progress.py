@@ -45,20 +45,27 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
     metrics=getattr(rt,"metrics",None)
     reserve_ns=getattr(pending,"reserve_ns",None) if getattr(pending,"binding",None)==b else None
     ws=o.ws;started=False
-    def emit(status):
+    def emit(status,goal_feedback=None):
         try:
             if (not lane._closed and o._first_ipc is lane and o.owner is True and o.ws is ws
                     and not o.closing and o._direct_owner_runtime is rt and rt.scope_epoch==header["authority_epoch"]
                     and rt.scope_key==scope_key and transfer._state=="released"):
                 value=dict(base,status=status)
+                if goal_feedback is not None:
+                    if status!="verified" or header.get("v")!=2:return False
+                    value["goal_feedback"]=goal_feedback
                 if header.get("v")==2 and not valid_reply_wire(value):return
                 lane._emit(value)
+                if seed._c3_goal is not None and seed._c3_goal.selection is rt.selection:
+                    seed._c3_terminal_status=status
                 if metrics is not None and reserve_ns is not None:
                     label={"running":"taskRunning","verified":"taskVerified","stopped":"taskStopped",
                            "unknown":"taskUnknown","retired_unknown":"taskRetiredUnknown","goal_paused":"taskGoalPaused","handoff":"taskHandoff"}.get(status)
                     if label is not None:metrics.count("native",label)
                     if status=="verified":metrics.sample("native","reserveToVerifiedTask",time.monotonic_ns()-reserve_ns)
+                return True
         except Exception:pass
+        return False
     def running():
         nonlocal started
         if not started and o.job is job and o.current==ref.native_task_id and o.planning is seed._brain:
@@ -103,6 +110,14 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
             previous=handoffs(o).get(key)
             if (previous is not None and previous.job is job and previous.prior==ref
                     and previous.phase!="cancelled"):
+                slot=getattr(rt,"_c3_new_goal",None)
+                if slot is not None and slot.handoff is previous and slot.seed is seed:
+                    def interrupted(actual):
+                        from .c3_new_goal import _released_settled
+                        return (actual is slot and slot.live() and slot.prior==ref and slot.job is job
+                                and job.done() and o.current is None and o.planning is None
+                                and _released_settled(slot) and emit("interrupted") is True)
+                    seed._c3_interrupted_emit=interrupted
                 emit("handoff");return
             if ended.cancelled():emit("stopped");return
             if ended.exception() is not None or ref!=o._kouwen_c_native.get(key):
@@ -111,7 +126,14 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
             task=o.tasks.get(ref.native_task_id)
             outcome=getattr(seed,"_kouwen_plan_outcome",None)
             proof=seed._proof;actions=seed.action_ledger.actions;cfg=seed._brain.cfg
-            if (started and task is not None and task.status=="done" and o.last_planned==(task.id,seed._brain)
+            goal=getattr(seed,"_c3_goal",None)
+            witness=getattr(getattr(seed,"_direct_effect",None),"_goal_witness",None)
+            if (goal is not None and goal.selection is rt.selection and goal.state=="completed"
+                    and started and task is not None and task.status=="done" and o.last_planned==(task.id,seed._brain)
+                    and task.id not in o.stopped and task.id not in o.asked and outcome==("done",None)
+                    and witness is not None and witness.completed_observation() is True):
+                emit("verified",witness.confirmed_feedback())
+            elif (started and task is not None and task.status=="done" and o.last_planned==(task.id,seed._brain)
                     and task.id not in o.stopped and task.id not in o.asked
                     and type(outcome) is tuple and len(outcome)==2 and outcome[0]=="done"
                     and type(outcome[1]) in (int,float) and math.isfinite(outcome[1]) and 0<=outcome[1]<=1

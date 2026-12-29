@@ -82,6 +82,7 @@ def _legacy_header(h):
 def _legacy_message(m):
     removed={"target_set_hash","target_alias","execution_ref","transition","retained_goal_deadline_ns"}
     if m.get("op") in ("claimed","deferred","computer_state","reobserve"):removed.add("receipt_hash")
+    if m.get("op")=="computer_state":removed.add("goal_feedback")
     legacy={**{k:v for k,v in m.items() if k not in removed},"v":1}
     a=legacy.get("direct_accept")
     if type(a) is dict and "transition" in a:
@@ -247,6 +248,12 @@ def valid_reply_wire(value):
         if (type(value) is not dict or type(value.get("v")) is not int or value["v"]!=VERSION
                 or not hex64(value.get("target_set_hash"))):return False
         op=value.get("op");route=value.get("route")
+        if "goal_feedback" in value:
+            import unicodedata
+            f=value["goal_feedback"]
+            if (op!="computer_state" or route!="C" or value.get("status")!="verified" or type(f) is not str
+                    or not 0<len(f)<=512 or f!=f.strip() or len(f.encode("utf-8"))>2048
+                    or any(unicodedata.category(c)[0]=="C" or c in "\u2028\u2029" for c in f)):return False
         transition=value.get("transition")
         if "transition" in value and (type(transition) is not str or transition not in ("replace","queue")
                 or route!="C" or value.get("target_alias")!="new"

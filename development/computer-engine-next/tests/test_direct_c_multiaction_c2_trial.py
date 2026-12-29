@@ -34,7 +34,8 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         await self.native_state()
         self.proposal="click 500 500"
         self.plans=["scroll 750 500 0 120","click 750 500"]
-        self.plan_count=0;self.verify_count=0;self.desired=3
+        self.plan_count=0;self.verify_count=0;self.goal_check_count=0;self.desired=3
+        self.goal_frames=[]
         self.refuse_effect_at=None;self.truncated=False;self.wait_at=None
         self.focus_fixture=False;self.focus_live=False;self.focus_navigation=True
         self.focus_token="d"*64;self.focus_rows=[]
@@ -82,12 +83,27 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
             try:data=json.loads(payload)
             except ValueError:data=None
             complete=True
+            from computer_engine.runtime.chained_trial import is_c3_trial
+            c3=is_c3_trial(self.fixture_trial)
             if isinstance(data,dict) and "utterance" in data:
                 self.lanes.append("first");self.assertEqual(len(pics),1)
                 if data["utterance"]=="synthetic ordinary question":
                     text='{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
                 else:text=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=data["utterance"],proposal=self.proposal))
                 if self.first_wire_override is not None:text=self.first_wire_override
+            elif isinstance(data,dict) and "questions" in data and c3:
+                # Only independent whole-goal read of one actual current
+                # frame in selected C3, never a per-action semantic check.
+                self.lanes.append("goal_check");self.assertEqual(len(pics),1)
+                self.goal_check_count+=1
+                if getattr(self,"goal_feedback_candidate",None) is not None:self.assertIn(self.goal_feedback_candidate,payload)
+                self.assertEqual([q["name"] for q in data["questions"]],["kouwen_c3_whole_goal"])
+                self.assertNotIn("kouwen_action_effect",payload)
+                self.assertTrue(self.s._kouwen_active_c_seed.action_ledger.ready)
+                choice=("whole_goal_incomplete_or_unknown" if getattr(self,"goal_unknown",False) else
+                        "whole_goal_not_complete" if getattr(self,"goal_incomplete",False)
+                        else "whole_goal_established")
+                text=json.dumps({"answers":[dict(name="kouwen_c3_whole_goal",type="choice",choice=choice)]})
             elif isinstance(data,dict) and "questions" in data:
                 self.lanes.append("verify");self.assertEqual(len(pics),2)
                 self.verify_count+=1;self.verify_started.set()
@@ -104,12 +120,33 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
                 text=json.dumps({"answers":rows})
             else:
                 self.lanes.append("continue");self.assertEqual(len(pics),1)
-                self.assertIn("synthetic continuous operation",payload)
-                self.assertEqual(len(self.physical()),self.plan_count+1)
+                if c3:
+                    from computer_engine.runtime.verified_readback import SettledFrameReadback
+                    seed=self.s._kouwen_active_c_seed
+                    self.assertIn(seed.binding.final_text,payload)
+                    self.assertIs(type(seed._proof),SettledFrameReadback)
+                    self.assertTrue(seed.action_ledger.ready)
+                    self.assertEqual(seed.action_ledger.verified_effect_count,0)
+                else:
+                    self.assertIn("synthetic continuous operation",payload)
+                    self.assertEqual(len(self.physical()),self.plan_count+1)
                 self.continuation_started.set()
                 if self.release_continuation is not None:await self.release_continuation.wait()
                 if self.before_continuation is not None:await self.before_continuation()
-                text=self.plans[self.plan_count];self.plan_count+=1
+                if c3 and len(self.physical())>=self.desired:
+                    # A deliberate model goal_check requests a strictly newer
+                    # actual original synthetic frame; no command is emitted.
+                    value=dict(v=1,kind="goal_check")
+                    if getattr(self,"goal_feedback_candidate",None) is not None:value["result_text"]=self.goal_feedback_candidate
+                    if not getattr(self,"omit_goal_frame",False):
+                        async def fresh_goal():
+                            await asyncio.sleep(.15)
+                            await self.frame("blue",self.at+.15)
+                        self.goal_frames.append(asyncio.create_task(fresh_goal()))
+                else:
+                    value=self.plans[self.plan_count];self.plan_count+=1
+                if c3:text=json.dumps(value if type(value) is dict else dict(v=1,kind="action",action=value))
+                else:text=value
                 complete=not self.truncated
             return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text,complete=complete))
         client=httpx.AsyncClient(transport=httpx.MockTransport(http));self.addAsyncCleanup(client.aclose)

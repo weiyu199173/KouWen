@@ -121,11 +121,16 @@ class SessionSeed:
         self._c2_focus=None;self._c2_candidate_focus=None
         self._c3_goal=None # selected C3 or dormant explicit fixture only
         self._c3_paused_stop=None
+        self._c3_progress_memory=None;self._c3_progress_turn=None
+        self._c3_noninput=None
+        self._c3_noninput_turn_count=0;self._c3_noninput_streak=0
         from .action_ledger import ActionLedger
         self.action_ledger=ActionLedger(self)
 
     def cancel(self):
         self._cancelled.set()
+        if self._c3_progress_memory is not None:self._c3_progress_memory.retire()
+        self._c3_progress_turn=None;self._c3_noninput=None
         if self._c3_goal is not None:self._c3_goal.stop_local()
         self._effect_pin=None;self._c2_plan=None;self._c2_focus=None;self._c2_candidate_focus=None
         detail=getattr(self,"_kouwen_native_detail_slot",None)
@@ -288,6 +293,27 @@ class SessionSeed:
         return (self._c3_goal.permits_new_action() if self._c3_goal is not None
                 else sum(not a.cleanup for a in self.action_ledger.actions)<C2_MAX_ACTIONS)
 
+    def open_c3_progress(self,frame):
+        # This is only called by the original provider continuation before
+        # making its single request. No new model, task, or frame source.
+        from .c3_goal_progress import GoalProgressMemory
+        if (not self.c3_pointer_profile() or self._c3_progress_turn is not None
+                or self._c3_noninput is not None):return None
+        if self._c3_progress_memory is None:self._c3_progress_memory=GoalProgressMemory(self)
+        memory=self._c3_progress_memory
+        turn=memory.open_turn(frame)
+        if turn is None:return None
+        context=memory.prompt_context(turn,frame)
+        if type(context) is not str:
+            memory.discard(turn);return None
+        self._c3_progress_turn=turn
+        return context
+
+    def discard_c3_progress(self):
+        turn=self._c3_progress_turn;self._c3_progress_turn=None
+        if self._c3_progress_memory is not None:
+            self._c3_progress_memory.discard(turn)
+
     def c3_pointer_profile(self):
         from .chained_trial import C3_POINTER_CAPABILITY
         return (self._c3_goal is not None and self._c3_goal.selection is not None
@@ -313,7 +339,8 @@ class SessionSeed:
             if (not self._c2 or self._first_active or self._c2_plan is not None
                     or self._effect_pin is not None or not self._task_current()
                     or not self.action_ledger.ready or self._proof is None
-                    or not self.scoped_action_credit()):
+                    or not (self.scoped_action_credit() or self._c3_goal is not None
+                            and self._c3_goal.permits_final_read())):
                 return reject("c2PlanContextRejected")
             i=self._identity(frame);f=native_factory(self._owner)
             if (i is None or f is None or not self._checked_next(frame,i)
@@ -322,7 +349,24 @@ class SessionSeed:
             c3=self.c3_pointer_profile()
             if self._c3_goal is not None and self._c3_goal.selection is not None and not c3:
                 return reject("c2PlanContextRejected")
-            cmd=(parse_c3_line if c3 else parse_c2_line)(raw,frame,self.space)
+            if c3:
+                from .c3_goal_progress import parse_c3_envelope
+                proposal=parse_c3_envelope(raw,frame,self.space,action_parser=parse_c3_line)
+                turn=self._c3_progress_turn;self._c3_progress_turn=None
+                if (self._c3_progress_memory is None
+                        or not self._c3_progress_memory.accept(turn,frame,proposal) or proposal is None):
+                    return reject("c2LineRejected")
+                if proposal.kind!="action":
+                    from .c3_noninput import NonInputProposal
+                    pending=NonInputProposal.capture(self,frame,i,proposal)
+                    if pending is None:return reject("c2PlanContextRejected")
+                    self._c3_noninput=pending
+                    return pending
+                if self._c3_goal.final_read_only:
+                    self._c3_goal.pause("resource_action_budget")
+                    return reject("c2PlanContextRejected")
+                cmd=parse_c3_line(proposal.action_line,frame,self.space)
+            else:cmd=parse_c2_line(raw,frame,self.space)
             if cmd is None:return reject("c2LineRejected")
             if cmd.verb in (C3_POINTER_VERBS if c3 else ("click","scroll")):
                 witness=(f.create_c3_target_witness(self.binding,frame,cmd,identity=i,max_age_ns=self.lease._age)
@@ -625,7 +669,7 @@ class SessionSeed:
             ok,stamp=command_clock(self._ack,base,required=required)
             if not ok:return None
             timeout=min(2.0,b.cfg.app_response_timeout_s)
-            if self.lease.scroll_target_bound or self._c2 and action.verb=="scroll":
+            if self.lease.scroll_target_bound or (self._c2 and action.verb=="scroll" and not (self._c3_goal is not None and self._c3_goal.selection is not None)):
                 # C1/C2 scroll always requires the native absolute command clock;
                 # leave every other C/legacy readback path untouched.
                 if stamp is None:return None
@@ -678,6 +722,68 @@ class SessionSeed:
     def verifier_frame(self):
         f=self._verify_frame
         return f if f is not None and self._verifier_identity(f) is not None else None
+
+    async def observe_selected_c3_action(self):
+        # No per-action model verdict. This uses only original actual native
+        # ACK+release and actual current post-ACK frame, not old pixels.
+        from .verified_readback import native_clock_required,command_clock,readback_after_ack
+        from .c2_quiescence import held_issue
+        import asyncio,time
+        goal=self._c3_goal
+        if goal is None or goal.selection is None:return False
+        a=self._action;ack=self._ack
+        if a is None or ack is None or not native_clock_required(self._owner):return False
+        valid,stamp=command_clock(ack,a.identity,required=True)
+        if not valid or stamp is None or ack.get("ok") is not True:return False
+        event=self._owner._frame_meta_changed
+        while self._task_current() and time.monotonic_ns()<goal.deadline_ns:
+            event.clear()
+            if held_issue(self._owner,after_ns=stamp.mono_ns) is None:
+                for f in reversed(self._owner.ring.latest(16)):
+                    i=self._identity(f)
+                    if (i is not None and 0<=self.lease._now()-i.captured_ns<=self.lease._age
+                            and readback_after_ack(a.identity,i,f,ack,required=True)
+                            and self.note_c3_observed(f)):return True
+            # Continue waiting on real screen frames and local state; no
+            # extra semantic model call or repeated physical input.
+            try:await asyncio.wait_for(event.wait(),.075)
+            except asyncio.TimeoutError:pass
+        return False
+
+    def note_c3_observed(self,frame):
+        from .verified_readback import SettledFrameReadback,native_clock_required,command_clock
+        from .c2_quiescence import held_issue
+        goal=self._c3_goal;a=self._action;ack=self._ack
+        if (goal is None or goal.selection is None or a is None or ack is None
+                or not self._task_current() or not native_clock_required(self._owner)):return False
+        ok,stamp=command_clock(ack,a.identity,required=True);identity=self._identity(frame)
+        if not ok or stamp is None or identity is None or held_issue(self._owner,after_ns=stamp.mono_ns) is not None:return False
+        def current(b,c,f,i):
+            return (b is self.binding and c==a.cmd_id and self._action is a and self._ack is ack and self._task_current()
+                    and self._identity(f)==i and 0<=self.lease._now()-i.captured_ns<=self.lease._age
+                    and held_issue(self._owner,after_ns=stamp.mono_ns) is None)
+        proof=SettledFrameReadback.observe(self.binding,ring=self._owner.ring,command_id=a.cmd_id,native_reply=ack,
+            source_identity=a.identity,frame=frame,identity=identity,current=current)
+        if proof is None or not self._task_current() or not self.action_ledger.observed_settled(proof):return False
+        self._proof=proof;self._verify_frame=frame
+        from .native_frame_factory import native_factory
+        factory=native_factory(self._owner)
+        self._c2_candidate_focus=factory.focus_for(frame) if factory is not None else None
+        self._c3_finish_focus(frame)
+        self._effect_pin=None;self._c2_candidate_focus=None
+        return True
+
+    def _c3_finish_focus(self,frame):
+        # Native actual field latch, independent of semantic model judgment.
+        from .native_frame_factory import native_factory
+        f=native_factory(self._owner);after=self._c2_candidate_focus
+        actual=f.focus_for(f.latest_frame) if f is not None else None
+        valid=after is not None and after.same_field(actual);cmd=self._c2_action_cmd
+        if cmd.verb=="click" and valid and cmd.args["button"]=="left" and cmd.args["count"]==1:
+            x,y=self._action.identity.mapping.to_region(cmd.args["x"],cmd.args["y"]);l,t,w,h=after.rect
+            self._c2_focus=after if l<=x<l+w and t<=y<t+h else None
+        elif cmd.verb=="type" and valid and after.same_field(self._c2_focus):self._c2_focus=after
+        else:self._c2_focus=None
 
     def note_verified(self, frame, p):
         from .verified_readback import VerifiedReadback,native_clock_required

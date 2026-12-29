@@ -10,10 +10,10 @@ import re
 from .vis_theme import gtk_common,gtk_priority,interface_theme,interface_geometry,round_native_surface
 
 _ID=re.compile(r"[a-f0-9]{32}")
-_C_TIMED=frozenset(("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused"))
+_C_TIMED=frozenset(("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused","computer_interrupted"))
 _C_STATES=frozenset(("computer_admitted","computer_deferred","computer_update_unverified",
     "computer_update_expired","computer_update_stopped","computer_reobserved","computer_scheduled",
-    "computer_running","computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused"))
+    "computer_goal_queued","computer_goal_replacing","computer_running","computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused","computer_interrupted"))
 _D_STATES=frozenset(("dsh_admitted","dsh_submitted","dsh_queued","dsh_running","dsh_completed","dsh_failed",
     "dsh_stopped","dsh_superseded","dsh_result_unknown","dsh_stopping","dsh_stop_unknown","dsh_unknown","dsh_not_admitted"))
 
@@ -47,7 +47,7 @@ def validated_conversation_view(message):
         if route=="A":
             if (r["status"]!="answer" or not r["question"].strip() or not r["reply"].strip()
                     or "elapsedMs" in r):return None
-        elif (r["question"] or r["reply"] or
+        elif (r["question"] or (r["reply"] and not (route=="C" and r["status"]=="computer_verified" and len(r["reply"])<=512 and r["reply"].isprintable())) or
                 r["status"] not in (_C_STATES if route=="C" else _D_STATES)):return None
         if "elapsedMs" in r and (route!="C" or r["status"] not in _C_TIMED
                 or type(r["elapsedMs"]) is not int or not 0<=r["elapsedMs"]<=9007199254740991):return None
@@ -184,6 +184,8 @@ class NativeConversationWindow:
             if "elapsedMs" in r:
                 ms=r["elapsedMs"];text+=" · 用时 "+(f"{ms} ms" if ms<1000 else f"{ms/1000:.1f} 秒")
             status=self._label(text,"chat-status");status.set_halign(Gtk.Align.START);item.pack_start(status,False,False,0)
+            if r["reply"]:
+                a=self._label(r["reply"],"chat-assistant");item.pack_start(a,False,False,0)
             if r["route"]=="D" and workbench:
                 link=Gtk.Button(label="在 DSH 中查看");link.get_style_context().add_class("chat-link")
                 link.set_halign(Gtk.Align.START);link.connect("clicked",lambda *_:self._workbench(scope,r["requestId"]))
