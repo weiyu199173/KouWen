@@ -163,3 +163,14 @@ test('all three alternate palettes preserve visible foreground disc crossings wi
    for(let z=0;z<3;z++){assert.ok(readable[z]/discPixels>.9);assert.ok(uncovered[z]/darkPixels>.9);}
  }
 });
+
+test('all generated current visual consumers use the exact authoritative Horizon optical model',()=>{
+ const root=path.join(__dirname,'../../..');
+ const canonical=source.split('// Only the existing receipt-based visual projection drives actual status.')[0].trimEnd();
+ const docs=fs.readFileSync(path.join(root,'docs/motion/model.js'),'utf8').trimEnd();
+ assert.equal(docs,canonical);
+ const site=fs.readFileSync(path.join(root,'site/horizon.js'),'utf8');
+ assert.ok(site.startsWith(canonical+'\n'));
+ const client=fs.readFileSync(path.join(root,'packages/dsh-appearance-settings/client.js'),'utf8');
+ assert.ok(client.includes(canonical.replace("})(typeof module==='object'?module.exports:window);","})(optics);")));
+});

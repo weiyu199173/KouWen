@@ -4,7 +4,7 @@
 
 ## 权威源及历史隔离
 
-- 正式桌宠页面 desktop/pet/web/index.html 仅加载 horizon.js；Host 不提供旧 WebP、旧黑洞绘图、Three 预览。产品唯一光场实现 desktop/pet/web/horizon.js，公开动作模型、官网脚本和动作页面由 docs/motion/build.py 从同一源码生成。每次修改光场须同步运行生成脚本。
+- 正式桌宠页面 desktop/pet/web/index.html 仅加载 horizon.js；Host 不提供旧 WebP、旧黑洞绘图、Three 预览。产品唯一光场实现 desktop/pet/web/horizon.js，公开动作模型、官网脚本和动作页面及官方 DSH 动作室由 docs/motion/build.py 从同一源码生成。每次修改光场须同步运行生成脚本。
 - 老卡通指针替换成最终 K 标识；保留原指向逻辑、独立命中及系统权限。原生拖动、三槽、键盘输入、咪/Stop 与任务状态回执不降验收。
 - 删除已废弃的 WebP 19 张、旧双渲染器、Three 独立预览和专属实验测试；保留其完整历史于定稿前提交 57ab91e178ceab1a3d409a2cecbf4c5790b2fc26，第三方许可证留 docs/licenses/retired-visual。保留可复跑的现行光场、视觉状态、native layout、Host 资源拒绝及资源计数器回归。
 - development/real-machine-r2-ui、development/cross-platform-vis 仅保留历史索引，重复代码和补丁从现行树清退，原目录由固定提交链接完整保留。仅从现行入口开发，不恢复历史 patch。现有 Go/USB、官方 DSH 真实能力与 Stage 9 成功冻结版不属于本次视觉删除；功能链路替代验收以后按 UNIFIED-PLAN 清退，避免误删回滚及用户资料。

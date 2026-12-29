@@ -1,5 +1,7 @@
 """Build the public motion page and Horizon browser renderer from canonical source."""
 from pathlib import Path
+import subprocess
+import sys
 
 here = Path(__file__).resolve().parent
 repo = here.parents[1]
@@ -15,3 +17,6 @@ for name in ("model.js", "studio.js"):
 (site / "motion.html").write_text(page, encoding="utf-8")
 (site / "horizon.js").write_text((here / "model.js").read_text(encoding="utf-8") + "\n" +
                                  (here / "host.js").read_text(encoding="utf-8"), encoding="utf-8")
+
+# The official DSH appearance studio is also a derived consumer; never maintain a second optical model.
+subprocess.run([sys.executable, str(repo / "packages/dsh-appearance-settings/build_motion_studio.py")], check=True)
