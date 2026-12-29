@@ -2032,3 +2032,46 @@ test('final VIS quick cosmetics are independent, follow official size/rate until
   assert.equal(f.api.applyQuickAppearance({panel:'light',orb:'black',size:500,rate:null}),false);
   assert.equal(f.commands.length,0);
 });
+
+test('Horizon ordinary bubble opens exact complete literal receipt without workbench, grant or command',()=>{
+ const f=fixture({horizon:true}),{$}=f;
+ const id=n=>n.toString(16).padStart(32,'0');
+ const rec=(n,status,text)=>({taskId:id(n+10),requestId:id(n),revision:1,status,text,...(status==='answer'?{route:'A'}:{})});
+ const show=(rs,scope=id(1))=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,
+   officialWorkbench:{available:true},nativeFirstDecision:{scope,records:rs}});
+ const full='第一段完整正文。'.repeat(45)+'\n第二段 <b>字面标记</b>。';
+ show([rec(2,'answer',full),rec(3,'not_admitted','')]);
+ let cards=$('task-briefs').children;assert.equal(cards.length,2);
+ for(const card of cards){assert.equal(card.dataset.contentOnly,'true');assert.equal(card.children[0].children[0].textContent,'')}
+ const main=cards[0].children[0];assert.ok(main.children[1].textContent.length<full.length);
+ main.onclick({isTrusted:false});assert.equal($('panel').hidden,true);
+ main.onclick({isTrusted:true});assert.equal($('panel').hidden,false);
+ assert.equal($('panel').dataset.petView,'receipt');assert.equal($('task-bound-summary').textContent,full);
+ assert.equal($('task-bound-summary').hidden,false);assert.equal(f.commands.length,0);
+ // A different question arriving in this scope never replaces what was opened.
+ show([rec(3,'answer','并发正文')]);assert.equal($('task-bound-summary').textContent,full);
+ // Even colliding IDs under a new scope cannot be substituted or reveal old text.
+ show([rec(2,'answer','不相关正文')],id(9));assert.equal($('task-bound-summary').textContent,'这条回复已不可用。');
+ f.click('close-panel');assert.equal($('panel').hidden,true);assert.equal($('task-bound-summary').textContent,'');
+ cards=$('task-briefs').children;cards[0].children[1].onclick({isTrusted:true});
+ assert.equal($('panel').hidden,true);assert.equal(f.commands.length,0);
+});
+
+test('actual direct reply Host projection finishes only its matching foreground A, never masks another task',async()=>{
+ const {createOrbMotionProjection}=await import('../web/orb-motion-contract.mjs');
+ const f=fixture({horizon:true,motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
+ const cold={phase:'idle',taskId:null,receiptCurrent:false};
+ f.observe(cold);await Promise.resolve();await Promise.resolve();
+ const id=n=>n.toString(16).padStart(32,'0'),text='合成答复';
+ const answer={requestId:id(1),taskId:id(11),revision:1,status:'answer',route:'A',text};
+ const a={...cold,phase:'done',replySource:'local_chat',detail:text,nativeFirstDecision:{scope:id(99),records:[answer]}};
+ f.observe(a);assert.equal(d.orbMotion,'complete');assert.equal(d.orbMotionCompletion,'1');
+ f.observe(a);assert.equal(d.orbMotionCompletion,'1');
+ for(const row of [{...a,detail:'不匹配'},{...a,nativeFirstDecision:{scope:id(99),records:[answer,{...answer,requestId:id(4),route:'D',status:'dsh_running',text:''}]}},
+    {...a,externalBusy:true},{...a,nativeFirstDecision:{scope:id(99),records:[{...answer,status:'not_admitted',text:''}]}}]){
+    f.observe(row);assert.notEqual(d.orbMotion,'complete');assert.equal(d.orbMotionCompletion,'1');
+ }
+ const g=fixture({horizon:true,motionFactory:createOrbMotionProjection});
+ g.observe(a);await Promise.resolve();await Promise.resolve();
+ assert.equal(g.doc.body.dataset.orbMotionCompletion,'0','reopening old receipt does not replay a completion');
+});

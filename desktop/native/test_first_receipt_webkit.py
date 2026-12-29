@@ -1,0 +1,106 @@
+"""Offscreen Linux WebKit, production pet scripts/CSS with synthetic Host receipts.
+
+No Host bridge, desktop content, provider, native input, or source credentials.
+The callback argument below is a fixture, not evidence of a physical click.
+"""
+import json
+import re
+import unittest
+from pathlib import Path
+
+
+class FirstReceiptWebKit(unittest.TestCase):
+    def test_compact_preview_and_full_scrollable_reply(self):
+        try:
+            import gi
+            gi.require_version("Gtk", "3.0")
+            gi.require_version("WebKit2", "4.1")
+            from gi.repository import Gtk, GLib, WebKit2 as Web
+            ok = Gtk.init_check(None)
+            if not (ok[0] if isinstance(ok, tuple) else ok):
+                self.skipTest("No GTK display")
+        except (ImportError, ValueError):
+            self.skipTest("WebKitGTK unavailable")
+        from desktop.native.linux_overlay import (ANCHOR_STYLE, NATIVE_MIC_SCRIPT,
+                                                  _native_first_script, validated_native_first_layout)
+        from desktop.native.macos_overlay import hits
+        web = Path(__file__).resolve().parents[1] / "pet/web"
+        page = (web/"index.html").read_text()
+        page = re.sub(r'<meta http-equiv="Content-Security-Policy"[^>]*>', '', page)
+        page = re.sub(r'<script\b[^>]*>.*?</script>', '', page, flags=re.S)
+        page = re.sub(r'<link rel="stylesheet" href="([^"]+)">',
+                      lambda m: '<style>'+(web/m[1]).read_text()+'</style>', page)
+        # Only these two shipped scripts; no bridge.js or network / OS owner.
+        page = page.replace('</body>', '<script>'+(web/'task-briefing.js').read_text()+
+                            '</script><script>'+(web/'pet.js').read_text()+'</script></body>')
+        # The same production anchor + mic/keyboard geometry; capture only the
+        # own-window geometry report instead of forwarding it to XShape.
+        native = _native_first_script(NATIVE_MIC_SCRIPT)
+        seam = 'window.webkit.messageHandlers.xukongOverlayLayout.postMessage(row)'
+        self.assertEqual(native.count(seam), 1)
+        native = native.replace(seam, 'window.fixtureLayout=row')
+        page = page.replace('</head>', '<style>'+ANCHOR_STYLE+'</style></head>')
+        page = page.replace('</body>', '<script>'+native+'</script></body>')
+        w = Gtk.OffscreenWindow()
+        v = Web.WebView.new_with_context(Web.WebContext.new_ephemeral())
+        w.add(v); w.set_default_size(388, 540)
+        js = """(()=>{
+          const $=id=>document.getElementById(id),s='合成的两段本地文本。'.repeat(80)+'\\n尾句 <b>不是标记</b>。';
+          const state={phase:'idle',taskId:null,receiptCurrent:false,nativeFirstDecision:{
+            scope:'9'.repeat(32),records:[{taskId:'a'.repeat(32),requestId:'b'.repeat(32),revision:1,status:'answer',route:'A',text:s}]}};
+          __kwNativeAnchor(1,'right','bottom',8,8,340,innerWidth-100,innerHeight-105);
+          XukongPet.render(state);XukongPet.observeHost(state);
+          const row=document.querySelector('.pet-brief'),btn=row.querySelector('.pet-brief-main'),
+            compact=row.dataset.contentOnly==='true'&&row.querySelector('strong').innerText==='';
+          const rect=n=>{let b=n.getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]};
+          __kwNativeReport();const cardLayout=window.fixtureLayout,cardPoint=rect(btn);
+          const cardPos=row.getBoundingClientRect();
+          btn.onclick({isTrusted:true});
+          const body=$('task-bound-summary'),scroll=$('panel-scroll'),panel=$('panel');
+          let r={compact,previewVisible:cardPos.width>0&&cardPos.height>0,
+             owner:panel.dataset.petView,match:body.textContent===s,onlyLiteral:body.children.length===0,
+             bodyVisible:body.offsetWidth>0&&body.offsetHeight>0,
+             scrollable:scroll.scrollHeight>scroll.clientHeight,closeVisible:$('close-panel').offsetWidth>0,
+             unrelated:getComputedStyle($('conversation-view')).display,
+             commands:getComputedStyle($('panel-controls')).display};
+          __kwNativeReport();r.layout=[cardLayout,window.fixtureLayout];
+          r.points=[cardPoint,rect(scroll),rect($('close-panel'))];
+          scroll.scrollTop=scroll.scrollHeight;r.canReadEnd=scroll.scrollTop>0;
+          return JSON.stringify(r);
+        })()"""
+        result, errors = [], []
+        def completed(view, task, _):
+            try:
+                result.append(json.loads(view.run_javascript_finish(task).get_js_value().to_string()))
+            except Exception as e:
+                errors.append(str(e))
+            Gtk.main_quit()
+        def loaded(view, event):
+            if event == Web.LoadEvent.FINISHED:
+                view.run_javascript(js, None, completed, None)
+        def timeout():
+            errors.append("WebKit timeout"); Gtk.main_quit(); return False
+        v.connect("load-changed", loaded); v.load_html(page, None); w.show_all()
+        timer = GLib.timeout_add_seconds(12, timeout)
+        try:
+            Gtk.main()
+        finally:
+            if "WebKit timeout" not in errors:
+                GLib.source_remove(timer)
+            w.destroy()
+        self.assertEqual(errors, [])
+        self.assertEqual(len(result), 1)
+        before, after = [validated_native_first_layout(r,1,native_mic=True)
+                         for r in result[0].pop('layout')]
+        self.assertIsNotNone(before)
+        self.assertIsNotNone(after)
+        card, scroll, close = result[0].pop('points')
+        before_areas=before[0][0][2]
+        after_areas=after[0][0][2]
+        self.assertTrue(hits(*card,before_areas))
+        panel_focus=tuple(after_areas[i] for i in after[0][1])
+        self.assertTrue(hits(*scroll,panel_focus), 'scroll in native focus/input shape')
+        self.assertTrue(hits(*close,panel_focus), 'close in native focus/input shape')
+        self.assertEqual(result, [dict(compact=True,previewVisible=True,owner='receipt',match=True,
+           onlyLiteral=True,bodyVisible=True,scrollable=True,closeVisible=True,unrelated='none',
+           commands='none',canReadEnd=True)])

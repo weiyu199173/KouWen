@@ -474,3 +474,15 @@ body[data-renderer=horizon][data-kw-panel-theme][data-kw-orb-palette] #panel[dat
  background:var(--kw-readable-disabled-fill)!important;color:var(--kw-readable-disabled-ink)!important;
  border-color:var(--kw-readable-edge)!important;opacity:1!important;
 }
+
+/* First-decision detail is private local reading, not a DSH task panel.
+   Reuse the original scroll/focus/X hit area and both VIS reading themes. */
+#panel[data-pet-view=receipt] #panel-scroll > :not(header):not(#task-bound-summary),
+#panel[data-pet-view=receipt] header > :first-child,
+#panel[data-pet-view=receipt] :is(#appearance-open,#panel-controls){display:none!important}
+#panel[data-pet-view=receipt] header{justify-content:flex-end}
+#panel[data-pet-view=receipt] #task-bound-summary{
+ display:block;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;
+ font:inherit;font-size:15px;line-height:1.55;margin:0;border:0;padding:0 4px 6px;color:inherit;
+}
+#task-briefs button.pet-brief-main[title]{cursor:pointer}

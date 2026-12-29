@@ -174,3 +174,24 @@ test('all generated current visual consumers use the exact authoritative Horizon
  const client=fs.readFileSync(path.join(root,'packages/dsh-appearance-settings/client.js'),'utf8');
  assert.ok(client.includes(canonical.replace("})(typeof module==='object'?module.exports:window);","})(optics);")));
 });
+
+test('Horizon remains optically animated across a long receipt wait, stops for accessibility, resumes after visibility',()=>{
+ const body={dataset:{renderer:'horizon',orbMotion:'uncertain'}},hooks={},watch=[];
+ let time=100,raf=null,timer=null,requestCount=0,last,frames=0;
+ const ctx={createImageData:(w,h)=>({width:w,height:h,data:new Uint8ClampedArray(w*h*4)}),putImageData(f){last=Buffer.from(f.data);frames++}};
+ const canvas={getContext:()=>ctx},orb={dataset:{},clientWidth:50,addEventListener(){}};
+ const doc={body,hidden:false,getElementById:id=>({summon:orb,'reference-canvas':canvas}[id]),addEventListener:(n,f)=>hooks[n]=f};
+ const runtime={module:{exports:{}},window:{KWLight:{Rig,clips,render,selectNativeMotion},addEventListener:(n,f)=>hooks[n]=f},
+   document:doc,performance:{now:()=>time},MutationObserver:class{constructor(f){watch.push(f)}observe(){}},
+   matchMedia:()=>({matches:false,addEventListener(){}}),requestAnimationFrame(f){raf=f;return ++requestCount},cancelAnimationFrame(){raf=null},
+   setTimeout(f){timer=f;return 100},clearTimeout(){timer=null}};
+ vm.runInNewContext(source,runtime);
+ const step=()=>{if(!raf&&timer){const f=timer;timer=null;f()}assert.ok(raf,'frame scheduled');const f=raf;raf=null;time+=140;f(time)};
+ for(let n=0;n<12;n++)step();const before=last;step();assert.equal(orb.dataset.referencePose,'hold');assert.notDeepEqual(last,before);
+ // A burst of receipt updates cannot postpone an already queued draw.
+ watch[0]();const queued=requestCount;for(let i=0;i<12;i++)watch[0]();assert.equal(requestCount,queued);step();
+ body.dataset.appearanceReduce='true';watch[0]();step();assert.equal(timer,null);assert.equal(raf,null);
+ doc.hidden=true;hooks.visibilitychange();assert.equal(raf,null);body.dataset.appearanceReduce='false';
+ doc.hidden=false;hooks.visibilitychange();step();step();assert.ok(frames>16);
+ body.dataset.orbMotion='stopping';watch[0]();for(let i=0;i<6;i++)step();assert.equal(orb.dataset.referencePose,'stop');assert.equal(timer,null);
+});

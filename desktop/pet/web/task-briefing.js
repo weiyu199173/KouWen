@@ -629,7 +629,7 @@
     dsh_unknown:['DSH 状态待核对','未确认提交结果，请核对原任务。',true],
     dsh_not_admitted:['DSH 未接纳','原 DSH 未接纳本次委托。',true],
     provider_unavailable:['模型暂不可用','本次未接通所选模型。',true],
-    not_admitted:['本次未接纳','当前没有接纳本次指令。',true],
+    not_admitted:['本地状态','这条指令未被接纳。这是叩问的本地状态，不是模型回复。',true],
     blocked_visual:['画面待核对','未取得可用的当前画面，未操作。',true],
     route_not_authorized:['范围不匹配','本次指令未获当前范围接纳。',true],
     unknown:['结果待核对','未取得可核对的完整结果，请勿自动重试。',true],
@@ -668,6 +668,19 @@
         firstTerminal:fixed});
     }
     return {scope:v.scope,facts:out};
+  }
+  // A completed, *foreground ordinary reply*, not the global completion of
+  // whichever task happens to be visible. A newer error, waiting or active
+  // C/D receipt vetoes the pulse; never emit reply content to the renderer.
+  function foregroundFirstAnswer(s){
+    if(s?.phase!=='done'||s.receiptCurrent!==false||s.taskId!==null||s.dshTask||
+       s.localReplyId||s.externalActive||s.externalBusy||s.localReplyDraining||
+       s.independentDesktopPermission?.operation_active||s.independentDesktopPermission?.stop_pending||
+       !['local_chat','local_clarification'].includes(s.replySource)||typeof s.detail!=='string')return null;
+    const f=firstFacts(s),end=f?.facts.at(-1);
+    if(!end||!end.firstTerminal||end.status!=='first-answer'||end.firstDetail!==s.detail||
+       f.facts.some(r=>!r.firstTerminal))return null;
+    return f.scope+':'+end.taskId;
   }
   function projectFacts(snapshot){
     const visual=visualReceiptFact(snapshot);if(visual)return [visual];
@@ -804,7 +817,9 @@
       firstKeys.clear();
       if(!v)return;
       for(const fact of v.facts){
-        const key=keyOf(fact), r=records.get(key);
+        // A read-only detail remains bound even across an unlikely request-ID
+        // collision in another provider/account scope.
+        const key=JSON.stringify([scope,keyOf(fact)]), r=records.get(key);
         if(r&&(r.boundTaskId!==fact.boundTaskId||r.boundRevision!==fact.boundRevision)){
           // v2 waiting/queued preview has the fresh request ID and rev1.
           // A validated admitted/actual C/D record can bind that same
@@ -1115,7 +1130,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,officialTaskNavigationFact,officialTaskNavigationList,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,foregroundFirstAnswer,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,officialTaskNavigationFact,officialTaskNavigationList,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

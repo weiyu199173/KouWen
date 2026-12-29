@@ -126,6 +126,8 @@ export function createOrbMotionProjection(briefing){
     if(p==='paused'||p==='error'||gateTask||local||s.receiptCurrent===true||
        ['release_unknown','releasing','dictation_release_unknown'].includes(v?.stage))return emit('uncertain',gateTask);
     if(liveAttention||ordinaryAttention)return emit('listening');
+    const foreground=briefing.foregroundFirstAnswer?.(s);
+    if(foreground)return emit('complete','first:'+foreground,true);
     if(c?.localDiagnostic?.directFinalPublished===true&&c?.requested===true&&c?.naturalAcceptedTurns===0&&c?.listening===true)
       return emit('waiting'); // sealed local audio waiting to be admitted, NOT a task or another utterance
     if(p==='idle'&&s.taskId===null&&s.receiptCurrent===false&&!s.localReplyId&&
