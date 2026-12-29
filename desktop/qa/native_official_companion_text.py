@@ -427,16 +427,48 @@ class CompanionHost(Host):
             return False
         return True # native local preparation scheduled; not a model result
 
+    def _pending_c1_stop_binding(self,app,turn,*,verify):
+        # A limited C1 keyboard request can still be pending BEFORE its
+        # first model route/claim. Expose only the exact private fresh
+        # binding, never treat it as an accepted C or stop other A turns.
+        try:
+            ticket=turn.ticket;b=ticket.binding;sel=ticket.selection;p=sel.target
+            if (turn.accepted or turn.veto.is_set() or "new" in turn.target_veto
+                    or app.ingress._turns.get(b.request_id) is not turn
+                    or ticket.profile is not self.assistant or ticket.project!=self.dsh_project
+                    or app.ingress._now()>=b.deadline_ns
+                    or ticket.input.source!="text" or b.source!="text"
+                    or ticket.scope.screen!="selected-display" or ticket.scope.input!="selected-display"
+                    or ticket.scope.dsh_receiver is not None
+                    or getattr(p.capability,"c_trial",None)!="keyboard-scroll-once"
+                    or p.retired or p.route not in (None,"C")
+                    or sel.allowed!=frozenset({("A",None),("C","new")})
+                    or type(sel.targets) is not tuple or len(sel.targets)!=1
+                    or (b.task_id,b.revision)!=(b.request_id,1)):return None
+            target=sel.targets[0]
+            if (target.alias!="new" or (target.task_id,target.revision)!=(b.task_id,b.revision)
+                    or target.allowed!=frozenset({("C","new")})
+                    or target.prior_revision is not None):return None
+            # Snapshot may only reveal existing local state; the genuine
+            # Stop gesture revalidates the actual grant before cancelling.
+            if verify and app.grant_current(ticket) is not True:return None
+            return b
+        except (AttributeError,TypeError,ValueError,RuntimeError):return None
+
     def _native_stop_choices(self,owner):
         # Actual original C receipt and actual owned independent D tasks,
-        # not a renderer-supplied selection or a model candidate. A and
-        # unclassified first decisions never become Stop targets.
+        # plus an exact pending C1-eligible keyboard binding. Ordinary A
+        # and other unclassified first decisions never become Stop targets.
         from desktop.assistant import delegation
         with self.lock:
             c=self._interaction_consent;app=self._native_first_application
             if (self._closing or c is None or owner is not c._owner or app is None
                     or app._closing or c.store.app is not self.assistant):return ()
             choices=[]
+            for pending in tuple(app.ingress._turns.values()):
+                b=self._pending_c1_stop_binding(app,pending,verify=True)
+                if b is not None:
+                    choices.append(NativeFirstStopChoice(app,"P",b.task_id,b.revision,"停止本次待判别指令"))
             ref=app.native_c_prior()
             observed=getattr(app,"_c_observed",None)
             if ref is not None and observed is not None and len(observed)>9 and observed[9] in ("scheduled","running","handoff"):
@@ -499,10 +531,17 @@ class CompanionHost(Host):
         if type(choice) is not NativeFirstStopChoice:return False
         with self.lock:
             current=self._native_stop_choices(owner)
-            if not any(x.application is choice.application and
-                   (x.route,x.task_id,x.revision)==(choice.route,choice.task_id,choice.revision) for x in current):return False
+            # A pending C1 choice may become the EXACT accepted fresh C
+            # between the user's menu opening and clicking it. No other
+            # route/revision/request may inherit that trusted choice.
+            matched=next((x for x in current if x.application is choice.application
+                and (x.task_id,x.revision)==(choice.task_id,choice.revision)
+                and (x.route==choice.route or choice.route=="P" and x.route=="C")),None)
+            if matched is None:return False
             app=choice.application
-            if choice.route=="D":
+            if matched.route=="P":
+                return "pending_requested" if app.ingress.stop(choice.task_id,choice.revision) else "unconfirmed"
+            if matched.route=="D":
                 # D's precise original Session local veto/Stop is independent
                 # of an unclassified or ordinary A first request sharing an
                 # uncommitted candidate revision. Never global Stop.
@@ -800,6 +839,9 @@ class CompanionHost(Host):
                         if (getattr(p,"route",None) in ("C","D") and
                                 (t.target_tx is None or x is not None and t.accepted_alias==x.alias)):
                             stop_ok=True
+                    if not stop_ok:
+                        stop_ok=any(self._pending_c1_stop_binding(first,p,verify=False) is not None
+                                    for p in first.ingress._turns.values())
                     if not stop_ok:
                         stop_ok=any(k.confirmed and k.deadline>time.monotonic_ns()
                                     and k.profile is self.assistant and k.project==self.dsh_project

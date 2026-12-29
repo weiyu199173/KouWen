@@ -1381,7 +1381,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         result=first_actions["stop_choice"](choice)
         if result=="dsh_requested":
             native_first_notice("已请求阻断这条专业任务；原工作台是否停止仍以实际执行回执为准。")
-        elif result!="computer_requested":
+        elif result not in ("computer_requested","pending_requested"):
             native_first_notice("未确认这条任务的停止请求；没有替你停止其他任务。")
     def open_native_stop_menu(event):
         close_native_keyboard()
