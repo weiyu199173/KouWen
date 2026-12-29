@@ -1,6 +1,6 @@
 """Shared interface semantics; actual GTK priority check on the target desktop."""
 import unittest
-from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,native_editor_css,native_menu_css,web_tokens_css
+from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,native_editor_css,native_menu_css,native_mic_css,web_tokens_css
 
 class VisThemeTests(unittest.TestCase):
     def test_shared_state_colors_and_rounding(self):
@@ -104,3 +104,29 @@ class VisThemeTests(unittest.TestCase):
                 self.assertEqual(hx(entry.get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["ink"])
         finally:
             menu.destroy();dialog.destroy();Gtk.StyleContext.remove_provider_for_screen(screen,p)
+
+    def test_real_mic_uses_all_shared_palette_states(self):
+        try:
+            import gi
+            gi.require_version("Gtk","3.0");gi.require_version("Gdk","3.0")
+            from gi.repository import Gtk,Gdk
+            init=Gtk.init_check(None)
+            if not (init[0] if isinstance(init,tuple) else init):self.skipTest("No GTK display")
+        except (ImportError,ValueError):self.skipTest("GTK unavailable")
+        p=Gtk.CssProvider();screen=Gdk.Screen.get_default()
+        Gtk.StyleContext.add_provider_for_screen(screen,p,gtk_priority(Gtk))
+        win=Gtk.Window();button=Gtk.Button();button.set_name("kouwen-native-mic");win.add(button)
+        cs=button.get_style_context();cs.add_class("kw-compact");win.realize();button.realize()
+        def hx(c):return "#"+"".join(f"{round(v*255):02x}" for v in (c.red,c.green,c.blue))
+        try:
+            for panel in ("light","dark"):
+                for orb in ("black","white","silver","inferno"):
+                    t=interface_theme(orb,panel);p.load_from_data(native_mic_css(orb,panel))
+                    for glyph,paper,ink in (("off","control","ink"),("on","selected","accent"),("pending","disabledFill","disabledInk"),("unknown","disabledFill","disabledInk")):
+                        for cls in ("kw-off","kw-on","kw-pending","kw-unknown"):cs.remove_class(cls)
+                        cs.add_class("kw-"+glyph);cs.invalidate()
+                        while Gtk.events_pending():Gtk.main_iteration_do(False)
+                        c=cs.get_background_color(Gtk.StateFlags.NORMAL)
+                        self.assertEqual(hx(c),t[paper]);self.assertAlmostEqual(c.alpha,1,places=3)
+                        self.assertEqual(hx(cs.get_color(Gtk.StateFlags.NORMAL)),t[ink])
+        finally:win.destroy();Gtk.StyleContext.remove_provider_for_screen(screen,p)

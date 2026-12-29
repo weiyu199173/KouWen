@@ -649,7 +649,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     window.set_type_hint(Gdk.WindowTypeHint.UTILITY);window.set_skip_taskbar_hint(True)
     window.set_skip_pager_hint(True);window.set_focus_on_map(False)
     css=Gtk.CssProvider()
-    from desktop.native.vis_theme import gtk_priority,native_editor_css,native_menu_css,set_native_theme,skin_dialog
+    from desktop.native.vis_theme import gtk_priority,native_editor_css,native_menu_css,native_mic_css,set_native_theme,skin_dialog
     css.load_from_data(b'#kouwen-pet-float, #kouwen-pet-float.background, #kouwen-pet-float decoration {background-color:transparent; background-image:none; box-shadow:none; border:none;}')
     Gtk.StyleContext.add_provider_for_screen(screen,css,gtk_priority(Gtk))
     monitor=initial_monitor(disp,screen)
@@ -693,7 +693,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     def refresh_material():
         orb,panel=quick_preferences["orb"],quick_preferences["panel"]
         set_native_theme(orb,panel)
-        material.load_from_data(native_editor_css(orb,panel)+native_menu_css(orb,panel))
+        material.load_from_data(native_editor_css(orb,panel)+native_menu_css(orb,panel)+native_mic_css(orb,panel))
     refresh_material()
     Gtk.StyleContext.add_provider_for_screen(screen,material,gtk_priority(Gtk))
     window.connect("destroy",lambda *_:Gtk.StyleContext.remove_provider_for_screen(screen,material))
@@ -1101,7 +1101,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     def native_first_notice(message):
         if not local_page(view.get_uri(),server.origin) or not window.get_mapped():return
         d=Gtk.MessageDialog(transient_for=window,modal=True,destroy_with_parent=True,
-                            message_type=Gtk.MessageType.INFO,buttons=Gtk.ButtonsType.CLOSE,text=message)
+                            message_type=Gtk.MessageType.INFO,buttons=Gtk.ButtonsType.NONE,text=message)
+        d.add_button("关闭",Gtk.ResponseType.CLOSE)
         skin_dialog(Gtk,d)
         try:d.run()
         finally:d.destroy()
@@ -1113,7 +1114,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if first_actions is None or not local_page(view.get_uri(),server.origin):return
         ticket=first_actions["begin_text"]()
         if ticket is None:
-            native_first_notice("首决策服务或本次授权尚未就绪；没有发送，也未开启麦克风。")
+            native_first_notice("首决策或语音服务尚未就绪，请检查官方 DSH 的 API 配置后重试。未发送内容，也未开启麦克风。")
             return
         # The original Stage 9 keyboard is one 280x36 pearl-glass line.
         # Keep the same native trusted text ticket, GTK Entry and submit

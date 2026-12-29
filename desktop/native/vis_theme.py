@@ -98,6 +98,25 @@ def native_editor_css(orb,panel):
 #kw-native-editor #kw-native-send:disabled label{{color:{t['disabledInk']};}}
 """).encode()
 
+def native_mic_css(orb,panel):
+    t=interface_theme(orb,panel);r=interface_geometry()["radius"]
+    # The native trusted button replaces an invisible WebKit slot. Match
+    # the shared material even when the system GTK theme paints gradients.
+    return f"""
+#kouwen-native-mic,#kouwen-native-mic.kw-compact {{
+ padding:0;margin:0;min-width:0;min-height:0;
+ background-image:none;background-color:{t['control']};color:{t['ink']};
+ border:1px solid {t['border']};border-radius:{r['control']}px;
+ box-shadow:none;text-shadow:none;opacity:1;transition:none;}}
+#kouwen-native-mic:hover {{background-image:none;background-color:{t['hover']};}}
+#kouwen-native-mic:active {{background-color:{t['pressed']};}}
+#kouwen-native-mic.kw-on {{background-image:none;background-color:{t['selected']};color:{t['accent']};border-color:{t['accent']};}}
+#kouwen-native-mic.kw-pending,#kouwen-native-mic.kw-unknown,#kouwen-native-mic:disabled {{
+ background-image:none;background-color:{t['disabledFill']};color:{t['disabledInk']};opacity:1;}}
+#kouwen-native-mic:focus {{outline-style:solid;outline-width:2px;outline-color:{t['accent']};}}
+#kouwen-native-mic.kw-contrast {{color:@theme_fg_color;background-image:none;background-color:@theme_bg_color;border:1px solid @theme_fg_color;}}
+""".encode()
+
 def native_menu_css(orb,panel):
     t=interface_theme(orb,panel);r=interface_geometry()["radius"]
     return (gtk_common(orb,panel,"#kw-vis-dialog")+f"""

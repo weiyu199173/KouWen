@@ -12,6 +12,7 @@ import {createNativeOwnerLane,readOwnerGrant} from './native-owner-bridge.mjs'
 import {workspaceWitness} from './workspace-scope.mjs'
 import {readSpeechGrant,publishSpeechProviderStatus,readListeningSpeechGrant,publishListeningSpeechStatus,readNativeListeningGrant,publishNativeListeningStatus} from './speech-contract.mjs'
 import {runSpeechChannel,runListeningSpeechChannel,runNativeListeningSpeechChannel,createListeningSpeechLane} from './speech-bridge.mjs'
+import {createNativeReadiness} from './native-readiness.mjs'
 import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture,describeNativeListeningRecipient} from './speech-provider.mjs'
 
 export const name='kouwen-companion-bridge'
@@ -166,7 +167,7 @@ export function apply(ctx,config={}){
   const route=routeChecker(ctx,fixtureOrigin)
   const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
   let stopGrantWake=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null,speechServices=null,speechReady=false
-  let listeningReady=false,listeningServices=null,nativeRecipient=null,nativeReadiness=null
+  let listeningReady=false,listeningServices=null,nativeRecipient=null
   const nativeOwnerLane=nativeListening?createNativeOwnerLane(ctx,fence,{secret,consume:g=>consume(root,g),wake:()=>poll(),
     directFirst:process.env.DSH_KOUWEN_DIRECT_FIRST==='1'}):null
   const listeningLane=(listeningPreview||nativeListening)?createListeningSpeechLane({
@@ -190,11 +191,27 @@ export function apply(ctx,config={}){
   }):null
   const retireListening=()=>{
     if(!listeningLane)return
-    listeningReady=false;nativeRecipient=null;nativeReadiness?.abort();listeningLane.revoke()
+    listeningReady=false;nativeRecipient=null;listeningLane.revoke()
     try{if(privateDir(root))nativeListening?publishNativeListeningStatus(root,secret,null):publishListeningSpeechStatus(root,secret,false)}catch{}
   }
+  const nativeReadiness=nativeListening?createNativeReadiness({
+    probe:async signal=>{
+      const services=loadOfficialSpeechServices(ctx)
+      const recipient=await describeNativeListeningRecipient(services,signal)
+      signal.throwIfAborted()
+      return {services,recipient}
+    },
+    publish:({services,recipient})=>{
+      if(stopped||listeningLane.retired()||!privateDir(root)||!services.providerCurrent())throw Error('KOUWEN_NATIVE_LISTENING_DENIED')
+      publishNativeListeningStatus(root,secret,recipient)
+      listeningServices=services;nativeRecipient=recipient;listeningReady=true
+      queueMicrotask(poll)
+    },
+    retire:retireListening
+  }):null
+  const listeningChanged=()=>nativeReadiness?nativeReadiness.changed():retireListening()
   const revoke=()=>{
-    retireListening();nativeOwnerLane?.revoke()
+    listeningChanged();nativeOwnerLane?.revoke()
     if(voicePreview&&speechSpent){speechHash=null;unknown=true}
     if(active){retire(active.lease);active.controller.abort()}
   }
@@ -211,7 +228,7 @@ export function apply(ctx,config={}){
     ctx.on('deepseek-account/signed-out',()=>nativeOwnerLane.revoke(),{global:true})
   }
   if(listeningPreview||nativeListening)ctx.on('loader/partial-dispose',entry=>{
-    if(listeningServices&&(entry===listeningServices.providerEntry||!listeningServices.providerCurrent()))retireListening()
+    if(listeningServices&&(entry===listeningServices.providerEntry||!listeningServices.providerCurrent()))listeningChanged()
   },{global:true})
   ctx.on('llm/stream',(req,next)=>{
     const l=leaseFor(req?.sessionId)
@@ -451,16 +468,8 @@ export function apply(ctx,config={}){
       if(nativeListening){
         // Availability and exact receiver configuration only. No WAV,
         // credential resolve, task, user approval or microphone call.
-        nativeReadiness=new AbortController()
-        void (async()=>{
-          try{
-            listeningServices=loadOfficialSpeechServices(ctx)
-            const recipient=await describeNativeListeningRecipient(listeningServices,nativeReadiness.signal)
-            if(stopped||listeningLane.retired()||nativeReadiness.signal.aborted||!privateDir(root))throw Error('KOUWEN_NATIVE_LISTENING_DENIED')
-            nativeRecipient=recipient;listeningReady=true
-            publishNativeListeningStatus(root,secret,recipient);poll()
-          }catch{retireListening()}
-        })()
+        try{if(privateDir(root))publishNativeListeningStatus(root,secret,null)}catch{}
+        nativeReadiness.start()
       }else{
         try{
           listeningServices=loadOfficialSpeechServices(ctx)
@@ -472,5 +481,5 @@ export function apply(ctx,config={}){
     }
     stopGrantWake=watchGrantPublication(root,poll)
   })
-  ctx.effect(()=>()=>{stopped=true;stopGrantWake?.();revoke();nativeOwnerLane?.close();cancelReady?.();fence.dispose()})
+  ctx.effect(()=>()=>{stopped=true;stopGrantWake?.();nativeReadiness?.close();revoke();nativeOwnerLane?.close();cancelReady?.();fence.dispose()})
 }
