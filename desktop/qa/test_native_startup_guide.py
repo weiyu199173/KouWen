@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby,wizard_theme,wizard_css,vis_brand_asset,vis_geometry)
+from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby,wizard_theme,wizard_css,vis_brand_asset,vis_geometry,navigation_gates,RadioTiles)
 
 class GuideTests(unittest.TestCase):
     def row(self):
@@ -140,5 +140,51 @@ class GuideTests(unittest.TestCase):
         css=wizard_css("black","light").decode()
         self.assertIn("border-radius:8px",css);self.assertIn("border-radius:24px",css)
         self.assertIn("#kw-wizard-header",css)
+
+    def test_detection_is_not_skippable_even_in_design_review(self):
+        for preview in (True,False):
+            with self.subTest(preview=preview):
+                for g in (navigation_gates(2,design_preview=preview),
+                          navigation_gates(2,detected=True,environment_ok=True,detecting=True,design_preview=preview)):
+                    self.assertFalse(g["next"])
+                    self.assertFalse(g["skip"])
+                    self.assertFalse(g["skip_all"])
+                g=navigation_gates(2,detected=True,environment_ok=False,design_preview=preview)
+                self.assertFalse(g["next"]);self.assertFalse(g["skip"]);self.assertTrue(g["skip_all"])
+                g=navigation_gates(2,detected=True,environment_ok=True,design_preview=preview)
+                self.assertTrue(g["next"]);self.assertFalse(g["skip"]);self.assertTrue(g["back"])
+                g=navigation_gates(3,detected=True,environment_ok=True,install_confirmed=True,
+                                   checking_update=True,design_preview=preview)
+                self.assertEqual(g,{"next":False,"back":False,"skip":False,"skip_all":False})
+        self.assertTrue(navigation_gates(0)["skip_all"])
+        self.assertTrue(navigation_gates(1)["skip"])
+
+    def test_native_palette_tiles_are_independent_exclusive_groups(self):
+        try:
+            import gi
+            gi.require_version("Gtk","3.0")
+            from gi.repository import Gtk
+            result=Gtk.init_check(None)
+            if not (result[0] if isinstance(result,tuple) else result):self.skipTest("No actual GTK display")
+        except (ImportError,ValueError):self.skipTest("GTK unavailable")
+        one=RadioTiles(Gtk,PALETTES,"black",swatches={k:"swatch-"+k for k,_ in PALETTES})
+        two=RadioTiles(Gtk,(("light","浅色"),("dark","深色")),"light",
+                       swatches={"light":"tone-light","dark":"tone-dark"})
+        changes=[]
+        one.connect("changed",lambda group:changes.append(group.get_active_id()))
+        self.assertEqual(one.get_active_id(),"black")
+        for key,_ in PALETTES[1:]:
+            # Real Gtk radio-button activation; no synthetic duplicate state.
+            one.buttons[key].set_active(True)
+            self.assertEqual(one.get_active_id(),key)
+            self.assertEqual(sum(b.get_active() for b in one.buttons.values()),1)
+            self.assertTrue(one.buttons[key].get_style_context().has_class("choice-selected"))
+            self.assertEqual(two.get_active_id(),"light")
+        two.set_active_id("dark")
+        self.assertEqual(two.get_active_id(),"dark")
+        self.assertEqual(one.get_active_id(),"inferno")
+        self.assertEqual(changes,["white","silver","inferno"])
+        self.assertEqual(len(one.widget.get_children()),4)
+        self.assertEqual(len(two.widget.get_children()),2)
 
 if __name__=="__main__":unittest.main()

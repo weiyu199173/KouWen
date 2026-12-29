@@ -178,6 +178,65 @@ def step_allowed(step, *, environment_ok=False, install_confirmed=False, key="",
     if step==5:return (environment_ok is True and valid_key(key) and permission is True)
     return False
 
+def navigation_gates(step, *, environment_ok=False, detected=False, detecting=False,
+                     checking_update=False, running=False, design_preview=False,
+                     install_confirmed=False,key="",permission=False):
+    """Shared button sensitivity and event dispatch. The environment page
+    cannot be skipped, including in visual-only review. Offline exit is
+    separate and cannot interrupt an in-progress check."""
+    busy=bool(running or detecting or checking_update)
+    if step==2:
+        forward=not busy and detected is True and environment_ok is True
+        skip=False
+    else:
+        forward=not busy and (design_preview or step_allowed(step,environment_ok=environment_ok,
+                     install_confirmed=install_confirmed,key=key,permission=permission))
+        skip=not busy
+    return {"next":bool(forward),"back":step>0 and not busy,"skip":bool(skip),
+            "skip_all":not busy and (step!=2 or detected is True)}
+
+class RadioTiles:
+    """Native exclusive selection; no hidden dropdown or duplicate state."""
+    def __init__(self,Gtk,items,selected,*,swatches,columns=2):
+        self.widget=Gtk.Grid(column_spacing=8,row_spacing=8,column_homogeneous=True)
+        self.widget.set_hexpand(True);self.buttons={};self.indicators={};self.callbacks=[]
+        first=None
+        for n,(key,title) in enumerate(items):
+            button=Gtk.RadioButton.new_from_widget(first) if first is not None else Gtk.RadioButton.new(None)
+            if first is None:first=button
+            button.set_mode(False);button.set_hexpand(True);button.get_style_context().add_class("choice-tile")
+            button.get_accessible().set_name(title)
+            content=Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,spacing=8)
+            dot=Gtk.Label(label=" ");dot.get_style_context().add_class("choice-swatch")
+            dot.get_style_context().add_class(swatches[key]);content.pack_start(dot,False,False,0)
+            text=Gtk.Label(label=title);text.set_xalign(0);content.pack_start(text,True,True,0)
+            check=Gtk.Label(label="✓");check.get_style_context().add_class("choice-check")
+            content.pack_end(check,False,False,0);button.add(content)
+            self.buttons[key]=button;self.indicators[key]=check
+            self.widget.attach(button,n%columns,n//columns,1,1)
+        if selected not in self.buttons:raise ValueError("invalid appearance option")
+        self.buttons[selected].set_active(True)
+        for button in self.buttons.values():button.connect("toggled",self._toggled)
+        self._refresh()
+    def _refresh(self):
+        for key,b in self.buttons.items():
+            ctx=b.get_style_context();active=b.get_active()
+            if active:ctx.add_class("choice-selected")
+            else:ctx.remove_class("choice-selected")
+            self.indicators[key].set_opacity(1 if active else 0)
+    def _toggled(self,button):
+        self._refresh()
+        if button.get_active():
+            for callback in tuple(self.callbacks):callback(self)
+    def get_active_id(self):
+        return next(k for k,b in self.buttons.items() if b.get_active())
+    def set_active_id(self,key):
+        if key not in self.buttons:raise ValueError("invalid appearance option")
+        self.buttons[key].set_active(True)
+    def connect(self,name,callback):
+        if name!="changed":raise ValueError("unsupported choice signal")
+        self.callbacks.append(callback)
+
 def parse_update_feed(raw):
     if isinstance(raw,bytes):raw=raw.decode("utf-8")
     if not isinstance(raw,str) or len(raw)>32768:raise ValueError("feed")
@@ -281,6 +340,15 @@ def wizard_css(orb,panel):
 #setup scale trough{{background:{border};border:0;min-height:3px}}
 #setup scale highlight{{background:{accent}}}
 #setup scale slider{{background:{bg};border:1px solid {accent};box-shadow:none}}
+#setup button.choice-tile{{min-height:32px;padding:8px 10px;border-radius:{control_radius}px;border:1px solid {border};background:{bg};box-shadow:none}}
+#setup button.choice-selected{{background:{surface};border:1px solid {accent};box-shadow:inset 0 0 0 1px {accent}}}
+#setup button.choice-tile:hover{{border-color:{accent}}}
+#setup .choice-check{{color:{accent};font-weight:bold}}
+#setup .choice-swatch{{min-width:11px;min-height:11px;border-radius:8px;border:1px solid {border};padding:1px}}
+#setup .swatch-black{{background:#b37c45}} #setup .swatch-white{{background:#4a9bd8}}
+#setup .swatch-silver{{background:#a9c3d7}} #setup .swatch-inferno{{background:#cc4934}}
+#setup .tone-light{{background:#f8f7f5;border-color:#928e87;border-radius:3px}}
+#setup .tone-dark{{background:#22252d;border-color:#777b87;border-radius:3px}}
 #setup button:disabled{{opacity:.43}} #setup separator{{background:{border}}}
 #setup link, #setup .link{{color:{accent}}}
 """.encode("utf-8")
@@ -355,7 +423,9 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     add(envpage,label("检查环境","title"))
     add(envpage,label("只检查设备和软件，不采集内容。","secondary",True))
     checkrows=box(spacing=1);add(envpage,checkrows)
-    checkstate=label("正在准备…","secondary",True);add(envpage,checkstate)
+    detecting_row=box(Gtk.Orientation.HORIZONTAL,8);add(envpage,detecting_row)
+    check_spinner=Gtk.Spinner();check_spinner.set_no_show_all(True);add(detecting_row,check_spinner)
+    checkstate=label("正在准备…","secondary",True);add(detecting_row,checkstate,True)
     retry=Gtk.Button(label="重新检测");add(envpage,retry)
     add(installpage,label("安装与版本","title"))
     add(installpage,label("使用已有安装，保留资料。","secondary",True))
@@ -367,20 +437,23 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     pathlabel.set_tooltip_text(str(installed.root));add(install_card,pathlabel)
     versionline=label("官方 DSH · 等待环境检测","section-title",True);add(install_card,versionline)
     updateinfo=label("可以检查官方更新。未适配版本不自动替换。","secondary",True);add(installpage,updateinfo)
-    updatebutton=Gtk.Button(label="检查官方 DSH 更新");add(installpage,updatebutton)
+    update_row=box(Gtk.Orientation.HORIZONTAL,8);add(installpage,update_row)
+    updatebutton=Gtk.Button(label="检查官方 DSH 更新");add(update_row,updatebutton)
+    update_spinner=Gtk.Spinner();update_spinner.set_no_show_all(True);add(update_row,update_spinner)
     installconfirm=Gtk.CheckButton(label="使用当前已验证安装");add(installpage,installconfirm)
     add(look,label("选择你的视界","title"))
     add(look,label("选一个喜欢的配色，界面会随之改变。","secondary",True))
-    orb=combo(PALETTES,current["orb"]);panel=combo((("light","浅色气泡与输入"),("dark","深色气泡与输入")),current["panel"])
-    grid=Gtk.Grid(column_spacing=10,row_spacing=12);grid.set_hexpand(True)
-    grid.attach(label("主体配色"),0,0,1,1);grid.attach(orb,1,0,2,1)
-    grid.attach(label("阅读界面"),0,1,1,1);grid.attach(panel,1,1,2,1)
+    orb=RadioTiles(Gtk,PALETTES,current["orb"],swatches={k:"swatch-"+k for k,_ in PALETTES})
+    panel=RadioTiles(Gtk,(("light","浅色"),("dark","深色")),current["panel"],swatches={"light":"tone-light","dark":"tone-dark"})
+    add(look,label("主体配色","section-title"));add(look,orb.widget)
+    add(look,label("阅读界面","section-title"));add(look,panel.widget)
+    grid=Gtk.Grid(column_spacing=10,row_spacing=8);grid.set_hexpand(True)
     size=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,65,135,5);size.set_value(current["size"] or 100);size.set_digits(0);size.set_hexpand(True)
     rate=Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL,50,150,5);rate.set_value(current["rate"] or 100);rate.set_digits(0);rate.set_hexpand(True)
     auto_size=Gtk.CheckButton(label="跟随 DSH");auto_size.set_active(current["size"] is None)
     auto_rate=Gtk.CheckButton(label="跟随 DSH");auto_rate.set_active(current["rate"] is None)
-    grid.attach(label("主体大小 %"),0,2,1,1);grid.attach(size,1,2,1,1);grid.attach(auto_size,2,2,1,1)
-    grid.attach(label("动画速度 %"),0,3,1,1);grid.attach(rate,1,3,1,1);grid.attach(auto_rate,2,3,1,1);add(look,grid)
+    grid.attach(label("主体大小 %"),0,0,1,1);grid.attach(size,1,0,1,1);grid.attach(auto_size,2,0,1,1)
+    grid.attach(label("动画速度 %"),0,1,1,1);grid.attach(rate,1,1,1,1);grid.attach(auto_rate,2,1,1,1);add(look,grid)
     add(api,label("连接认知","title"))
     text(api,"DeepSeek API Key","直接连接官方 DeepSeek。专业任务由 DSH 执行。")
     entry=Gtk.Entry();entry.set_placeholder_text("请输入 DeepSeek API Key");entry.set_visibility(False);entry.set_input_purpose(Gtk.InputPurpose.PASSWORD);add(api,entry)
@@ -401,17 +474,23 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     back=Gtk.Button(label="上一步");back.get_style_context().add_class("quiet");add(foot,back)
     skipstep=Gtk.Button(label="跳过");skipstep.get_style_context().add_class("quiet");add(foot,skipstep)
     nextbtn=Gtk.Button(label="开始 →");nextbtn.get_style_context().add_class("suggested-action");add(foot,nextbtn)
-    state={"step":0,"running":False,"detecting":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False}
+    state={"step":0,"running":False,"detecting":False,"checking_update":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False}
     def say(s,error=False):
         status.set_text(s);ctx=status.get_style_context()
         if error:ctx.add_class("error")
         else:ctx.remove_class("error")
+    def gates():
+        return navigation_gates(state["step"],environment_ok=state["ok"],detected=state["detected"],
+            detecting=state["detecting"],checking_update=state["checking_update"],running=state["running"],
+            design_preview=design_preview,install_confirmed=installconfirm.get_active(),
+            key=entry.get_text().strip(),permission=consent.get_active())
     def gate(*_):
-        i=state["step"];back.set_sensitive(i>0 and not state["running"])
-        nextbtn.set_sensitive(not state["running"] and (design_preview or step_allowed(i,environment_ok=state["ok"],
-            install_confirmed=installconfirm.get_active(),key=entry.get_text().strip(),permission=consent.get_active())))
-        nextbtn.set_label("开始 →" if i==0 else ("结束预览" if design_preview else "启动叩问 →") if i==5 else "继续 →")
-        skipstep.set_sensitive(not state["running"]);skipstep.set_label(("关闭预览" if design_preview else "离线待命") if i==5 else "跳过")
+        i=state["step"];g=gates()
+        back.set_sensitive(g["back"]);nextbtn.set_sensitive(g["next"])
+        skipstep.set_sensitive(g["skip"]);skipall.set_sensitive(g["skip_all"])
+        nextbtn.set_label("检查中…" if state["detecting"] or state["checking_update"] else
+                          "开始 →" if i==0 else ("结束预览" if design_preview else "启动叩问 →") if i==5 else "继续 →")
+        skipstep.set_label("必须检查" if i==2 else ("关闭预览" if design_preview else "离线待命") if i==5 else "跳过")
     def update(*_):
         gate();size.set_sensitive(not auto_size.get_active());rate.set_sensitive(not auto_rate.get_active())
         i=state["step"];mode=orb.get_active_id()
@@ -424,6 +503,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         preview.run_javascript("window.previewChoice?.(..."+args+");window.previewDetail?.("+("true" if i==1 else "false")+");window.previewActive?.("+("true" if i in (0,1) and not state["running"] else "false")+")",None,None,None)
     def detected(report):
         if state["closed"]:return False
+        check_spinner.stop();check_spinner.hide()
         rows,displays,ok=report
         for old in checkrows.get_children():checkrows.remove(old)
         for title,value,flag in rows:
@@ -431,7 +511,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
             indicator=label("✓" if flag is True else "!" if flag is False else "·","done" if flag is True else "error" if flag is False else "secondary")
             add(item,indicator);col=box(spacing=3);add(col,label(title,"section-title"));add(col,label(value,"secondary",True));add(item,col,True);add(checkrows,item)
         checkrows.show_all();state.update(detecting=False,detected=True,ok=ok,displays=displays)
-        checkstate.set_text("环境就绪 · 未采集音画" if ok else "请补齐未就绪项")
+        checkstate.set_text("环境就绪 · 未采集音画" if ok else "检查未通过，请重试或退出至离线待命。")
         selected.remove_all()
         for d in displays:selected.append(str(d.id),f"{d.label}  ·  {d.width} × {d.height}")
         if displays:selected.set_active(0)
@@ -439,7 +519,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         installconfirm.set_active(False);consent.set_active(False);retry.set_sensitive(True);gate();return False
     def do_detection(*_):
         if state["detecting"]:return
-        state.update(detecting=True,ok=False);retry.set_sensitive(False);checkstate.set_text("正在检查本机环境与官包…");gate()
+        state.update(detecting=True,detected=False,ok=False);retry.set_sensitive(False);check_spinner.show();check_spinner.start();checkstate.set_text("正在检查本机环境与官包…");gate()
         def worker():
             try:r=detect_environment(installed)
             except Exception:r=([("环境检测","检测失败，请重新检测",False)],[],False)
@@ -448,7 +528,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     retry.connect("clicked",do_detection)
     def update_result(report):
         if state["closed"]:return False
-        updatebutton.set_sensitive(True)
+        state["checking_update"]=False;update_spinner.stop();update_spinner.hide();updatebutton.set_sensitive(True);gate()
         if report is None:updateinfo.set_text("未能获取官方更新清单；没有改变现有安装。")
         else:
             version,percent=report
@@ -457,8 +537,8 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
             else:updateinfo.set_text(channel+"；与当前兼容版本不同。本轮保留已验证版本，更新须先完成兼容验证。")
         return False
     def check_update(*_):
-        if design_preview:return
-        updatebutton.set_sensitive(False);updateinfo.set_text("正在读取官方公开版本清单…")
+        if design_preview or state["checking_update"]:return
+        state["checking_update"]=True;updatebutton.set_sensitive(False);update_spinner.show();update_spinner.start();updateinfo.set_text("正在读取官方公开版本清单…");gate()
         def worker():
             try:r=check_official_update()
             except Exception:r=None
@@ -467,6 +547,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     updatebutton.connect("clicked",check_update)
     def show_step(i):
         if not 0<=i<len(STEPS):return
+        if (state["detecting"] or state["checking_update"]) and i!=state["step"]:return
         if i!=5:consent.set_active(False)
         state["step"]=i
         if i==1:state["theme_active"]=True
@@ -534,8 +615,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
             say(str(e) if type(e) is RuntimeError else "启动前检查失败；未开始模型或设备采集。",True)
     def advance(*_):
         i=state["step"]
-        if not design_preview and not step_allowed(i,environment_ok=state["ok"],install_confirmed=installconfirm.get_active(),
-                            key=entry.get_text().strip(),permission=consent.get_active()):return
+        if not gates()["next"]:return
         if i==5:launch()
         else:
             if i==1:state["look_confirmed"]=True
@@ -545,6 +625,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         size.set_value(current["size"] or 100);rate.set_value(current["rate"] or 100)
         auto_size.set_active(current["size"] is None);auto_rate.set_active(current["rate"] is None);state["look_confirmed"]=False;show_step(2)
     def offline(*_):
+        if not gates()["skip_all"]:return
         if design_preview:state["closed"]=True;Gtk.main_quit();return
         if state["running"]:return
         # Skipping never grants authority, stores a credential or changes a package.
@@ -557,6 +638,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         entry.set_text("");state.update(offline=True,closed=True);Gtk.main_quit()
     def skip_current(*_):
         i=state["step"]
+        if not gates()["skip"]:return
         if i==5:offline()
         elif i==1:reset_look()
         else:show_step(i+1)
@@ -565,7 +647,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     entry.connect("changed",gate);consent.connect("toggled",gate);installconfirm.connect("toggled",gate)
     selected.connect("changed",lambda *_:consent.set_active(False))
     preview.connect("load-changed",lambda *_:update())
-    nextbtn.connect("clicked",advance);back.connect("clicked",lambda *_:show_step(state["step"]-1))
+    nextbtn.connect("clicked",advance);back.connect("clicked",lambda *_:show_step(state["step"]-1) if gates()["back"] else None)
     def close(*_):
         if not state["running"]:entry.set_text("");state["closed"]=True;Gtk.main_quit()
         return True
