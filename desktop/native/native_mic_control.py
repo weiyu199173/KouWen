@@ -257,7 +257,7 @@ class NativeMicButton:
         if self.slot is None:
             if (s.action=="mute" and self.invalid_since is not None and not self.muted_missing
                     and time.monotonic()-self.invalid_since>.75):
-                self.muted_missing=True;self.actions["mute"]()
+                self.muted_missing=True;self.actions.get("mute_missing_slot",self.actions["mute"])()
             return True
         if self.view_state!=s:
             previous=self.view_state;self.view_state=s

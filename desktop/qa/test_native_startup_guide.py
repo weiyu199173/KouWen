@@ -224,6 +224,11 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(row["first"]["counts"]["admitted"],1)
         self.assertIsNone(row["first"]["unsafe"]);self.assertNotIn("key",row)
         self.assertEqual(row["first"]["clock"],"host.monotonic")
+        mic=metrics_record(json.dumps({"kouwenLocalTiming":1,"micControls":{"missingSlotMuteAccepted":1},
+                     "voiceActivations":{"terminal":{"frame_stall":1},"raw":"private transcript"}}))
+        self.assertEqual(mic["micControls"]["missingSlotMuteAccepted"],1)
+        self.assertEqual(mic["voiceActivations"]["terminal"]["frame_stall"],1)
+        self.assertIsNone(mic["voiceActivations"]["raw"])
 
     def test_explicit_native_exit_not_mistaken_for_startup_failure(self):
         from desktop.qa.native_startup_guide import user_exit_record,reopen_after_child_exit

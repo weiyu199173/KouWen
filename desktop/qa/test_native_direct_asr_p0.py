@@ -274,6 +274,7 @@ class StandaloneIntegration(unittest.TestCase):
         self.start.assert_not_called();self.capture.assert_not_called()
 
     def test_actual_voice_source_missing_slot_mutes_but_not_existing_brain(self):
+        self.h._measure_native_first=True
         self.guide_review();self.assertTrue(self.consent.enable(self.owner))
         app=self.h._native_first_application
         source=self.h._listening_fixture._source
@@ -284,12 +285,26 @@ class StandaloneIntegration(unittest.TestCase):
         self.assertTrue(m.refresh())
         self.assertTrue(m.muted_missing)
         self.assertTrue(source.release_known and source.join(0))
+        events=companion._local_performance_summary(self.h)["micControls"]
+        self.assertEqual(events["missingSlotMuteAttempt"],1)
+        self.assertEqual(events["missingSlotMuteAccepted"],1)
+        self.assertEqual(events["muteAttempt"],0)
+        self.assertTrue(m.refresh())
+        self.assertEqual(companion._local_performance_summary(self.h)["micControls"],events)
         self.assertFalse(self.processes[0].stopped)
         self.assertIs(self.h._native_first_application,app)
         self.editor_send("keyboard after real slot mute",True)
         self.eventually(lambda:self.answered("keyboard after real slot mute"))
         self.assertEqual(len(self.processes[0].writer.model_requests),1)
         self.capture.assert_not_called()
+        actions=self.h.native_interaction_actions()
+        self.assertTrue(actions["enable"]())
+        self.assertTrue(actions["mute"]())
+        events=companion._local_performance_summary(self.h)["micControls"]
+        self.assertEqual(events["missingSlotMuteAccepted"],1)
+        self.assertEqual(events["muteAccepted"],1)
+        self.assertEqual(events["enableAccepted"],1)
+        self.assertEqual(len(self.processes),1)
 
     def guide_review(self):
         from desktop.qa.native_startup_guide import Display,_NativeGuideReview

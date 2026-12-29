@@ -137,6 +137,9 @@ class CompanionHost(Host):
         self._listening_fixture=None
         self._interaction_consent=None
         self._native_mic_notice_until=0.
+        # Fixed aggregate-only local diagnostic; never a permission source.
+        self._native_mic_events={k:0 for k in ("enableAttempt","enableAccepted","muteAttempt","muteAccepted",
+            "missingSlotMuteAttempt","missingSlotMuteAccepted","revokeAttempt","revokeAccepted")}
         self._native_audio_enabled=True
         self._native_first_application=None
         self._native_first_start_activation=None
@@ -192,19 +195,28 @@ class CompanionHost(Host):
             self._interaction_consent=c
             return True
 
-    def native_interaction_scope_control(self,owner,action,*,expected_serial=None):
+    def native_interaction_scope_control(self,owner,action,*,expected_serial=None,missing_slot=False):
         with self.lock:
             c=self._interaction_consent
-            if self._closing or c is None or c.store.app is not self.assistant:return False
+            if (self._closing or c is None or c.store.app is not self.assistant or
+                    type(missing_slot) is not bool or missing_slot and action!="mute"):return False
+            kind="missingSlotMute" if missing_slot else action
+            measure=(owner is c._owner and getattr(self,"_measure_native_first",False) is True
+                     and kind in ("enable","mute","missingSlotMute","revoke"))
+            if measure:
+                k=kind+"Attempt";self._native_mic_events[k]=min(2**31-1,self._native_mic_events[k]+1)
         if action=="enable":
             ok=c.enable(owner,expected_serial=expected_serial)
             with self.lock:
                 if owner is c._owner and c is self._interaction_consent:
                     self._native_mic_notice_until=0. if ok else time.monotonic()+3.
-            return ok
-        if action=="mute":return c.mute(owner)
-        if action=="revoke":return c.revoke(owner)
-        return False
+        elif action=="mute":ok=c.mute(owner)
+        elif action=="revoke":ok=c.revoke(owner)
+        else:return False
+        if measure and ok is True:
+            with self.lock:
+                k=kind+"Accepted";self._native_mic_events[k]=min(2**31-1,self._native_mic_events[k]+1)
+        return ok
 
     def native_interaction_actions(self,*,native_async=False):
         # Only the trusted native runner obtains these local callbacks.
@@ -234,6 +246,9 @@ class CompanionHost(Host):
             return True # scheduling only; Capture projection is authoritative
         actions={action:(lambda a=action:self.native_interaction_scope_control(c._owner,a))
                  for action in ("enable","mute","revoke")}
+        # Same private local mute path, marked only for anonymous diagnostics.
+        # A disappearing UI safety control is not treated as a user gesture.
+        actions["mute_missing_slot"]=lambda:self.native_interaction_scope_control(c._owner,"mute",missing_slot=True)
         if native_async:actions["enable"]=enable_async
         return actions
 
@@ -902,6 +917,7 @@ def _local_performance_summary(core):
             controller=core._listening_fixture
             source=None if controller is None else controller._source
             latest=getattr(core,"_native_last_host_metrics",None)
+            mic_events=dict(getattr(core,"_native_mic_events",{}))
         first=(app.ingress.performance_snapshot() if app is not None else
                latest.snapshot() if latest is not None else None)
         # Use the existing ASR aggregate; do not create a second voice lane
@@ -913,7 +929,7 @@ def _local_performance_summary(core):
         startup=getattr(core,"_native_startup_metrics",None)
         return {"kouwenLocalTiming":1,"first":first,"voiceLatestActivation":voice,
                 "startup":None if startup is None else startup.snapshot(),
-                "briefing":getattr(core,"_native_briefing_diagnostic",None)}
+                "briefing":getattr(core,"_native_briefing_diagnostic",None),"micControls":mic_events}
     except Exception:
         # Broken pipe, diagnostic unavailability etc must not block Stop/
         # resource reclamation or change accepted task outcomes.
