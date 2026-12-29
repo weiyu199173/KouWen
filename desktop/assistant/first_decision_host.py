@@ -23,7 +23,8 @@ from computer_engine.runtime.first_decision_ipc import (
 from computer_engine.runtime.native_control import NativePipeOwner
 from computer_engine.runtime.unified_route import Binding
 from .ordinary_audio_consent import ListeningFinal
-from .persistent_interaction_consent import InteractionScope
+from .persistent_interaction_consent import InteractionScope, InteractionActivation
+from .native_c_trial import C_TRIAL_GOAL_CONTINUOUS
 
 ROUTES=frozenset({("A",None),*((route,rel) for route in ("C","D") for rel in ("new","continue","revise"))})
 SESSION_ID=re.compile(r"session-[0-9a-f]{32}\Z")
@@ -42,6 +43,19 @@ class AdmittedFirstInput:
     request_seq:int
     owner_generation:int
     deadline_ns:int
+    # Original locally claimed mic activation, never a model/wire field.
+    # Retained C3 corrections reuse this exact private identity, not audio.
+    voice_activation:InteractionActivation | None=field(default=None,repr=False)
+
+def voice_activation_current(activation,scope,controller,generation):
+    """Positive same-generation local authority, not a durable review."""
+    if type(activation) is not InteractionActivation or activation.controller is not controller:return False
+    try:
+        with controller._lock:
+            return (controller._active is activation and activation.scope==scope
+                    and not activation.text_only and not activation.preparing
+                    and activation.generation==generation and activation.local_current())
+    except (TypeError,AttributeError):return False
 
 @dataclass(frozen=True,slots=True)
 class HostTaskSelection:
@@ -143,6 +157,7 @@ class _Turn:
     request_sent:bool=False
     terminal_seen:bool=False
     accepted:bool=False
+    c3_declined:bool=False  # exact local-only native retirement before claim
     deferred:bool=False
     stopped_c:bool=False
     target_tx:object|None=None
@@ -181,6 +196,7 @@ class _KeptC:
     target_alias:str|None=None
     target_set_hash:str|None=None
     receipt_hash:str|None=None
+    voice_activation:InteractionActivation|None=field(default=None,repr=False)
 
 class HostFirstIngress:
     """Trusted private launcher component, using the original Host.lock.
@@ -309,9 +325,23 @@ class HostFirstIngress:
         self._seq+=1
         now=self._now()
         if type(now) is not int or now<0:return False
+        activation=None
+        if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and source=="voice":
+            controller=self.host._interaction_consent
+            if kept is not None:
+                # A retained final was already claimed once by the original
+                # source; never claim it again or use a newly opened mic.
+                if type(kept) is not _KeptC or not kept.confirmed or kept.observation!="ready":return False
+                activation=kept.voice_activation
+                if not voice_activation_current(activation,scope,controller,generation):return False
+            elif type(receipt) is ListeningFinal:
+                try:
+                    witness=receipt.source._listening.approval.activation
+                    if voice_activation_current(witness,scope,controller,generation):activation=witness
+                except (TypeError,AttributeError):pass
         a=AdmittedFirstInput(text,source,generation,epoch,ordinal,receipt,
               kept.binding.utterance_id if kept is not None else secrets.token_hex(16),secrets.token_hex(16),self._seq,self.generation,
-              min(now+self.ttl,kept.deadline) if kept is not None else now+self.ttl)
+              min(now+self.ttl,kept.deadline) if kept is not None else now+self.ttl,voice_activation=activation)
         sel=self._bind(a,scope)
         keep=False
         try:
@@ -382,7 +412,7 @@ class HostFirstIngress:
                 return False
             if self._metrics is not None:
                 voice_marks=None
-                if source=="voice":
+                if source=="voice" and type(receipt) is ListeningFinal:
                     from desktop.voice.continuous import ContinuousSpeechSource
                     if type(receipt.source) is ContinuousSpeechSource:
                         voice_marks=receipt.source._timing_marks_for_claimed_final(receipt)
@@ -599,7 +629,11 @@ class HostFirstIngress:
         k=_KeptC(b.request_id,t.reserved["nonce"],digest(t.header),secrets.token_hex(32),t.ticket.profile,
             t.ticket.project,t.ticket.scope,prior,b,t.ticket.input.source_generation,t.ticket.input.ordinal,
             receipt["relation"],b.deadline_ns,execution_ref=x,target_alias=target.alias,
-            target_set_hash=envelope.target_set_hash,receipt_hash=digest(receipt))
+            target_set_hash=envelope.target_set_hash,receipt_hash=digest(receipt),
+            voice_activation=t.ticket.input.voice_activation)
+        if (k.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and b.source=="voice"
+                and not voice_activation_current(k.voice_activation,k.scope,self.host._interaction_consent,k.generation)):
+            return None
         self._kept_c[k.request_id]=k
         k.expiry=self.loop.call_later(max(0.,(k.deadline-self._now())/1e9),self._drop_kept,k,"computer_update_expired")
         return k
@@ -613,12 +647,43 @@ class HostFirstIngress:
             accepted=False
             if (not self._closed and k.observation=="ready" and self._now()<k.deadline
                     and self.host.assistant is k.profile and self.host.dsh_project==k.project
-                    and self.selected()==k.scope and self.os_permission(k.scope)):
+                    and self.selected()==k.scope and self.os_permission(k.scope)
+                    and (k.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or k.binding.source!="voice"
+                         or voice_activation_current(k.voice_activation,k.scope,self.host._interaction_consent,k.generation))):
                 b=k.binding
                 accepted=self._enqueue_locked(b.final_text,b.source,k.generation,b.source_epoch,k.ordinal,None,kept=k)
             if self._report_kept is not None:
                 try:self._report_kept(k,"computer_reobserved" if accepted else "computer_update_unverified")
                 except Exception:pass
+
+    def retire_c3_voice(self,activation):
+        # Exact local voice-control retirement. Never match only a task ID:
+        # a keyboard correction of that very task may be queued as well.
+        with self.host.lock:
+            if (type(activation) is not InteractionActivation
+                    or activation.controller is not self.host._interaction_consent
+                    or activation.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+                    or activation.text_only or activation.local_current()):return False
+            for k in tuple(self._kept_c.values()):
+                if k.voice_activation is activation:
+                    self._drop_kept(k,"computer_update_stopped")
+            for t in tuple(self._turns.values()):
+                ad=t.ticket.input;p=t.ticket.selection.target
+                if ad.voice_activation is not activation or t.ticket.scope!=activation.scope:continue
+                if getattr(p,"route",None) not in (None,"C"):continue
+                aliases={x.alias for x in (t.ticket.selection.targets or ())
+                         if any(r=="C" for r,_ in x.allowed)}
+                t.target_veto.update(aliases)
+                if getattr(p,"route",None)=="C":
+                    # This one already-selected C may have crossed accept.
+                    # Cancel its exact nonce; no unrelated turn retirement.
+                    t.veto.set()
+                    try:
+                        if t is self._active_turn:
+                            self.loop.call_soon_threadsafe(lambda turn=t:asyncio.create_task(self._cancel(turn)))
+                        else:self.loop.call_soon_threadsafe(self._expire_queued,t)
+                    except RuntimeError:pass
+            return True
 
     def retained_prior_for_stop(self,task_id,revision):
         with self.host.lock:
@@ -836,7 +901,7 @@ class HostFirstIngress:
                         if self._turns.get(t.ticket.binding.request_id) is t:
                             self._turns.pop(t.ticket.binding.request_id,None)
                             self._finish(t.ticket.input,t.ticket.selection,
-                                         "deferred" if t.deferred else
+                                         "deferred" if t.deferred else "declined" if t.c3_declined else
                                          "claimed" if final and t.accepted else
                                          "accepted_unknown" if t.accepted else "retired")
                     finally:
@@ -874,9 +939,9 @@ class HostFirstIngress:
             await self._send(t,message)
             reply=await self._next(t)
             with self.host.lock:
-                from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+                from .native_c_trial import native_focus_trial
                 if (route=="C" and rel=="new" and receipt.get("target_alias")=="new"
-                        and tkt.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+                        and native_focus_trial(tkt.scope.c_trial)
                         and reply.get("v")==2 and reply.get("op")=="retired" and reply.get("local_only") is True
                         and reply.get("request_id")==tkt.binding.request_id and reply.get("nonce")==reserved["nonce"]
                         and reply.get("header_hash")==reserved["header_hash"]
@@ -884,6 +949,7 @@ class HostFirstIngress:
                     # Original native quiescence gate declined before any
                     # new task allocation/physical input. No fake claim,
                     # no authorization prompt, no automatic replay.
+                    if tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:t.c3_declined=True
                     self._mark(t,"nonterminal");self._status(t,"blocked_owner_input")
                     tx.retire();return True
                 fact=tx.claim(reply,now_ns=self._now(),current=target_admissible)
@@ -992,13 +1058,14 @@ class HostFirstProjection:
         if prior is not None:
             if (prior["taskId"],prior["revision"],prior["route"])!=(row["taskId"],row["revision"],row["route"]):return
             if route=="A" and "inputText" not in row and "inputText" in prior:row["inputText"]=prior["inputText"]
-            if route=="C" and prior["status"] in ("computer_verified","computer_unknown","computer_stopped","computer_handoff"):
-                if prior["status"]!=status:return
+            if route=="C" and prior["status"] in ("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused"):
+                if (prior["status"]!=status and
+                        (prior["status"],status)!=("computer_goal_paused","computer_stopped")):return
                 if "elapsedMs" in prior:row["elapsedMs"]=prior["elapsedMs"]
             if route=="A":return  # claimed complete answer immutable
         if route=="C" and status=="computer_scheduled" and rid not in self._c_started:
             self._c_started[rid]=time.monotonic_ns()
-        if route=="C" and status in ("computer_verified","computer_unknown","computer_stopped","computer_handoff"):
+        if route=="C" and status in ("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused"):
             start=self._c_started.pop(rid,None)
             now=time.monotonic_ns()
             if start is not None and now>=start:
