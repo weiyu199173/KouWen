@@ -149,10 +149,12 @@ class DirectCScheduler:
                     or o.tasks.active() is not None or not continuation and previous is not None):
                 return reject("existing native task remains unchanged","blocked_active")
             f=native_factory(o)
+            current_original=result.lease.original_for_owner()
             if (type(f) is not NativeFrameFactory or f.generation!=b.owner_generation or f.clock_ref!=i.clock_ref
                     or result.lease._mailbox is not f.mailbox or f.owner is not o
-                    or result.lease.original_for_owner() is None
-                    or f.bound_frame_current(b,result.lease.original_for_owner()) is not True
+                    or current_original is None
+                    or (f.identity_for(current_original,o)!=i if single_scroll and result.lease.scroll_target_bound
+                        else f.bound_frame_current(b,current_original) is not True)
                     or f.latest_fresh(result.lease._age) is None):
                 return reject("actual native frame, clock or current target unavailable")
         except Exception:return reject("invalid actual direct C owner admission")
@@ -304,8 +306,7 @@ class DirectCScheduler:
                 # never accepted by this input admission.
                 latest=f.latest_fresh(result.lease._age)
                 if (ident is None or latest is None or type(cmd) is not Command
-                        or not 0<=f.now_ns()-ident.captured_ns<=result.lease._age
-                        or f.exact_target_current(ident,latest) is not True):
+                        or not 0<=f.now_ns()-ident.captured_ns<=result.lease._age):
                     return False
                 if single_scroll:
                     from .verified_readback import native_clock_required
@@ -315,6 +316,12 @@ class DirectCScheduler:
                             or receipt is None or receipt.source_kind!="x11_sync"
                             or receipt.target_signature!=g.get("target_signature")):
                         return False
+                # The same already bound exact point is independently checked
+                # at the very last original gate/WireSink post. Other modes
+                # retain the original full-screen exact witness.
+                if single_scroll and result.lease.scroll_target_bound:
+                    if ident!=i or not result.lease.scroll_target_current(frame,cmd):return False
+                elif f.exact_target_current(ident,latest) is not True:return False
                 if cmd.verb in COORD:
                     fields=COORD[cmd.verb]
                     for x,y in zip(fields[::2],fields[1::2]):
@@ -347,7 +354,9 @@ class DirectCScheduler:
                     or not permit_current()):
                 return False
             if single_scroll:
-                if not trial_scroll_command(seed.command):return False
+                if (not trial_scroll_command(seed.command) or
+                        seed.lease.scroll_target_bound and not seed.lease.scroll_target_matches(seed.frame,seed.command)):
+                    return False
                 brain.cfg.max_turns=1
                 context_holder["seed"]=seed
             witness=ActionEffectWitness(seed,recipient)

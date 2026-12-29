@@ -5,7 +5,9 @@ from unittest.mock import patch
 import httpx
 from freefall.providers import _http
 from tests import test_direct_owner_bootstrap_regression as fixture
-from tests.test_direct_c_original_scheduler import sse
+from tests.test_direct_c_original_scheduler import sse,jpeg
+from io import BytesIO
+from PIL import Image,ImageDraw
 from computer_engine.runtime.direct_owner_bootstrap import TRIAL_SLOT,KEYBOARD_SCROLL_ONCE
 from computer_engine.runtime.direct_first_provider import BASE_URL
 from computer_engine.runtime.direct_action_effect import EFFECT_NAME,VERIFIED,UNKNOWN
@@ -25,12 +27,15 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         async def actual_create(owner,data):
             with patch.dict(os.environ,{TRIAL_SLOT:KEYBOARD_SCROLL_ONCE}):
                 return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),COMMAND_CLOCK_CAPABILITY]))
-        with patch.object(ComputerSession,"create",actual_create):
+        def jpeg_value(value):
+            return value if type(value) is bytes else jpeg(value)
+        with patch.object(ComputerSession,"create",actual_create),patch(
+                "tests.test_direct_c_original_scheduler.jpeg",new=jpeg_value):
             await fixture.ActualDirectC.asyncSetUp(self)
         self.config.max_turns=4;self.config.replan_check=True
         self.lanes=[];self.states=[];self.stamps={}
         self.proposal="scroll 750 500 0 120";self.whole_done=.99;self.effect=VERIFIED
-        self.first_http_status=200;self.first_wire_override=None;self.first_complete=True;self.change_frame_during_model=False
+        self.first_http_status=200;self.first_wire_override=None;self.first_complete=True;self.change_frame_during_model=False;self.first_update_frame=None
         self.omit_clock=False;self.wait_verify=None
         self.verify_started=asyncio.Event()
         receive=self.s.receive;original_send=self.ws.send
@@ -70,6 +75,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
                     text=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=data["utterance"],proposal=self.proposal))+"\n"
                 if self.first_wire_override is not None:text=self.first_wire_override
                 if self.change_frame_during_model:await self.frame("red",self.at+.15)
+                if self.first_update_frame is not None:await self.frame(self.first_update_frame,self.at+.15)
             elif isinstance(data,dict) and "questions" in data:
                 self.lanes.append("verify")
                 self.assertEqual(len(pics),2);self.verify_started.set()
@@ -152,6 +158,49 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
             self.assertIn(r["status"],("blocked_visual","unknown"))
             self.assertFalse(self.physical())
         self.assertEqual(self.lanes,["first"]*6)
+
+    @staticmethod
+    def unrelated_change(box):
+        im=Image.new("RGB",(320,180),"blue")
+        ImageDraw.Draw(im).rectangle(box,fill="red")
+        b=BytesIO();im.save(b,format="JPEG");return b.getvalue()
+
+    async def test_scroll_target_region_unchanged_through_real_claim_and_wire_post(self):
+        self.first_update_frame=self.unrelated_change((0,0,16,16))
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"C");self.assertFalse(self.physical())
+        # Latest image advances once more before claim; original exact
+        # normalized scroll target stays the same independent RGB region.
+        await self.frame(self.unrelated_change((0,0,32,32)),self.at+.15)
+        await self.accept(h,tx,r);await self.finish()
+        self.assertEqual([c["line"] for c in self.physical()],["scroll 240 90 0 120"])
+        self.assertEqual(self.physical()[0]["target"],{"x":240,"y":90,"display":1})
+        self.assertEqual(self.lanes,["first","verify"])
+        self.assertEqual(self.states,["running","verified"])
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["firstVisualScrollTargetBound"],1)
+        self.assertEqual(counts["firstVisualScrollOutsideChangedVerified"],1)
+
+    async def test_scroll_target_changed_after_valid_receipt_refuses_claim_input(self):
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"C");self.assertFalse(self.physical())
+        await self.frame(self.unrelated_change((221,72,256,108)),self.at+.15)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        self.assertFalse(self.physical());self.assertIsNone(self.s.current)
+
+    async def test_scroll_region_witness_does_not_authorize_mutated_wire_target(self):
+        from computer_engine.runtime.session_seed import SessionSeed
+        before=SessionSeed.before_post
+        exercised=[]
+        def tamper(seed,cmd,frame,item,owner):
+            item["target"]={**item["target"],"x":item["target"]["x"]+1}
+            exercised.append(True)
+            return before(seed,cmd,frame,item,owner)
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        with patch.object(SessionSeed,"before_post",new=tamper):
+            await self.accept(h,tx,r);await self.finish()
+        self.assertEqual(exercised,[True]);self.assertFalse(self.physical())
+        self.assertNotIn("verified",self.states)
 
     async def test_visual_rejection_distinguishes_real_frame_change_and_model_action(self):
         self.change_frame_during_model=True

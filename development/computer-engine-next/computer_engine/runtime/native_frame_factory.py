@@ -12,6 +12,7 @@ from pathlib import Path
 import hashlib,json,math,os,re,sys,time
 from functools import lru_cache
 from .frame_contract import FrameEpoch,FrameMapping,FrameIdentity,FrameMailbox
+from .unified_route import Binding
 from .verified_readback import finite_time,matches_frame,retained
 
 CAPABILITY="kouwen.frame.v1"
@@ -401,20 +402,113 @@ class NativeFrameFactory:
         i=binding.frame_identity;latest=self.latest
         return (latest is not None and type(i) is FrameIdentity and binding.owner_generation==self.generation
                 and (frame is None or self.identity_for(frame)==i) and self.exact_target_current(i,latest))
-    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None):
+    def create_scroll_target_witness(self,binding,frame,point):
+        """One local C1 keyboard scroll point on the original signed frame.
+
+        This opt-in witness compares exact decoded RGB pixels of a fixed,
+        bounded neighborhood around the parsed model point in every retained
+        observation. It is neither a general window-recognition claim nor
+        an input grant. The caller still owns the exact single-scroll
+        command, lease ages, authority and independent action verification.
+        Private image bytes stay in the existing ring; only short-lived
+        per-witness content and crop digests are memoized.
+        """
+        try:
+            from .verified_readback import native_clock_required
+            if (type(binding) is not Binding or binding.source!="text" or binding.dsh_session_ref is not None
+                    or binding.owner_generation!=self.generation or binding.frame_identity is None
+                    or type(point) is not tuple or len(point)!=2 or any(type(v) is not int for v in point)):
+                return None
+            original=binding.frame_identity;mailbox=self.mailbox;o=self.owner
+            if (mailbox is None or original.epoch!=mailbox.epoch or self.identity_for(frame)!=original
+                    or original.clock_ref!=self.clock_ref or not 0<=self.now_ns()<binding.deadline_ns):
+                return None
+            x,y=point;mapping=original.mapping
+            mapping.to_region(x,y) # same physical pixel mapping; never rewrite the model's point
+            w,h=mapping.frame_width,mapping.frame_height
+            rx=max(48,min(96,w//10));ry=max(36,min(96,h//6))
+            box=(x-rx,y-ry,x+rx+1,y+ry+1)
+            full_roi=0<=box[0]<box[2]<=w and 0<=box[1]<box[3]<=h and w*h<=4*1024*1024
+            source=self.receipt_for(frame)
+            if source is None or not hex64(source.target_signature):return None
+            signature=source.target_signature
+
+            def screen_live():
+                return (self.live() and self.mailbox is mailbox and o.platform=="linux"
+                        and o.mode=="drive" and o.consent is True and "drive" in o.modes
+                        and o.capture_mode=="screen" and not o.private_capture and o.frames_held is None
+                        and str(o.display)==mapping.display_ref
+                        and DISPLAY_WITNESS_CAPABILITY in o.capabilities and native_clock_required(o)
+                        and 0<=self.now_ns()<binding.deadline_ns)
+
+            def signed(f,i):
+                r=self.receipt_for(f)
+                return (r is not None and r.source_kind=="x11_sync" and r.scope_kind=="screen"
+                        and r.target_signature==signature and r.native_session==o.id
+                        and r.display==o.display and r.epoch(self.generation)==original.epoch
+                        and r.mapping()==mapping and self.identity_for(f)==i)
+
+            if not screen_live() or not signed(frame,original):return None
+            cache={}
+
+            def crop_digest(f,i):
+                if i.content_sha256 in cache:return cache[i.content_sha256]
+                if len(cache)>=16 or not full_roi or not 0<len(f.jpeg)<=3*1024*1024:return None
+                from io import BytesIO
+                from PIL import Image
+                with Image.open(BytesIO(f.jpeg)) as im:
+                    if im.format!="JPEG" or im.size!=(w,h):return None
+                    # Exact pixels, not lossy threshold/perceptual match,
+                    # and no padded area if the proposed point is at an edge.
+                    rgb=im.crop(box).convert("RGB")
+                    value=hashlib.sha256(rgb.tobytes()).digest()
+                cache[i.content_sha256]=value
+                return value
+
+            def witness(identity,latest):
+                try:
+                    if (identity!=original or type(latest) is not FrameIdentity or latest!=self.latest
+                            or latest.epoch!=original.epoch or latest.mapping!=mapping or not screen_live()
+                            or not 0<=latest.frame_seq-original.frame_seq<16):
+                        return False
+                    rows=[(f,i) for f,i,_,_ in self._identities
+                          if original.frame_seq<=i.frame_seq<=latest.frame_seq]
+                    if (len(rows)!=latest.frame_seq-original.frame_seq+1
+                            or rows[0][0] is not frame or rows[0][1]!=original or rows[-1][0] is not self.latest_frame
+                            or rows[-1][1]!=latest):
+                        return False
+                    # Missing middle receipts/frames, different mapping or
+                    # any scope/target change cannot be hidden by the crop.
+                    for n,(f,i) in enumerate(rows,original.frame_seq):
+                        if (i.frame_seq!=n or i.epoch!=original.epoch or i.mapping!=mapping
+                                or not signed(f,i)):
+                            return False
+                    if not self.exact_target_current(original,latest):
+                        expected=crop_digest(frame,original)
+                        if expected is None or any(crop_digest(f,i)!=expected for f,i in rows):return False
+                    return (screen_live() and self.latest==latest and self.latest_frame is rows[-1][0]
+                            and self.identity_for(frame)==original and signed(rows[-1][0],latest))
+                except Exception:return False
+            return witness
+        except Exception:return None
+
+    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None,allow_scroll_target=False):
         """Use only the actual existing FrameLease and trusted Host authority.
         Default witness is exact unchanged current pixels; an actual original
         owner-specific target verifier can supply a stronger proof separately.
         """
         from .frame_lease import FrameLease
-        if (self.latest is None or self.mailbox is None or binding.frame_identity is None
+        if (type(allow_scroll_target) is not bool or allow_scroll_target and
+                (target_current is not None or readback is not None or type(binding) is not Binding or binding.source!="text")
+                or self.latest is None or self.mailbox is None or binding.frame_identity is None
                 or binding.owner_generation!=self.generation
                 or binding.frame_identity.epoch!=self.mailbox.epoch
                 or not any(self.identity_for(f)==binding.frame_identity for f,_,_,_ in self._identities)):
             return None
         witness=self.exact_target_current if target_current is None else target_current
+        options={"scroll_witness_factory":self.create_scroll_target_witness} if allow_scroll_target else {}
         try:return FrameLease(binding,ring=self.owner.ring,mailbox=self.mailbox,authority=authority,
-            now_ns=self.now_ns,clock_ref=self.clock_ref,max_age_ns=max_age_ns,target_current=witness,readback=readback)
+            now_ns=self.now_ns,clock_ref=self.clock_ref,max_age_ns=max_age_ns,target_current=witness,readback=readback,**options)
         except (TypeError,ValueError):return None
 
 def bind_factory(owner,generation,clock_ref):

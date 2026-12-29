@@ -30,7 +30,7 @@ VISUAL_LEASE_COUNTS={
     "no_original":"firstVisualNoOriginal","other":"firstVisualLeaseOther",
 }
 VISUAL_FAILURE_COUNTS=(*VISUAL_LEASE_COUNTS.values(),"firstVisualActionInvalid",
-    "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch")
+    "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified")
 FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
     "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS
 

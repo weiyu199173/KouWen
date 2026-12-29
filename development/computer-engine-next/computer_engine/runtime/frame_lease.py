@@ -14,7 +14,7 @@ class FrameLease:
     last-post boundary remain authoritative.
     """
     def __init__(self, binding: Binding, *, ring, mailbox, authority, now_ns,
-                 clock_ref, max_age_ns, target_current, readback=None):
+                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None):
         if type(binding) is not Binding or binding.frame_identity is None:
             raise ValueError("bound frame required")
         if readback is not None and type(readback) is not VerifiedReadback:
@@ -25,7 +25,11 @@ class FrameLease:
         self._ring, self._mailbox = ring, mailbox
         self._authority, self._now = authority, now_ns
         self._clock, self._age, self._target = clock_ref, max_age_ns, target_current
+        if scroll_witness_factory is not None and (not callable(scroll_witness_factory) or readback is not None):
+            raise ValueError("exact fresh scroll witness factory required")
         self._readback = readback
+        self._scroll_factory=scroll_witness_factory
+        self._scroll_command=None
         self._attempt, self._cancelled = Lock(), Event()
         self._original = None
         # Fixed local diagnostic only; never stores media, IDs, or coordinates.
@@ -104,6 +108,42 @@ class FrameLease:
             return None
         self._original = found[0]
         return self._original.jpeg
+
+    @property
+    def scroll_target_bound(self):
+        return self._scroll_command is not None
+
+    def bind_scroll_target(self, frame, cmd):
+        """One trusted trial-only point after the complete strict model result.
+
+        The factory is supplied only by the original authenticated native
+        owner for a fresh C1 request. No change to the model image, Binding,
+        original pixel coordinate, permission, age, or ring/clock checks.
+        """
+        from .first_decision import trial_scroll_command
+        if (self._scroll_factory is None or self._scroll_command is not None
+                or frame is not self._original or not self._allowed(input=True)
+                or not trial_scroll_command(cmd)):
+            return False
+        try:
+            point=(cmd.args["x"],cmd.args["y"])
+            if not (0<=point[0]<frame.width and 0<=point[1]<frame.height):return False
+            witness=self._scroll_factory(self.binding,frame,point)
+            if not callable(witness) or not self._allowed(input=True):return False
+            self._scroll_command=(point[0],point[1],cmd.args["dx"],cmd.args["dy"],cmd.as_written,cmd.raw)
+            self._target=witness
+            return True
+        except Exception:return False
+
+    def scroll_target_matches(self, frame, cmd):
+        """Final original parsed command must be the exact immutable point."""
+        from .first_decision import trial_scroll_command
+        return (self._scroll_command is not None and frame is self._original
+                and trial_scroll_command(cmd)
+                and self._scroll_command==(cmd.args["x"],cmd.args["y"],cmd.args["dx"],cmd.args["dy"],cmd.as_written,cmd.raw))
+
+    def scroll_target_current(self, frame, cmd):
+        return self.scroll_target_matches(frame,cmd) and self.original_for_owner() is frame
 
     def original_for_model(self):
         """Current exact image for authorized model recipient, not input grant."""

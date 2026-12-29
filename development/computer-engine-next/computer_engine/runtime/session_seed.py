@@ -244,6 +244,12 @@ class SessionSeed:
                         or cmd.as_written!=self.command.as_written or cmd.verb!=self.command.verb
                         or any(cmd.args.get(k)!=v for k,v in self.command.args.items())):
                     return False
+                if self.lease.scroll_target_bound:
+                    expected={"x":cmd.args["x"],"y":cmd.args["y"],"display":frame.meta.get("display",0)}
+                    if (not self.lease.scroll_target_matches(frame,cmd)
+                            or type(item.get("target")) is not dict or item["target"]!=expected
+                            or str(expected["display"])!=self.binding.frame_identity.mapping.display_ref):
+                        return False
                 if not self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],
                         self.binding.frame_identity,owner=owner):
                     return False

@@ -301,7 +301,10 @@ class DirectOwnerBootstrap:
                 p.binding=b;p.minimal_context=context
                 targets=bind_targets(header,b,context) if multi else None
                 if frame is not None:
-                    f=native_factory(self.owner);p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS)
+                    f=native_factory(self.owner)
+                    p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS,
+                        allow_scroll_target=(self.selection.c_trial==KEYBOARD_SCROLL_ONCE and multi
+                            and header["source"]=="text" and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}))
                     if p.lease is None:raise ValueError("actual current native frame lease unavailable")
                 verbs=frozenset()
                 if any(row[0]=="C" for row in g["allowed"]):

@@ -108,24 +108,24 @@ def action_grammar(brain: SessionBrain, verbs: frozenset[str]) -> str:
         raise ValueError("original acting brain required")
     return _grammar(brain.space, brain.cfg.platform, brain.cfg.app_client, verbs)
 
-def _proposal_issue(decision, frame, space, verbs, *, c_trial=None):
+def _proposal_check(decision, frame, space, verbs, *, c_trial=None):
     # Original parser and exact model line; diagnose without rewriting.
     line = decision.proposal
     if type(line) is not str or line.split(" ", 1)[0] not in verbs:
-        return "firstVisualActionVerb"
+        return "firstVisualActionVerb",None
     parser = LineParser(width=frame.width, height=frame.height, space=space, elements=None)
     parsed = parser.feed(line + "\n")
     if not (len(parsed) == 1 and isinstance(parsed[0], Command)
             and parsed[0].verb in verbs and not parser.prose and not parser.buffer):
-        return "firstVisualActionParse"
+        return "firstVisualActionParse",None
     if c_trial is not None and not (c_trial == KEYBOARD_SCROLL_ONCE
             and parsed[0].as_written == line and trial_scroll_command(parsed[0])):
-        return "firstVisualActionTrialMismatch"
-    return None
+        return "firstVisualActionTrialMismatch",None
+    return None,parsed[0]
 
 
 def _proposal_valid(decision, frame, space, verbs, *, c_trial=None):
-    return _proposal_issue(decision,frame,space,verbs,c_trial=c_trial) is None
+    return _proposal_check(decision,frame,space,verbs,c_trial=c_trial)[0] is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,6 +309,7 @@ class FirstDecisionAttempt:
                     '"proposal":"scroll X Y 0 120"}'
                     "。target 和 relation 必须都是 new；goal 换成实际目标；"
                     "proposal 的 X Y 用本次画面确定的整数坐标替换，向下 120、向上 -120。"
+                    "选可滚动内容内部的可见稳定区域，避开浮球、气泡、遮挡及屏幕边缘。"
                     "JSON 对象结束后立即停止（末尾换行可省略），不得追加说明或第二步。"
                     "只可用一次垂直滚轮刻度，不点击、不输入、不按键、不调 D。"
                     "没有确定画面目标或其它电脑操作请求则用 A 澄清，不猜测。"
@@ -439,17 +440,26 @@ class FirstDecisionAttempt:
                     if d.route == "C":
                         if type(turn) is MultiTargetDecisionTurn and turn.c_object_without_newline:
                             self._first_failure_count("firstCObjectNoLF")
-                        # Diagnose both independent checks on original immutable
-                        # bytes without replacing the frame or using model text
-                        # as authority. No change to admission.
+                        # Before the original visual lease gate, bind a one-off
+                        # independently witnessed target region only to the
+                        # already strictly parsed C1 command and original frame.
+                        # No new model call, image, action, scope, or coordinates.
                         from .direct_timing import VISUAL_LEASE_COUNTS
+                        action_issue,command=(None,None) if original is None else _proposal_check(
+                            d,original,self.space,self.verbs,c_trial=self._c_trial)
+                        if (allow_c_object_end and d.relation=="new" and proposal is not None and proposal.alias=="new"
+                                and original is not None and self._same_frame(original) and action_issue is None):
+                            if self._lease.bind_scroll_target(original,command):
+                                self._first_failure_count("firstVisualScrollTargetBound")
                         lease_issue=None
                         if original is None:lease_issue="firstVisualNoOriginal"
                         elif self._lease.original_for_owner() is not original:
                             lease_issue=VISUAL_LEASE_COUNTS.get(self._lease.last_issue,"firstVisualLeaseOther")
                         elif not self._same_frame(original):lease_issue="firstVisualOriginalMismatch"
-                        action_issue=None if original is None else _proposal_issue(
-                            d,original,self.space,self.verbs,c_trial=self._c_trial)
+                        if not lease_issue and not action_issue and self._lease.scroll_target_bound:
+                            latest=self._lease._mailbox.latest
+                            if latest is not None and latest.content_sha256!=self.binding.frame_identity.content_sha256:
+                                self._first_failure_count("firstVisualScrollOutsideChangedVerified")
                         if lease_issue or action_issue:
                             self._first_failure_count("firstVisualRejected")
                             if lease_issue:self._first_failure_count(lease_issue)
