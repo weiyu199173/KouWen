@@ -114,15 +114,24 @@ class ActionLedger:
             if a.native_ok is True or a.effect is not None:
                 self._entries[cmd_id]=replace(a,conflict=True,effect=None)
             else:self._entries[cmd_id]=replace(a,cancelled=True)
-    def _matches(self,a,proof,frame=None,identity=None):
+    def _matches(self,a,proof,frame=None,identity=None,*,allow_historical=False):
         o=self._owner()
+        historical=False
+        if allow_historical and type(proof) is VerifiedReadback and proof.historical_pin is not None:
+            from .verified_readback import PinnedActionEvidence
+            pin=proof.historical_pin
+            historical=(type(pin) is PinnedActionEvidence and pin is getattr(self.seed,"_effect_pin",None)
+                         and pin.readback_identity(self.seed,proof.original)==proof.identity)
+            if not historical:return False
+        elif type(proof) is VerifiedReadback and proof.historical_pin is not None:
+            return False # historical evidence cannot reconcile or grant a later action
         return (a is not None and type(proof) is VerifiedReadback
                 and a.native_ok is True and a.native_at is not None and not a.conflict and not a.cancelled
                 and proof.binding==self.seed.binding and proof.command_id==a.cmd_id
                 and (proof.source_identity or proof.binding.frame_identity)==a.source
                 and proof.ring is o.ring and (frame is None or proof.original is frame)
                 and (identity is None or proof.identity==identity)
-                and matches_frame(proof.original,proof.identity) and retained(o.ring,proof.original)
+                and matches_frame(proof.original,proof.identity) and (retained(o.ring,proof.original) or historical)
                 and proof.identity.epoch==a.source.epoch and proof.identity.frame_seq>a.source.frame_seq
                 and proof.identity.captured_ns>=a.source.captured_ns
                 and proof.ack_clock==a.native_clock
@@ -136,7 +145,7 @@ class ActionLedger:
         """
         try:
             a=self._entries.get(proof.command_id)
-            if not self._matches(a,proof):return False
+            if not self._matches(a,proof,allow_historical=True):return False
             m,_=self._metric() if a.ack_observed_ns is not None and a.effect is None else (None,None)
             if m is not None:
                 m.count("native","independentEffect")

@@ -103,6 +103,11 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
             # cancelled original job that is still an UNKNOWN outcome.
             else:emit("unknown")
         except Exception:emit("unknown")
+        finally:
+            # Historical evidence may attest only this active one-shot
+            # verification. The immutable completed outcome/ledger remains,
+            # but the old evidence capability cannot authorize future work.
+            if getattr(seed,"_effect_pin",None) is not None:seed._effect_pin=None
     seed._kouwen_progress=running
     job.add_done_callback(terminal)
     return True

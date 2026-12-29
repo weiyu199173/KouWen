@@ -8,7 +8,8 @@ observation; an ACK, generic changed pixels or whole-task score is not proof.
 from __future__ import annotations
 
 from freefall.decide.base import Answer, Question
-from .verified_readback import matches_frame, retained,finite_time,readback_after_ack,native_clock_required
+from .verified_readback import (matches_frame,retained,finite_time,readback_after_ack,native_clock_required,
+    PinnedActionEvidence)
 
 EFFECT_NAME = "kouwen_first_action_effect"
 VERIFIED = "visible_effect_verified"
@@ -20,7 +21,7 @@ class ActionEffectWitness:
         self.seed=seed
         self._recipient=recipient_current
         self._observed=None
-        self._queried=set()
+        self._queried=set();self._historical_used=set()
 
     def _count(self,label):
         metrics=getattr(getattr(self.seed,"provider",None),"_kouwen_timing",None)
@@ -32,12 +33,23 @@ class ActionEffectWitness:
         if action is None:return None,"effectActionMissing"
         if (brain is not s._brain or not s._task_current() or self._recipient(brain) is not True):
             return None,"effectScopeLost"
-        if not retained(s._owner.ring,action.frame):return None,"effectSourceEvicted"
-        if not retained(s._owner.ring,frame):return None,"effectReadbackEvicted"
+        pin=getattr(s,"_effect_pin",None)
+        source_retained=retained(s._owner.ring,action.frame)
+        readback_retained=retained(s._owner.ring,frame)
+        if pin is None:
+            if not source_retained:return None,"effectSourceEvicted"
+            if not readback_retained:return None,"effectReadbackEvicted"
+            i=s._identity(frame)
+        else:
+            # Exact historical C1 proof for this one already posted action
+            # only; all ordinary operations still need retained frames.
+            if type(pin) is not PinnedActionEvidence:return None,"effectScopeLost"
+            if not pin.source_valid(s,action.frame,action.identity):
+                return None,"effectSourceMismatch" if not matches_frame(action.frame,action.identity) else "effectScopeLost"
+            i=pin.readback_identity(s,frame)
         if s.verifier_frame() is not frame:return None,"effectReadbackMismatch"
         if (s._ack is None or s._ack["ok"] is not True or s._ack["cmd_id"]!=action.cmd_id):
             return None,"effectAckMismatch"
-        i=s._identity(frame)
         a=next((r for r in s.action_ledger.actions if r.cmd_id==s._ack["cmd_id"]),None)
         if not matches_frame(action.frame,action.identity):return None,"effectSourceMismatch"
         if (a is None or a.source!=action.identity or a.verb!=action.verb
@@ -46,6 +58,10 @@ class ActionEffectWitness:
             return None,"effectLedgerMismatch"
         if i is None or not readback_after_ack(a.source,i,frame,s._ack,required=native_clock_required(s._owner)):
             return None,"effectReadbackMismatch"
+        if pin is not None:
+            for present,label in ((source_retained,"effectHistoricalSourceUsed"),(readback_retained,"effectHistoricalReadbackUsed")):
+                if not present and label not in self._historical_used:
+                    self._historical_used.add(label);self._count(label)
         return (a.cmd_id,i,a.native_at,a.native_clock),None
 
     def _actual(self, brain, frame):

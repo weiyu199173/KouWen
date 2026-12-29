@@ -5,10 +5,10 @@ this evidence. It is not a receipt decoder, permission grant or a success flag
 that the model/UI can construct and submit to a live execution API.
 """
 from __future__ import annotations
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from math import isfinite
-import re,time
+import re,time,weakref
 from .frame_contract import FrameIdentity
 from .unified_route import Binding
 
@@ -91,6 +91,189 @@ def same_task(a, b):
         "profile_ref", "task_id", "revision", "authority_epoch",
         "owner_generation", "project_ref"))
 
+# One original source and one original post-ACK frame for the single C1
+# adjudication, not another capture ring. The original readback wait (<=2s)
+# and independent decider deadline (8s) fit this bounded hold. It is NOT a
+# change to the 3s input freshness or any subsequent-input requirement.
+_PIN_TOKEN=object()
+PIN_LIFETIME_NS=12_000_000_000
+
+
+def _frame_meta(frame):
+    region=frame.meta.get("region")
+    return (frame.t,frame.meta.get("captured"),frame.meta.get("client_ts"),
+            frame.meta.get("display"),frame.meta.get("scale"),
+            tuple(region) if isinstance(region,(list,tuple)) else region,
+            frame.meta.get("hold_generation"))
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class _PinnedFrame:
+    frame:object
+    identity:FrameIdentity
+    jpeg:bytes
+    meta:tuple
+
+    @classmethod
+    def actual(cls,seed,frame,identity):
+        if (not retained(seed._owner.ring,frame) or not matches_frame(frame,identity)
+                or seed._identity(frame)!=identity or not 0<len(frame.jpeg)<=3*1024*1024):
+            return None
+        return cls(frame,identity,frame.jpeg,_frame_meta(frame))
+
+    def intact(self,owner):
+        return (self.frame.jpeg is self.jpeg and _frame_meta(self.frame)==self.meta
+                and matches_frame(self.frame,self.identity) and owner.frame_hold(self.frame) is None)
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class PinnedActionEvidence:
+    """Ephemeral C1-only historical *evidence*, never input permission.
+
+    Only the actual installed native seed can pin its already admitted exact
+    action source before post, and its independently captured exact readback
+    while still in the authenticated ring. A later rolling eviction does not
+    alter those historical immutable observations. Every use still requires
+    this exact live seed, same source/mapping/clock/authorization and strict
+    ACK/ledger correlation. No pin can mint a replacement frame or next input.
+    """
+    _token:object
+    _seed_ref:object
+    _factory:object
+    _mailbox:object
+    _ring:object
+    _signature:str
+    _source:_PinnedFrame
+    _cmd_id:str
+    _created_ns:int
+    _readback:_PinnedFrame|None=None
+    _ack_clock:NativeCommandClock|None=None
+    _ack_at:float|None=None
+
+    @staticmethod
+    def _trial(seed):
+        from .session_seed import SessionSeed
+        from .first_decision import KEYBOARD_SCROLL_ONCE,trial_scroll_command
+        o=seed._owner
+        return (type(seed) is SessionSeed and seed.binding.source=="text"
+                and o is not None and getattr(o,"_kouwen_active_c_seed",None) is seed
+                and getattr(o,"_kouwen_active_c_job",None) is o.job and o.job is not None and not o.job.done()
+                and getattr(getattr(getattr(o,"_direct_owner_runtime",None),"selection",None),"c_trial",None)==KEYBOARD_SCROLL_ONCE
+                and seed._brain.cfg.max_turns==1 and seed._sent and seed.lease.scroll_target_bound
+                and trial_scroll_command(seed.command) and seed.lease.scroll_target_matches(seed.frame,seed.command)
+                and native_clock_required(o) and seed._task_current())
+
+    @staticmethod
+    def _action(seed):
+        a=seed._action
+        if (a is None or a.verb!="scroll" or a.frame is not seed.frame
+                or a.identity!=seed.binding.frame_identity or a.line!=seed.command.as_written):return None,None
+        acted=[r for r in seed.action_ledger.actions if not r.cleanup]
+        if (len(acted)!=1 or acted[0].cmd_id!=a.cmd_id or acted[0].source!=a.identity
+                or acted[0].verb!="scroll" or acted[0].cancelled or acted[0].conflict
+                or seed.action_ledger.incomplete):return None,None
+        return a,acted[0]
+
+    @classmethod
+    def capture_source(cls,seed):
+        # Called only from the actual final original WireSink gate after the
+        # immutable ledger record and _remember_action, never from the model.
+        try:
+            from .native_frame_factory import native_factory,hex64
+            if (not cls._trial(seed) or not seed._first_active or seed._ack is not None
+                    or getattr(seed,"_effect_pin",None) is not None):return None
+            a,record=cls._action(seed)
+            if a is None or record.native_ok is not None or record.effect is not None:return None
+            f=native_factory(seed._owner)
+            r=f.receipt_for(a.frame) if f is not None else None
+            if (r is None or r.source_kind!="x11_sync" or r.scope_kind!="screen"
+                    or not hex64(r.target_signature) or r.mapping()!=a.identity.mapping
+                    or f.mailbox is None or f.identity_for(a.frame)!=a.identity):return None
+            source=_PinnedFrame.actual(seed,a.frame,a.identity)
+            if source is None:return None
+            return cls(_PIN_TOKEN,weakref.ref(seed),f,f.mailbox,seed._owner.ring,r.target_signature,
+                       source,a.cmd_id,time.monotonic_ns())
+        except Exception:return None
+
+    def _signed(self,frame,identity):
+        f=self._factory;r=f.receipt_for(frame)
+        return (r is not None and r.source_kind=="x11_sync" and r.scope_kind=="screen"
+                and r.target_signature==self._signature and r.epoch(f.generation)==identity.epoch
+                and r.mapping()==identity.mapping and f.identity_for(frame)==identity)
+
+    def _ack(self,seed,record):
+        try:
+            reply=seed._ack
+            ok,stamp=command_clock(reply,self._source.identity,required=True)
+            if (not ok or stamp is None or reply["cmd_id"]!=self._cmd_id or reply["ok"] is not True
+                    or record.native_ok is not True or record.native_clock!=stamp
+                    or not finite_time(reply["at"]) or reply["at"]!=record.native_at):return None
+            return stamp,reply["at"]
+        except Exception:return None
+
+    def current(self,seed):
+        try:
+            from .native_frame_factory import native_factory
+            if (self._token is not _PIN_TOKEN or self._seed_ref() is not seed
+                    or getattr(seed,"_effect_pin",None) is not self
+                    or not 0<=time.monotonic_ns()-self._created_ns<=PIN_LIFETIME_NS
+                    or not self._trial(seed)):return False
+            o=seed._owner;f=self._factory;a,record=self._action(seed)
+            if (a is None or a.cmd_id!=self._cmd_id or a.frame is not self._source.frame
+                    or a.identity!=self._source.identity or o.ring is not self._ring
+                    or native_factory(o) is not f or not f.live() or f.mailbox is not self._mailbox
+                    or not self._source.intact(o)):return False
+            # Revalidate the current actual independently attested stream
+            # scope. Half-meta grace is only its existing *scope* check;
+            # historical pins cannot serve as its current observation.
+            observed=f.scope_observation(seed.lease._age,allow_pending=True)
+            if observed is None:return False
+            actual,i=observed;source=self._source.identity
+            if (i.epoch!=source.epoch or i.mapping!=source.mapping
+                    or not self._signed(actual,i) or seed._identity(actual)!=i):return False
+            if self._readback is not None:
+                if (self._ack(seed,record)!=(self._ack_clock,self._ack_at)
+                        or not self._readback.intact(o) or seed._verify_frame is not self._readback.frame
+                        or not readback_after_ack(source,self._readback.identity,self._readback.frame,
+                                                  seed._ack,required=True)):return False
+            return self._trial(seed)
+        except Exception:return False
+
+    def source_valid(self,seed,frame,identity):
+        return (frame is self._source.frame and identity==self._source.identity and self.current(seed))
+
+    def with_readback(self,seed,frame,identity):
+        """One immutable full pin; the after image MUST be retained now."""
+        try:
+            if (self._readback is not None or seed._verify_frame is not frame
+                    or not self.current(seed) or type(identity) is not FrameIdentity
+                    or identity.mapping!=self._source.identity.mapping
+                    or not 0<=seed.lease._now()-identity.captured_ns<=seed.lease._age
+                    or not self._signed(frame,identity)
+                    or not readback_after_ack(self._source.identity,identity,frame,seed._ack,required=True)):
+                return None
+            _,record=self._action(seed)
+            ack=self._ack(seed,record)
+            if ack is None:return None
+            captured=_PinnedFrame.actual(seed,frame,identity)
+            if captured is None or not self.current(seed):return None
+            return replace(self,_readback=captured,_ack_clock=ack[0],_ack_at=ack[1])
+        except Exception:return None
+
+    def readback_identity(self,seed,frame):
+        return (self._readback.identity if self._readback is not None
+                and self._readback.frame is frame and self.current(seed) else None)
+
+    def attests(self,binding,ring,command_id,native_reply,source_frame,source_identity,observed_frame,observed_identity):
+        try:
+            seed=self._seed_ref()
+            return (seed is not None and binding is seed.binding and ring is self._ring
+                    and command_id==self._cmd_id and native_reply==seed._ack
+                    and self.source_valid(seed,source_frame,source_identity)
+                    and self.readback_identity(seed,observed_frame)==observed_identity)
+        except Exception:return False
+
+
 @dataclass(frozen=True, slots=True)
 class VerifiedReadback:
     binding: Binding = field(repr=False)
@@ -100,11 +283,12 @@ class VerifiedReadback:
     ring: object = field(repr=False, compare=False)
     ack_clock: NativeCommandClock|None = field(default=None,repr=False)
     source_identity: FrameIdentity|None = field(default=None,repr=False)
+    historical_pin: PinnedActionEvidence|None = field(default=None,repr=False,compare=False)
 
     @classmethod
     def attest(cls, binding, *, ring, command_id, native_reply,
                observed_frame, observed_identity, effect_current, authority_current,require_native_clock=False,
-               source_identity=None,source_frame=None):
+               source_identity=None,source_frame=None,historical_pin=None):
         """Actual matching native ACK and independently verified post-input frame.
 
         effect_current(binding,command_id,frame,identity) must be the *existing*
@@ -115,6 +299,12 @@ class VerifiedReadback:
         Both are synchronous on the owner lane and must return exactly True.
         """
         try:
+            historical=historical_pin is not None
+            def evidence_current():
+                if not historical:return retained(ring,observed_frame)
+                return (type(historical_pin) is PinnedActionEvidence and require_native_clock is True
+                        and historical_pin.attests(binding,ring,command_id,native_reply,source_frame,
+                                                   source_identity,observed_frame,observed_identity))
             if (type(binding) is not Binding or binding.frame_identity is None
                     or type(command_id) is not str or not command_id
                     or type(native_reply) is not dict
@@ -122,13 +312,13 @@ class VerifiedReadback:
                     or native_reply.get("ok") is not True
                     or not finite_time(native_reply.get("at"))
                     or not matches_frame(observed_frame, observed_identity)
-                    or not retained(ring, observed_frame)):
+                    or not evidence_current()):
                 return None
             base = binding.frame_identity
             if source_identity is not None or source_frame is not None:
                 if (type(source_identity) is not FrameIdentity or source_identity.epoch!=base.epoch
                         or source_identity.frame_seq<base.frame_seq or source_identity.captured_ns<base.captured_ns
-                        or not matches_frame(source_frame,source_identity) or not retained(ring,source_frame)):
+                        or not matches_frame(source_frame,source_identity) or not historical and not retained(ring,source_frame)):
                     return None
                 base=source_identity
             ok,stamp=command_clock(native_reply,base,required=require_native_clock)
@@ -136,10 +326,10 @@ class VerifiedReadback:
                     or authority_current(binding, observed_frame, observed_identity) is not True
                     or effect_current(binding, command_id, observed_frame, observed_identity) is not True
                     or not matches_frame(observed_frame, observed_identity)
-                    or not retained(ring, observed_frame)
+                    or not evidence_current()
                     or authority_current(binding, observed_frame, observed_identity) is not True):
                 return None
-            return cls(binding, command_id, observed_identity, observed_frame, ring,stamp,base)
+            return cls(binding, command_id, observed_identity, observed_frame, ring,stamp,base,historical_pin)
         except Exception:
             return None
 
@@ -150,7 +340,7 @@ class VerifiedReadback:
         Frame age and target-current checks are the separate FrameLease duty.
         No change to user task relation/revision is inferred from this method.
         """
-        if (type(binding) is not Binding or binding.frame_identity is None
+        if (self.historical_pin is not None or type(binding) is not Binding or binding.frame_identity is None
                 or ring is not self.ring or not same_task(binding, self.binding)
                 or binding.request_id == self.binding.request_id
                 or not matches_frame(frame, binding.frame_identity)

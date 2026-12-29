@@ -40,7 +40,8 @@ EFFECT_COUNTS=("effectPreRejected","effectPostRejected","effectActionMissing","e
     "effectSourceEvicted","effectReadbackEvicted","effectReadbackMismatch","effectAckMismatch","effectSourceMismatch",
     "effectLedgerMismatch","effectReadbackExpired","effectDuplicateQuery","effectQuestionShape",
     "effectReplyMalformed","effectTransportUnverified","effectModelUnknown","effectModelVerified",
-    "effectAttestationRejected","effectException","effectProofRejected","effectLedgerRejected")
+    "effectAttestationRejected","effectException","effectProofRejected","effectLedgerRejected",
+    "effectHistoricalSourcePinned","effectHistoricalReadbackPinned","effectHistoricalSourceUsed","effectHistoricalReadbackUsed")
 FRAME_COUNTS=("prePostFrameMiss","prePostFrameRenewed","firstTerminalQueued","firstNonterminalQueued",
               "firstAuthorityLost","firstReceiptError","firstReplyQueueFull","firstReplySent","firstReplySendError","firstDeltaCoalesced")
 ACTION_SPANS=("reserveFrameAge","reserveToFirstInputIntent","inputIntentToAck","ackToNextInputIntent","ackToIndependentEffect","reserveToVerifiedTask")

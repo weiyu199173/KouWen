@@ -113,11 +113,13 @@ class SessionSeed:
         self._entered=self._offered=self._sent=self._first_active=False
         self._ack=self._ack_t=self._verify_frame=self._proof=None
         self._action=None
+        self._effect_pin=None # one historical C1 action pair, never an input frame/lease
         from .action_ledger import ActionLedger
         self.action_ledger=ActionLedger(self)
 
     def cancel(self):
         self._cancelled.set()
+        self._effect_pin=None
         detail=getattr(self,"_kouwen_native_detail_slot",None)
         if detail is not None:detail.retire()
         self.lease.cancel()
@@ -255,6 +257,12 @@ class SessionSeed:
                     return False
                 self._sent=True  # before native request: never retry uncertain effects
                 self._remember_action(cmd,frame,item,self.binding.frame_identity)
+                if self.lease.scroll_target_bound:
+                    from .verified_readback import PinnedActionEvidence
+                    self._effect_pin=PinnedActionEvidence.capture_source(self)
+                    if self._effect_pin is None:return False
+                    timing=getattr(self.provider,"_kouwen_timing",None)
+                    if timing is not None:timing.count("verify","effectHistoricalSourcePinned")
                 return True
             # Continuation stays on this same task/Brain, after proved first
             # readback and original native/gate path. Never grant new scope.
@@ -350,11 +358,19 @@ class SessionSeed:
             if len(cache)<17:cache[i.content_sha256]=value
             return value
 
-        if not matches_frame(action.frame,base) or not retained(s.ring,action.frame):return None
+        def source_current():
+            # This is a historical evidence check AFTER dispatch/ACK,
+            # never a substitute for _first_frame or input scope checks.
+            from .verified_readback import PinnedActionEvidence
+            pin=self._effect_pin
+            if type(pin) is PinnedActionEvidence:
+                return pin.source_valid(self,action.frame,base)
+            return matches_frame(action.frame,base) and retained(s.ring,action.frame)
+        if not source_current():return None
         original=digest(action.frame,base)
         loop=asyncio.get_running_loop();deadline=loop.time()+timeout
         cursor=action.frame.seq;change_due=None;unchanged_due=None
-        while self._task_current() and retained(s.ring,action.frame):
+        while self._task_current() and source_current():
             rows=s.ring.latest(16)
             # Poll the existing ring outside its nonrecursive waiter lock.
             # Only completed post-ACK observations of the SAME mapping.
@@ -398,7 +414,7 @@ class SessionSeed:
                     # ACK alone/changed pixels are NOT the effect verdict.
                     return f if (self._task_current() and self._identity(f)==i
                                  and 0<=self.lease._now()-i.captured_ns<=self.lease._age
-                                 and retained(s.ring,action.frame)) else None
+                                 and source_current()) else None
             else:change_due=unchanged_due=None
             if now>=deadline:return None
             left=min(deadline,change_due if change_due is not None else deadline,
@@ -427,6 +443,15 @@ class SessionSeed:
                 f=await self._scroll_readback_frame(action,timeout,required)
                 if f is None:return None
                 self._verify_frame=f
+                from .verified_readback import PinnedActionEvidence
+                if type(self._effect_pin) is PinnedActionEvidence:
+                    i=self._identity(f)
+                    pin=self._effect_pin.with_readback(self,f,i) if i is not None else None
+                    if pin is None:
+                        self._verify_frame=None;return None
+                    self._effect_pin=pin
+                    timing=getattr(self.provider,"_kouwen_timing",None)
+                    if timing is not None:timing.count("verify","effectHistoricalReadbackPinned")
                 return f
             def proved(f):
                 i=self._identity(f)
@@ -463,9 +488,19 @@ class SessionSeed:
         except Exception:
             return None
 
+    def _verifier_identity(self,frame):
+        # Only the already selected, strictly attested C1 verifier pair
+        # may survive rolling buffer eviction. General input/reobservation
+        # still uses _identity() and real retained current frames.
+        from .verified_readback import PinnedActionEvidence
+        pin=self._effect_pin
+        if type(pin) is PinnedActionEvidence:
+            return pin.readback_identity(self,frame)
+        return self._identity(frame)
+
     def verifier_frame(self):
         f=self._verify_frame
-        return f if f is not None and self._identity(f) is not None else None
+        return f if f is not None and self._verifier_identity(f) is not None else None
 
     def note_verified(self, frame, p):
         from .verified_readback import VerifiedReadback,native_clock_required
@@ -476,16 +511,17 @@ class SessionSeed:
         if (frame is not self._verify_frame or self._ack is None or self._action is None
                 or type(p) not in (float,int) or not 0<=p<=1 or not self._task_current()):
             return reject("effectProofRejected")
-        identity=self._identity(frame)
+        identity=self._verifier_identity(frame)
         if identity is None:
             return reject("effectProofRejected")
         proof=VerifiedReadback.attest(self.binding,ring=self._owner.ring,
             command_id=self._ack["cmd_id"],native_reply=self._ack,observed_frame=frame,
             observed_identity=identity,
             effect_current=lambda b,c,f,i:self.effect_current(b,c,f,i,p),
-            authority_current=lambda b,f,i:self._identity(f)==i,
+            authority_current=lambda b,f,i:self._verifier_identity(f)==i,
             require_native_clock=native_clock_required(self._owner),
-            source_identity=self._action.identity,source_frame=self._action.frame)
+            source_identity=self._action.identity,source_frame=self._action.frame,
+            historical_pin=self._effect_pin)
         if proof is None or not self._task_current():
             return reject("effectProofRejected")
         if not self.action_ledger.verified(proof):
@@ -511,5 +547,11 @@ class SessionSeed:
         if selected is not None:return selected
         f=self._owner.ring.newest()
         if self._checked_next(f):return f
+        if self._effect_pin is not None:
+            # For C1, the historical proof is not a continuation frame.
+            # A new authenticated complete observation may be behind the
+            # latest JPEG while its metadata arrives.
+            return next((candidate for candidate in reversed(self._owner.ring.latest(16))
+                         if self._checked_next(candidate)),None)
         f=self._proof.original
         return f if self._checked_next(f) else None

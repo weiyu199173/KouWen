@@ -363,20 +363,92 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(counts["verify"]["counts"]["effectModelVerified"],1)
         self.assertEqual(counts["native"]["counts"]["independentEffect"],1)
 
-    async def test_exhausted_retention_still_reports_unknown_and_fixed_source_evicted(self):
+    async def test_verified_historical_action_pair_survives_rolling_eviction_only_for_original_C1(self):
+        from computer_engine.runtime.verified_readback import PinnedActionEvidence,retained
         self.wait_verify=asyncio.Event()
         h,tx=self.transaction();_,r=await self.submit(h,tx);await self.accept(h,tx,r)
         await asyncio.wait_for(self.verify_started.wait(),1)
+        seed=self.s._kouwen_active_c_seed;pin=seed._effect_pin
+        source=seed._action.frame;after=seed._verify_frame
+        self.assertIs(type(pin),PinnedActionEvidence)
+        self.assertTrue(pin.source_valid(seed,source,seed._action.identity))
+        after_id=pin.readback_identity(seed,after)
+        self.assertIsNotNone(after_id);self.assertTrue(retained(self.s.ring,source));self.assertTrue(retained(self.s.ring,after))
         for _ in range(17):await self.frame("yellow",self.at+.15)
+        self.assertFalse(retained(self.s.ring,source));self.assertFalse(retained(self.s.ring,after))
+        self.assertTrue(pin.source_valid(seed,source,seed._action.identity))
+        self.assertEqual(pin.readback_identity(seed,after),after_id)
+        # No pin can revive the consumed original input lease or next frame.
+        self.assertIsNone(seed.lease.original_for_owner())
         self.wait_verify.set();await self.finish()
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","verified"])
         self.assertEqual(self.lanes,["first","verify"]);self.assertEqual(len(self.physical()),1)
+        self.assertIs(seed._proof.historical_pin,pin)
+        self.assertIs(seed._proof.original,after);self.assertEqual(seed._proof.identity,after_id)
+        self.assertIsNone(seed._effect_pin);self.assertFalse(pin.current(seed))
+        latest=self.s._direct_owner_runtime.owner._kouwen_native_frame_factory.latest
+        later=replace(seed.binding,request_id="f"*32,frame_identity=latest,
+                      deadline_ns=time.monotonic_ns()+1_000_000_000)
+        self.assertFalse(seed._proof.admits_frame(later,self.s.ring.newest(),self.s.ring))
         counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]
         self.assertEqual(counts["verify"]["counts"]["strictVerified"],1)
         self.assertEqual(counts["verify"]["counts"]["effectModelVerified"],1)
-        self.assertEqual(counts["verify"]["counts"]["effectPostRejected"],1)
-        self.assertEqual(counts["verify"]["counts"]["effectSourceEvicted"],1)
-        self.assertEqual(counts["native"]["counts"]["independentEffect"],0)
+        self.assertEqual(counts["verify"]["counts"]["effectHistoricalSourcePinned"],1)
+        self.assertEqual(counts["verify"]["counts"]["effectHistoricalReadbackPinned"],1)
+        self.assertEqual(counts["verify"]["counts"]["effectHistoricalSourceUsed"],1)
+        self.assertEqual(counts["verify"]["counts"]["effectHistoricalReadbackUsed"],1)
+        self.assertEqual(counts["native"]["counts"]["independentEffect"],1)
+
+    async def test_pin_cannot_forge_source_evicted_before_original_physical_post(self):
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"C")
+        for _ in range(17):await self.frame("blue",self.at+.15)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        self.assertFalse(self.physical());self.assertIsNone(self.s.current)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]
+        self.assertNotIn("effectHistoricalSourcePinned",counts["verify"]["counts"])
+
+    async def test_pin_rejects_historical_source_mutation_despite_strict_model_verified(self):
+        self.wait_verify=asyncio.Event()
+        h,tx=self.transaction();_,r=await self.submit(h,tx);await self.accept(h,tx,r)
+        await asyncio.wait_for(self.verify_started.wait(),1)
+        seed=self.s._kouwen_active_c_seed;pin=seed._effect_pin;source=seed._action.frame
+        for _ in range(17):await self.frame("yellow",self.at+.15)
+        self.assertTrue(pin.source_valid(seed,source,seed._action.identity))
+        source.jpeg=jpeg("red")
+        self.assertFalse(pin.source_valid(seed,source,seed._action.identity))
+        self.wait_verify.set();await self.finish()
+        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]["independentEffect"],0)
+
+    async def test_pin_rejects_historical_readback_clock_metadata_mutation(self):
+        self.wait_verify=asyncio.Event()
+        h,tx=self.transaction();_,r=await self.submit(h,tx);await self.accept(h,tx,r)
+        await asyncio.wait_for(self.verify_started.wait(),1)
+        seed=self.s._kouwen_active_c_seed;pin=seed._effect_pin;after=seed._verify_frame
+        for _ in range(17):await self.frame("yellow",self.at+.15)
+        self.assertIsNotNone(pin.readback_identity(seed,after))
+        after.meta["captured"]+=.01
+        self.assertIsNone(pin.readback_identity(seed,after))
+        self.wait_verify.set();await self.finish()
+        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]["independentEffect"],0)
+
+    async def test_pin_rejects_current_native_clock_permission_loss(self):
+        self.wait_verify=asyncio.Event()
+        h,tx=self.transaction();_,r=await self.submit(h,tx);await self.accept(h,tx,r)
+        await asyncio.wait_for(self.verify_started.wait(),1)
+        seed=self.s._kouwen_active_c_seed;pin=seed._effect_pin
+        for _ in range(17):await self.frame("yellow",self.at+.15)
+        self.assertTrue(pin.current(seed))
+        self.s.capabilities.remove(COMMAND_CLOCK_CAPABILITY)
+        self.assertFalse(pin.current(seed))
+        self.wait_verify.set();await self.finish()
+        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]["independentEffect"],0)
 
     async def test_strict_sse_model_effect_unknown_has_separate_anonymous_reason(self):
         self.effect=UNKNOWN
@@ -403,7 +475,11 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         h,tx=self.transaction();_,r=await self.submit(h,tx);c=await self.accept(h,tx,r)
         await asyncio.wait_for(self.verify_started.wait(),1)
         native_id=c["native_ref"]["native_task_id"]
+        seed=self.s._kouwen_active_c_seed;pin=seed._effect_pin
+        for _ in range(17):await self.frame("yellow",self.at+.15)
+        self.assertTrue(pin.current(seed))
         await self.s.receive(json.dumps({"type":"kouwen.speech.cancel","data":{"scope":"task","id":str(native_id)}}))
+        self.assertFalse(pin.current(seed))
         self.wait_verify.set()
         if self.s.job is not None:
             try:await asyncio.wait_for(self.s.job,5)
