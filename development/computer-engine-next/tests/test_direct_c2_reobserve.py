@@ -17,10 +17,12 @@ class C2Reobserve(unittest.IsolatedAsyncioTestCase):
     # its test methods or its simpler one-verifier-per-action HTTP mock.
     fixture_witness_signature=fixture.C2Trial.fixture_witness_signature
     fixture_trial=fixture.C2Trial.fixture_trial
+    fixture_c2_state=fixture.C2Trial.fixture_c2_state # actual post-command state before ACK
     header=fixture.C2Trial.header;event=fixture.C2Trial.event;send=fixture.C2Trial.send
     transaction=fixture.C2Trial.transaction;submit=fixture.C2Trial.submit;accept=fixture.C2Trial.accept
     physical=fixture.C2Trial.physical;start_c=fixture.C2Trial.start_c;seed=fixture.C2Trial.seed
     finish=fixture.C2Trial.finish
+    native_state=fixture.C2Trial.native_state # same authenticated native state fixture
 
     async def asyncSetUp(self):
         await fixture.C2Trial.asyncSetUp(self)
