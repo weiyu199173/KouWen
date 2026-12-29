@@ -20,6 +20,13 @@ from computer_engine.runtime.native_frame_factory import local_clock_ref
 from computer_engine.runtime.owner_generation import OwnerGeneration, _check_python
 from computer_engine.runtime.native_owner_process import verify_native_executable
 
+def direct_keyboard_scope(screen,signature=None,label=None):
+    """The exact no-audio/no-input/no-D scope used by the native guide and Host."""
+    r=DirectFirstReceiver()
+    return InteractionScope(None,InteractionReceiver(r.provider,r.endpoint,r.configuration),screen,"none",
+                            target_signature=signature,target_label=label)
+
+
 @dataclass(frozen=True,slots=True,repr=False)
 class InstalledDirectSelection:
     python:Path
@@ -175,9 +182,11 @@ class DirectNativeLauncher:
         with self.lock:selected=self._meta
         if self.config.audio_enabled and asr is None or self.config.dsh_enabled and selected is None:return None
         r=DirectFirstReceiver()
-        scope=InteractionScope(asr,InteractionReceiver(r.provider,r.endpoint,r.configuration),self.config.screen,
-            self.config.input,dsh_receiver=InteractionReceiver(selected.provider,selected.endpoint,selected.configuration) if self.config.dsh_enabled else None,
-            target_signature=self.config.target_signature,target_label=self.config.target_label)
+        scope=(direct_keyboard_scope(self.config.screen,self.config.target_signature,self.config.target_label)
+               if not self.config.audio_enabled else
+               InteractionScope(asr,InteractionReceiver(r.provider,r.endpoint,r.configuration),self.config.screen,
+                   self.config.input,dsh_receiver=InteractionReceiver(selected.provider,selected.endpoint,selected.configuration) if self.config.dsh_enabled else None,
+                   target_signature=self.config.target_signature,target_label=self.config.target_label))
         startup=getattr(self.host,"_native_startup_metrics",None)
         if startup is not None:startup.paired_observed("scope")
         return scope

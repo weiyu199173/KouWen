@@ -88,7 +88,7 @@ class InstalledLaunch(unittest.TestCase):
         async def launch(**kw):
             self.assertTrue(kw["direct_activation_current"]())
             self.assertEqual(kw["provider_env"],{KEY_SLOT:"synthetic-no-real-key"})
-            self.assertGreaterEqual(len(self.reviews),1)  # same durable scope may recover/relaunch
+            self.assertTrue(self.consent.store.matches(self.consent.store.observe(),self.factory.selected()))  # exact native review or guide review
             reader=asyncio.StreamReader();writer=Writer(reader);pipe=NativePipeOwner(reader,writer)
             await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],drive_selected=kw["drive_selected"],
                 direct_review=kw["direct_review"],display=kw.get("display"))
@@ -426,3 +426,18 @@ class ExplicitKeyboardOnly(unittest.TestCase):
             activated_listening_native(self.binding.owner,self.consent._owner_authority,self.h.dsh)
         self.assertTrue(self.consent.revoke(self.binding.owner))
         self.eventually(lambda:self.launches[0].stopped)
+
+    def test_guide_grant_is_used_by_original_host_without_second_review(self):
+        from types import SimpleNamespace
+        from desktop.qa.native_startup_guide import _KeyboardGuideReview,Display
+        d=Display(self.display,self.label,1440,900,1.0,self.signature)
+        review=_KeyboardGuideReview(SimpleNamespace(profile=self.h.assistant.path),d)
+        self.assertEqual(review.scope,self.factory.selected())
+        self.assertTrue(review.commit(d,confirmed=True))
+        actions=self.h.native_first_user_actions();ticket=actions["begin_text"]();self.assertIsNotNone(ticket)
+        out=[]
+        self.assertTrue(actions["submit_text"](ticket,"synthetic first text after guide",out.append))
+        self.eventually(lambda:out==[True],timeout=5.)
+        self.assertEqual(self.reviews,[]) # actual guide scope, no second dialog
+        self.assertEqual(self.consent._start.call_count,0)
+        self.assertFalse(self.consent.status()["activationLive"])

@@ -41,6 +41,30 @@ class GuideTests(unittest.TestCase):
             self.assertIn(d.signature,cmd)
             self.assertNotIn(key," ".join(cmd))
             self.assertNotIn("--submit-once",cmd)
+    def test_native_guide_review_exact_scope_revision_and_revocation(self):
+        from desktop.assistant.session import Assistant
+        from desktop.assistant.persistent_interaction_consent import InteractionScopeStore
+        from desktop.qa.native_startup_guide import _KeyboardGuideReview
+        with TemporaryDirectory() as temp:
+            root=Path(temp);i=Installed(root,root/"native",root/"trusted.AppImage")
+            app=Assistant(i.profile);store=InteractionScopeStore(app)
+            d=display_choices(json.dumps([self.row()]))[0]
+            other=display_choices(json.dumps([dict(self.row(),target_signature="e"*64)]))[0]
+            never=_KeyboardGuideReview(i,d)
+            self.assertFalse(never.commit(d,confirmed=False))
+            self.assertFalse(never.commit(other,confirmed=True))
+            self.assertIsNone(store.observe().row)
+            review=_KeyboardGuideReview(i,d)
+            self.assertTrue(review.commit(d,confirmed=True))
+            self.assertFalse(review.commit(d,confirmed=True))
+            self.assertTrue(store.matches(store.observe(),review.scope))
+            same=_KeyboardGuideReview(i,d);rev=store.observe().row.revision
+            self.assertTrue(same.commit(d,confirmed=True))
+            self.assertEqual(store.observe().row.revision,rev)
+            stale=_KeyboardGuideReview(i,d)
+            self.assertTrue(store.revoke())
+            self.assertFalse(stale.commit(d,confirmed=True))
+            self.assertFalse(store.matches(store.observe(),review.scope))
     def test_invalid_api_key_is_refused(self):
         for key in ("","x","sk-test\nsecret","sk-test secret",None,"超长密钥测试"):
             self.assertFalse(valid_key(key))
