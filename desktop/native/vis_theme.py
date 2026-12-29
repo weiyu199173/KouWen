@@ -199,7 +199,8 @@ def native_mic_css(orb,panel):
  box-shadow:none;text-shadow:none;opacity:1;transition:none;}}
 #kouwen-native-mic:hover {{background-image:none;background-color:{t['hover']};}}
 #kouwen-native-mic:active {{background-color:{t['pressed']};}}
-#kouwen-native-mic.kw-on {{background-image:none;background-color:{t['selected']};color:{t['accent']};border-color:{t['accent']};}}
+#kouwen-native-mic.kw-on {{background-image:none;background-color:{t['primary']};color:{t['primaryInk']};border-color:{t['primary']};}}
+#kouwen-native-mic.kw-on:hover,#kouwen-native-mic.kw-on:active {{background-color:{t['primaryHover']};color:{t['primaryInk']};border-color:{t['primaryHover']};}}
 #kouwen-native-mic.kw-pending,#kouwen-native-mic.kw-unknown,#kouwen-native-mic:disabled {{
  background-image:none;background-color:{t['disabledFill']};color:{t['disabledInk']};opacity:1;}}
 #kouwen-native-mic:focus {{outline-style:solid;outline-width:2px;outline-color:{t['accent']};}}

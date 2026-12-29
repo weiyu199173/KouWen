@@ -544,3 +544,41 @@ body[data-renderer=horizon] #panel[data-pet-view=receipt] #receipt-latest:not([h
 #panel .conversation-dsh{align-self:flex-start;min-height:28px;padding:4px 9px;font-size:11px;border-radius:var(--kw-vis-control,12px)}
 #task-briefs .pet-brief[data-ordinary-a=true] .pet-brief-x{display:none!important}
 #task-briefs .pet-brief[data-ordinary-a=true] .pet-brief-main{padding-right:12px!important}
+
+/* Final native/renderer quick controls share the same quiet small,
+   opaque VIS surfaces. No second glass carrier under the two buttons.
+   Hit sizes stay exactly 28 x 26, and the native mic still replaces
+   only its original WebKit slot. */
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar[data-open=true]{
+ gap:4px;padding:0;border:0!important;background:none!important;box-shadow:none!important;
+ -webkit-backdrop-filter:none!important;backdrop-filter:none!important
+}
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar button:not([hidden]){
+ border:1px solid var(--kw-readable-edge)!important;border-radius:var(--kw-vis-control)!important;
+ background:var(--kw-readable-control)!important;color:var(--kw-readable-ink)!important;
+ box-shadow:none!important;opacity:1!important
+}
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar button:not([hidden]):not(:disabled):hover{
+ background:var(--kw-readable-hover)!important
+}
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar button:not([hidden]):not(:disabled):active{
+ background:var(--kw-readable-pressed)!important
+}
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar button:disabled,
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar #voice:is([data-mic-state=pending],[data-mic-state=unknown]){
+ background:var(--kw-readable-disabled-fill)!important;color:var(--kw-readable-disabled-ink)!important;opacity:1!important
+}
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar #voice[data-mic-state=on]{
+ background:var(--kw-readable-primary)!important;color:var(--kw-readable-primary-ink)!important;
+ border-color:var(--kw-readable-primary)!important
+}
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar #voice[data-mic-state=on]:not(:disabled):hover,
+body[data-renderer=horizon][data-kw-panel-theme] #pet-quickbar #voice[data-mic-state=on]:not(:disabled):active{
+ background:var(--kw-readable-primary-hover)!important;color:var(--kw-readable-primary-ink)!important
+}
+body[data-renderer=horizon] #pet-quickbar #pet-keyboard svg,
+body[data-renderer=horizon] #pet-quickbar #voice .glass-glyph{width:18px;height:18px;stroke-width:1.8}
+#voice :is(.mic-off-halo,.mic-pending-mark,.mic-unknown-mark){display:none}
+#voice:is([data-mic-state=off],[data-mic-state=unavailable]) .mic-off-halo{display:block;stroke:var(--kw-readable-control,#fff);stroke-width:3.8}
+#voice[data-mic-state=pending] .mic-pending-mark,#voice[data-mic-state=unknown] .mic-unknown-mark{display:block;stroke-width:1.4}
+#voice :is(.mic-pending-mark,.mic-unknown-mark) circle{fill:var(--kw-readable-disabled-fill,#eeebe8)}

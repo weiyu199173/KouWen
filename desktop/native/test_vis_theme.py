@@ -177,7 +177,7 @@ class VisThemeTests(unittest.TestCase):
             for panel in ("light","dark"):
                 for orb in ("black","white","silver","inferno"):
                     t=interface_theme(orb,panel);p.load_from_data(native_mic_css(orb,panel))
-                    for glyph,paper,ink in (("off","control","ink"),("on","selected","accent"),("pending","disabledFill","disabledInk"),("unknown","disabledFill","disabledInk")):
+                    for glyph,paper,ink in (("off","control","ink"),("on","primary","primaryInk"),("pending","disabledFill","disabledInk"),("unknown","disabledFill","disabledInk")):
                         for cls in ("kw-off","kw-on","kw-pending","kw-unknown"):cs.remove_class(cls)
                         cs.add_class("kw-"+glyph);cs.invalidate()
                         while Gtk.events_pending():Gtk.main_iteration_do(False)

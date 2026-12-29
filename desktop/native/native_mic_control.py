@@ -158,6 +158,34 @@ class NativeMicGesture:
 
 
 
+def mic_glyph_svg(glyph,ink,paper,pixels=18):
+    """Controlled vector bytes, decoded by GTK without a Python Cairo callback."""
+    import re
+    if (glyph not in ("off","on","pending","unknown") or pixels not in (18,22)
+            or not all(type(v) is str and re.fullmatch(r"#[0-9a-f]{6}",v) for v in (ink,paper))):
+        raise ValueError("invalid native mic glyph")
+    mic='<rect x="6" y="1.7" width="6" height="9" rx="3"/><path d="M3.7 8.4v.3a5.3 5.3 0 0 0 10.6 0v-.3M9 14v2.2M6.2 16.2h5.6"/>'
+    mark=''
+    if glyph=="off":
+        mark=f'<path d="M2.4 2.4 15.6 15.6" stroke="{paper}" stroke-width="3.8"/><path d="M2.4 2.4 15.6 15.6" stroke-width="1.9"/>'
+    elif glyph in ("pending","unknown"):
+        mic='<rect x="5.3" y="1.6" width="5.4" height="8" rx="2.7"/><path d="M3 7.6v.5a5 5 0 0 0 5 5M8 13v3M5.4 16h5.2"/>'
+        mark=f'<circle cx="13.6" cy="13" r="3.8" fill="{paper}" stroke-width="1.3"/>'
+        mark+=('<path d="M13.6 10.7V13l1.5 1" stroke-width="1.4"/>' if glyph=="pending" else
+               '<path d="M12.7 11.7a1 1 0 1 1 1.7.8l-.8.7v.4M13.6 15h.01" stroke-width="1.4"/>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{pixels}" height="{pixels}" viewBox="0 0 18 18">'
+            f'<g fill="none" stroke="{ink}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{mic}{mark}</g></svg>').encode("ascii")
+
+
+def mic_glyph_pixbuf(GdkPixbuf,glyph,ink,paper,pixels=18):
+    loader=GdkPixbuf.PixbufLoader.new_with_type("svg")
+    loader.write(mic_glyph_svg(glyph,ink,paper,pixels));loader.close()
+    result=loader.get_pixbuf()
+    if result is None or (result.get_width(),result.get_height())!=(pixels,pixels):
+        raise RuntimeError("native microphone SVG did not decode")
+    return result
+
+
 class NativeMicButton:
     """A single actual visible GTK widget in the original mic layout slot."""
     def __init__(self,Gtk,Gdk,window,view,overlay,actions,state,local_page,hits):
@@ -165,7 +193,7 @@ class NativeMicButton:
         self.window,self.view=window,view
         self.actions,self.state,self.local_page,self.hits=actions,state,local_page,hits
         self.gesture=NativeMicGesture();self.slot=None;self.shown=False;self.view_state=None
-        self.invalid_since=None;self.muted_missing=False
+        self.invalid_since=None;self.muted_missing=False;self._closed=False
         button=self.button=Gtk.Button();button.set_name("kouwen-native-mic")
         button.set_no_show_all(True);button.set_can_focus(True)
         button.set_focus_on_click(False)
@@ -177,10 +205,12 @@ class NativeMicButton:
             theme=Gtk.Settings.get_default().get_property("gtk-theme-name")
             if "highcontrast" in theme.lower():cs.add_class("kw-contrast")
         except Exception:pass
-        drawing=self.drawing=Gtk.DrawingArea();drawing.set_size_request(1,1)
-        drawing.set_hexpand(True);drawing.set_vexpand(True)
-        drawing.set_halign(Gtk.Align.FILL);drawing.set_valign(Gtk.Align.FILL)
-        button.add(drawing);drawing.connect("draw",self._draw);drawing.show()
+        # A GTK Image uses the system SVG loader (also used by the
+        # approved startup logo). Python GI may lack its optional Cairo
+        # foreign converter; a draw callback then produces a blank mic.
+        self.icon=Gtk.Image();self.icon.set_halign(Gtk.Align.CENTER);self.icon.set_valign(Gtk.Align.CENTER)
+        self._icon_key=None
+        button.add(self.icon);self.icon.show()
         overlay.add_overlay(button);overlay.set_overlay_pass_through(button,False)
         button.connect("button-press-event",lambda w,e:self._event(e,"pointer",True))
         button.connect("button-release-event",lambda w,e:self._event(e,"pointer",False))
@@ -192,29 +222,20 @@ class NativeMicButton:
         # Gtk/Button activation cannot mint a microphone activation.
         button.hide()
 
-    def _draw(self,widget,cr):
-        # Exact original mic SVG silhouette (16px viewBox, same slash and
-        # dash). The existing compact/wide geometry and palette are reused.
+    def _paint_icon(self):
         s=self.view_state
-        if s is None:return False
-        w,h=widget.get_allocated_width(),widget.get_allocated_height()
-        size=16 if self.slot is None or self.slot[2][2]-self.slot[2][0]<=32 else 25
-        scale=min(size,w,h)/16
-        cr.save();cr.translate((w-16*scale)/2,(h-16*scale)/2);cr.scale(scale,scale)
-        color=self.button.get_style_context().get_color(self.button.get_state_flags())
-        cr.set_source_rgba(color.red,color.green,color.blue,color.alpha)
-        cr.set_line_width(1.55 if size==16 else 1.65);cr.set_line_cap(1);cr.set_line_join(1)
-        if s.glyph in ("pending","unknown"):cr.set_dash([2.2,1.5])
-        cr.new_sub_path();cr.arc(8,4,2.5,math.pi,2*math.pi);cr.line_to(10.5,7.6)
-        cr.arc(8,7.6,2.5,0,math.pi);cr.close_path();cr.stroke()
-        cr.move_to(3.4,7.6);cr.line_to(3.4,8.15);cr.arc_negative(8,8.15,4.6,math.pi,0)
-        cr.line_to(12.6,7.6);cr.move_to(8,12.8);cr.line_to(8,15)
-        cr.move_to(5.8,15);cr.line_to(10.2,15);cr.stroke()
-        if s.glyph=="off":
-            cr.set_dash([]);cr.set_line_width(1.8);cr.move_to(2.4,2.4);cr.line_to(13.6,13.6);cr.stroke()
-        cr.restore();return False
+        if s is None:return
+        from gi.repository import GdkPixbuf
+        cs=self.button.get_style_context();flags=self.button.get_state_flags()
+        def hexrgb(color):return "#"+"".join(f"{round(v*255):02x}" for v in (color.red,color.green,color.blue))
+        size=18 if self.slot is None or self.slot[2][2]-self.slot[2][0]<=32 else 22
+        key=(s.glyph,hexrgb(cs.get_color(flags)),hexrgb(cs.get_background_color(flags)),size)
+        if key==self._icon_key:return
+        self.icon.set_from_pixbuf(mic_glyph_pixbuf(GdkPixbuf,*key))
+        self._icon_key=key
 
     def update_layout(self,placement,area,revealed):
+        if self._closed:return
         if not area or not revealed:self.hide_slot();return
         l,t,r,b,radius=area
         geom=(math.ceil(l),math.ceil(t),math.floor(r),math.floor(b))
@@ -251,6 +272,7 @@ class NativeMicButton:
         except (AttributeError,TypeError,ValueError,RuntimeError):return False
 
     def refresh(self):
+        if self._closed:return False
         s=self.state()
         if type(s) is not MicView or not self.local_page():
             self.hide_slot();return True
@@ -271,9 +293,9 @@ class NativeMicButton:
             accessible=self.button.get_accessible()
             if accessible is not None:accessible.set_name(title);accessible.set_description(s.hint)
             self.button.set_sensitive(s.action is not None)
-            self.drawing.queue_draw()
+        self._paint_icon()
         if not self.shown:
-            self.drawing.show();self.button.show();self.shown=True
+            self.icon.show();self.button.show();self.shown=True
         return True
 
     def _current_event(self,event,kind,pressed):
@@ -322,6 +344,10 @@ class NativeMicButton:
             self.gesture.invalidate();return False
 
     def close(self):
-        self.gesture.invalidate()
+        if self._closed:return
+        self._closed=True
+        self.gesture.invalidate();self.slot=None;self.shown=False
         self.button.hide()
-        self.button.get_style_context().remove_provider(self.css)
+        self.icon.clear();self._icon_key=None
+        # CSS ownership is the original native shell's shared screen
+        # provider; this widget has no independent self.css provider.

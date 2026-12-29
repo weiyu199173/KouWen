@@ -175,7 +175,7 @@ class StandaloneIntegration(unittest.TestCase):
         # predicate. The missing-slot branch does not need a Gtk widget.
         from desktop.native.native_mic_control import NativeMicButton
         m=object.__new__(NativeMicButton)
-        m.slot=None;m.invalid_since=time.monotonic();m.muted_missing=False
+        m.slot=None;m.invalid_since=time.monotonic();m.muted_missing=False;m._closed=False
         m.state=self.h.native_interaction_mic_view
         m.local_page=lambda:True;m.actions=self.h.native_interaction_actions()
         return m
