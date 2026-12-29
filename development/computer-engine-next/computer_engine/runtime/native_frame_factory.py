@@ -477,6 +477,36 @@ class NativeFrameFactory:
     def create_c2_target_witness(self,binding,frame,point,*,identity=None,max_age_ns=3_000_000_000):
         return self._create_point_witness(binding,frame,point,c2=True,source_identity=identity,max_age_ns=max_age_ns)
 
+    def _c3_source_allowed(self,binding):
+        from .chained_trial import C3_POINTER_CAPABILITY,is_c3_trial
+        selection=getattr(getattr(self.owner,"_direct_owner_runtime",None),"selection",None)
+        return (is_c3_trial(getattr(selection,"c_trial",None)) and self._c2_source_allowed(binding)
+                and C3_POINTER_CAPABILITY in self.owner.capabilities)
+
+    def create_c3_target_witness(self,binding,frame,cmd,*,identity=None,max_age_ns=3_000_000_000):
+        from .chained_trial import c3_command_allowed,C3_POINTER_VERBS
+        try:
+            if (not self._c3_source_allowed(binding) or not c3_command_allowed(cmd,first=True)
+                    or cmd.verb not in C3_POINTER_VERBS):return None
+            if cmd.verb!="drag":
+                return self.create_c2_target_witness(binding,frame,(cmd.args["x"],cmd.args["y"]),
+                    identity=identity,max_age_ns=max_age_ns)
+            # Exact immutable current full frame across both endpoints and
+            # the intervening corridor; a drag cannot safely ignore visual
+            # changes along its path. Both endpoint maps are independently
+            # bounded; original native gate also checks real mapping.
+            i=binding.frame_identity if identity is None else identity
+            a=cmd.args;points=((a["x1"],a["y1"]),(a["x2"],a["y2"]))
+            for x,y in points:i.mapping.to_region(x,y)
+            witnesses=[self.create_c2_target_witness(binding,frame,p,identity=identity,max_age_ns=max_age_ns) for p in points]
+            if not all(callable(w) for w in witnesses):return None
+            def current(original,latest):
+                return (self._c3_source_allowed(binding) and original==i
+                        and self.exact_target_current(original,latest)
+                        and all(w(original,latest) is True for w in witnesses))
+            return current
+        except Exception:return None
+
     def _create_point_witness(self,binding,frame,point,*,c2=False,source_identity=None,max_age_ns=3_000_000_000):
         """One local authorized point on the original signed frame.
 
@@ -577,13 +607,16 @@ class NativeFrameFactory:
             return witness
         except Exception:return None
 
-    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None,allow_scroll_target=False,allow_c2_target=False):
+    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None,allow_scroll_target=False,allow_c2_target=False,allow_c3_target=False):
         """Use only the actual existing FrameLease and trusted Host authority.
         Default witness is exact unchanged current pixels; an actual original
         owner-specific target verifier can supply a stronger proof separately.
         """
         from .frame_lease import FrameLease
-        if (type(allow_c2_target) is not bool or allow_c2_target and
+        if (type(allow_c3_target) is not bool or allow_c3_target and
+                (allow_c2_target or allow_scroll_target or target_current is not None or readback is not None
+                 or not self._c3_source_allowed(binding))
+                or type(allow_c2_target) is not bool or allow_c2_target and
                 (allow_scroll_target or target_current is not None or readback is not None or not self._c2_source_allowed(binding))
                 or type(allow_scroll_target) is not bool or allow_scroll_target and
                 (target_current is not None or readback is not None or not self._scroll_source_allowed(binding))
@@ -594,7 +627,8 @@ class NativeFrameFactory:
             return None
         witness=self.exact_target_current if target_current is None else target_current
         options={"scroll_witness_factory":self.create_scroll_target_witness} if allow_scroll_target else (
-            {"c2_witness_factory":self.create_c2_target_witness} if allow_c2_target else {})
+            {"c2_witness_factory":self.create_c2_target_witness} if allow_c2_target else
+            {"c3_witness_factory":self.create_c3_target_witness} if allow_c3_target else {})
         try:return FrameLease(binding,ring=self.owner.ring,mailbox=self.mailbox,authority=authority,
             now_ns=self.now_ns,clock_ref=self.clock_ref,max_age_ns=max_age_ns,target_current=witness,readback=readback,**options)
         except (TypeError,ValueError):return None

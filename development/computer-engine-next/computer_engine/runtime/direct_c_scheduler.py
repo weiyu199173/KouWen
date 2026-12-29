@@ -15,7 +15,7 @@ from freefall.decide.structured import StructuredDecider
 from .c_scheduler import CDispatchReceipt, CExecutionBarrier, NativeCTaskRef
 from .first_decision import FirstDecisionResult,trial_scroll_command,_proposal_valid
 from .scroll_trial import is_scroll_trial,scroll_trial_source_allowed
-from .chained_trial import is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,C2_MAX_ACTIONS
+from .chained_trial import is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,c3_command_allowed,C2_MAX_ACTIONS,C3_POINTER_CAPABILITY,C3_POINTER_VERBS
 from .first_decision_ipc import FIELDS, digest, text_hash, valid_header, valid_direct_grant, valid_direct_accept
 from .native_frame_factory import NativeFrameFactory, native_factory
 from .unified_route import Binding, ClaimedDecision
@@ -66,7 +66,9 @@ class DirectCScheduler:
                         or receipt is None or receipt.source_kind!="x11_sync"
                         or receipt.target_signature!=g.get("target_signature") or not native_clock_required(o)):
                     return frozenset()
-                return frozenset({"click","scroll"}) if is_chain_trial(permit.runtime.selection.c_trial) else frozenset({"scroll"})
+                if is_c3_trial(permit.runtime.selection.c_trial):
+                    return C3_POINTER_VERBS if C3_POINTER_CAPABILITY in o.capabilities else frozenset()
+                return frozenset({"click","scroll"}) if is_c2_trial(permit.runtime.selection.c_trial) else frozenset({"scroll"})
             verbs=POINTER_FIRST
             if set(o.displays)=={o.display}:
                 verbs|=frozenset(("press","type"))
@@ -137,7 +139,7 @@ class DirectCScheduler:
                     or not c3 and (d.relation!="new" or result.target_proposal.alias!="new" or "prior_c" in g)
                     or c3 and (d.relation not in ("new","continue","revise")
                               or result.target_proposal.alias!=("new" if d.relation=="new" else "t1"))
-                    or result.verbs!=frozenset({"click","scroll"}) or not result.lease.c2_target_bound
+                    or result.verbs!=(C3_POINTER_VERBS if c3 else frozenset({"click","scroll"})) or not result.lease.c2_target_bound
                     or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
                                            c_trial=permit.runtime.selection.c_trial)):
                 return reject("bounded C2 first pointer proposal unavailable")
@@ -391,7 +393,8 @@ class DirectCScheduler:
                         or seed._cancelled.is_set() or frame is not seed.frame
                         or seed.binding is not b or seed.lease is not result.lease
                         or not seed.action_ledger.ready or seed._effect_pin is not None
-                        or not c2_command_allowed(seed.command,first=True)
+                        or not c3_command_allowed(seed.command,first=True)
+                        or C3_POINTER_CAPABILITY not in o.capabilities
                         or current_identity(b,frame,o,nid)!=i):return False
                 return (seed.lease.original_for_owner() is frame
                         and seed.lease.c2_target_current(frame,seed.command) is True
@@ -411,12 +414,17 @@ class DirectCScheduler:
                     or not permit_current()):
                 return False
             if c2:
-                if not c2_command_allowed(seed.command,first=True) or not seed.lease.c2_target_bound:return False
+                if (not (c3_command_allowed if c3 else c2_command_allowed)(seed.command,first=True)
+                        or not seed.lease.c2_target_bound
+                        or c3 and C3_POINTER_CAPABILITY not in o.capabilities):return False
                 brain.cfg.max_turns=C2_MAX_ACTIONS
                 seed._c2=True;context_holder["seed"]=seed
                 if c3:
                     from .c3_goal_slices import configure_selected_goal
                     if not configure_selected_goal(seed,brain,permit,prior_context=(claim.target.context if continuation and type(claim) is TargetClaim else "")):return False
+                if c3:
+                    from .chained_trial import C3_CONTINUE_PROMPT
+                    permit.provider._kouwen_c3_prompt=C3_CONTINUE_PROMPT
                 permit.provider._kouwen_c2_continuation=seed.prepare_c2_continuation
                 permit.provider._kouwen_c2_context=seed.c2_continuation_context
             if single_scroll:

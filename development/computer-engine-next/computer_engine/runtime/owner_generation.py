@@ -92,7 +92,7 @@ class OwnerGeneration:
         provider,decider=_spec(provider),_spec(decider)
         if direct_selection is not None:
             from .direct_owner_bootstrap import DirectOwnerSelection,KEY_SLOT,NAME
-            from .chained_trial import is_chain_trial,is_c3_trial,is_direct_trial,valid_c3_budget
+            from .chained_trial import is_chain_trial,is_c3_trial,is_direct_trial,valid_c3_budget,C3_POINTER_PROFILE
             if (type(direct_selection) is not DirectOwnerSelection or not callable(direct_activation_current)
                     or provider!=NAME or decider!="local"
                     or direct_review is None or direct_review["receiver"]["owner_generation"]!=direct_selection.generation
@@ -103,9 +103,13 @@ class OwnerGeneration:
                     or direct_review["screen"]!="selected-display" or direct_review["input"]!="selected-display"
                     or not direct_review.get("target_signature")):
                 raise ValueError("scroll trial requires exact reviewed display Drive")
-            if (is_chain_trial(direct_selection.c_trial) and direct_review.get("c2_focus") is not True
+            if is_c3_trial(direct_selection.c_trial):
+                if direct_review.get("action_profile")!=C3_POINTER_PROFILE or "c2_focus" in direct_review:
+                    raise ValueError("exact C3 native action profile required")
+            elif ("action_profile" in direct_review
+                    or is_chain_trial(direct_selection.c_trial) and direct_review.get("c2_focus") is not True
                     or not is_chain_trial(direct_selection.c_trial) and "c2_focus" in direct_review):
-                raise ValueError("exact C2/C3 native focus review required")
+                raise ValueError("exact C2 native focus review required")
             if is_c3_trial(direct_selection.c_trial):
                 if (not valid_c3_budget(c3_max_actions,c3_max_seconds)
                         or (c3_max_actions,c3_max_seconds)!=(direct_selection.c3_max_actions,direct_selection.c3_max_seconds)):

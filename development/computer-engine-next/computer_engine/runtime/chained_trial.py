@@ -74,3 +74,76 @@ C2_CONTINUE_PROMPT=(
     "every native effect must be independently verified before the next action. Unknown focus means "
     "no keyboard action, not guessing or switching application."
 )
+
+# Distinct actual native C3 reviewed action profile. Never infer support from
+# the parser, model, platform name, or the existence of C2 focus.
+C3_POINTER_CAPABILITY="kouwen.c3.pointer.v1"
+C3_POINTER_PROFILE="c3-goal-v1"
+C3_POINTER_VERBS=frozenset(("move","click","double","drag","scroll"))
+
+def c3_command_allowed(cmd,*,first=False):
+    from freefall.commands import Command
+    if type(cmd) is not Command:return False
+    a=cmd.args
+    if cmd.verb in ("move","double"):
+        return set(a)=={"x","y"} and all(type(v) is int for v in a.values())
+    if cmd.verb=="click":
+        return (set(a)=={"x","y","button","count"} and type(a["x"]) is int and type(a["y"]) is int
+                and type(a["count"]) is int and a["button"] in ("left","right","middle")
+                and (a["count"]==1 or a["count"]==2 and a["button"]=="left"))
+    if cmd.verb=="drag":
+        return (set(a)=={"x1","y1","x2","y2"} and all(type(v) is int for v in a.values())
+                and (a["x1"],a["y1"])!=(a["x2"],a["y2"]))
+    if cmd.verb=="scroll":
+        return (set(a)=={"x","y","dx","dy"} and all(type(v) is int for v in a.values())
+                and a["dx"]%120==0 and a["dy"]%120==0 and 120<=abs(a["dx"])+abs(a["dy"])<=480)
+    return not first and c2_command_allowed(cmd)
+
+def c3_command_key(cmd):
+    import json
+    if not c3_command_allowed(cmd):return None
+    return (cmd.verb,cmd.as_written,cmd.raw,json.dumps(cmd.args,sort_keys=True,ensure_ascii=False,allow_nan=False))
+
+def parse_c3_line(raw,frame,space,*,first=False):
+    from freefall.commands import LineParser,Command
+    if type(raw) is not str or not 0<len(raw.encode("utf-8"))<=2048:return None
+    line=raw[:-1] if raw.endswith("\n") else raw
+    if not line or line.strip()!=line or any(ord(c)<32 or c in "\u2028\u2029" for c in line):return None
+    if line.split(" ",1)[0] not in C3_POINTER_VERBS|{"type","press"}:return None
+    p=LineParser(width=frame.width,height=frame.height,space=space,elements=None)
+    parsed=p.feed(line+"\n")
+    if (len(parsed)!=1 or type(parsed[0]) is not Command or parsed[0].as_written!=line
+            or p.prose or p.buffer or not c3_command_allowed(parsed[0],first=first)):return None
+    return parsed[0]
+
+def c3_pointer_receipt_matches(cmd,reply):
+    """Native actual checked pointer input, never proof of the user's effect."""
+    if not c3_command_allowed(cmd) or cmd.verb not in C3_POINTER_VERBS:return False
+    try:
+        p=reply["observed"]["kouwen_c3_pointer"]
+        if (type(p) is not dict or set(p)!={"v","kind","motion_count","button_pairs","wheel_pairs",
+                   "pointer_reached","release_known"} or p["pointer_reached"] is not True
+                or p["release_known"] is not True or type(p["v"]) is not int or p["v"]!=1
+                or any(type(p[k]) is not int for k in ("motion_count","button_pairs","wheel_pairs"))):return False
+        kind=cmd.verb;motion=2 if kind=="drag" else 1
+        buttons=0;wheel=0
+        if kind=="double":buttons=2
+        elif kind=="click":
+            buttons=cmd.args["count"]
+            if buttons==2:kind="double"
+        elif kind=="drag":buttons=1
+        elif kind=="scroll":wheel=(abs(cmd.args["dx"])+abs(cmd.args["dy"]))//120
+        return (p["kind"],p["motion_count"],p["button_pairs"],p["wheel_pairs"])==(kind,motion,buttons,wheel)
+    except (TypeError,KeyError,ValueError):return False
+
+C3_CONTINUE_PROMPT=(
+    "\nC3 exact reviewed native pointer profile: exactly ONE complete action line, no prose or second line. "
+    "move X Y, click X Y [left|right|middle] (single), double X Y or click X Y left x2, "
+    "drag X1 Y1 X2 Y2 (different endpoints on selected screen; one bounded straight drag), "
+    "scroll X Y DX DY (nonzero multiples of 120, combined magnitude at most 480). "
+    "All use current visible coordinates. No held input, hotkeys, open, clipboard, element IDs, scripts, "
+    "or batches. A short printable type line or press return is allowed only with current positively "
+    "attested native same safe editable focus (Return requires navigation). Every action requires actual "
+    "native acknowledgement and independently verified visual effect before the next. Never assert "
+    "whole goal completion merely because a planning slice ended."
+)

@@ -12,7 +12,7 @@ from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
     describe_direct_first,reserve_direct_first)
 from .first_decision import FIRST_VERBS,FirstDecisionAttempt
 from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,is_scroll_trial,scroll_trial_source_allowed)
-from .chained_trial import C2_FOCUS_CAPABILITY,is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,valid_c3_budget
+from .chained_trial import C2_FOCUS_CAPABILITY,C3_POINTER_CAPABILITY,is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,valid_c3_budget
 from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
@@ -284,7 +284,7 @@ class DirectOwnerBootstrap:
                     or not g.get("target_signature") or g["dsh_configuration"] is not None
                     or not {("A",None)}<=grants<=permitted
                     or is_chain_trial(self.selection.c_trial) and any(r=="C" for r,_ in grants)
-                       and C2_FOCUS_CAPABILITY not in self.owner.capabilities):
+                       and (C3_POINTER_CAPABILITY if c3 else C2_FOCUS_CAPABILITY) not in self.owner.capabilities):
                 return None
             if not c3:
                 if ("prior_c" in g or any(t["alias"]!="new" or t["allowed"]!=[["C","new"]] for t in header["targets"])):
@@ -358,10 +358,12 @@ class DirectOwnerBootstrap:
                     p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS,
                         allow_scroll_target=(is_scroll_trial(self.selection.c_trial) and multi
                             and scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}),
-                        allow_c2_target=(is_chain_trial(self.selection.c_trial) and multi
+                        allow_c2_target=(is_c2_trial(self.selection.c_trial) and multi
                             and direct_trial_source_allowed(self.selection.c_trial,header["source"])
-                            and (is_c3_trial(self.selection.c_trial) and any(r[0]=="C" for r in g["allowed"])
-                                 or not is_c3_trial(self.selection.c_trial) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")})))
+                            and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}),
+                        allow_c3_target=(is_c3_trial(self.selection.c_trial) and multi
+                            and direct_trial_source_allowed(self.selection.c_trial,header["source"])
+                            and any(r[0]=="C" for r in g["allowed"])))
                     if p.lease is None:raise ValueError("actual current native frame lease unavailable")
                 verbs=frozenset()
                 if any(row[0]=="C" for row in g["allowed"]):

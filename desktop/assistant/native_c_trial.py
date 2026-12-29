@@ -8,6 +8,7 @@ C_TRIAL_KEYBOARD_SCROLL="keyboard-scroll-once"
 C_TRIAL_VOICE_KEYBOARD_SCROLL="voice-keyboard-scroll-once"
 C_TRIAL_VOICE_KEYBOARD_MULTIACTION="voice-keyboard-multiaction-c2"
 C_TRIAL_GOAL_CONTINUOUS="voice-keyboard-goal-c3"
+C3_ACTION_PROFILE="c3-goal-v1"
 C3_GOAL_MAX_ACTIONS=1024
 C3_GOAL_MAX_SECONDS=7200
 C_TRIALS=(C_TRIAL_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS)
@@ -25,6 +26,15 @@ def native_focus_trial(trial):
 
 def voice_control_trial(trial):
     return native_focus_trial(trial)
+
+def native_review_matches(trial,review):
+    if type(review) is not dict:return False
+    if trial==C_TRIAL_GOAL_CONTINUOUS:
+        return review.get("action_profile")==C3_ACTION_PROFILE and "c2_focus" not in review
+    if trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION:
+        return review.get("c2_focus") is True and "action_profile" not in review
+    return "action_profile" not in review and "c2_focus" not in review
+
 
 
 def valid_c_trial(value):

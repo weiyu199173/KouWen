@@ -102,7 +102,9 @@ class SessionSeed:
         parser=LineParser(width=frame.width,height=frame.height,space=space)
         parts=parser.feed(d.proposal+"\n")+parser.flush()
         if (len(parts)!=1 or not isinstance(parts[0],Command) or parts[0].as_written!=d.proposal
-                or parts[0].verb not in FIRST_VERBS or "el" in parts[0].args):
+                or parts[0].verb not in FIRST_VERBS and not
+                   (parts[0].verb=="move" and getattr(lease,"_c3_factory",None) is not None)
+                or "el" in parts[0].args):
             raise ValueError("one complete original coordinate/action line required")
         self.binding,self.lease,self.space,self.provider=d.binding,lease,space,provider
         self.frame,self.line,self.command=frame,d.proposal,parts[0]
@@ -286,6 +288,18 @@ class SessionSeed:
         return (self._c3_goal.permits_new_action() if self._c3_goal is not None
                 else sum(not a.cleanup for a in self.action_ledger.actions)<C2_MAX_ACTIONS)
 
+    def c3_pointer_profile(self):
+        from .chained_trial import C3_POINTER_CAPABILITY
+        return (self._c3_goal is not None and self._c3_goal.selection is not None
+                and self._owner is not None and C3_POINTER_CAPABILITY in self._owner.capabilities
+                and getattr(self.lease,"_c3_factory",None) is not None)
+
+    def scoped_action_key(self,cmd):
+        from .chained_trial import c2_command_key,c3_command_key
+        selected_c3=self._c3_goal is not None and self._c3_goal.selection is not None
+        if selected_c3 and not self.c3_pointer_profile():return None
+        return (c3_command_key if selected_c3 else c2_command_key)(cmd)
+
     def prepare_c2_continuation(self,frame,raw):
         """One complete strict model line after its actual provider exhausted.
         This local witness is not usable on a different observation or line.
@@ -294,7 +308,7 @@ class SessionSeed:
             self._c2_count("continuation",label)
             return None
         try:
-            from .chained_trial import parse_c2_line,c2_command_key,C2_MAX_ACTIONS
+            from .chained_trial import parse_c2_line,parse_c3_line,C3_POINTER_VERBS,C2_MAX_ACTIONS
             from .native_frame_factory import native_factory
             if (not self._c2 or self._first_active or self._c2_plan is not None
                     or self._effect_pin is not None or not self._task_current()
@@ -305,18 +319,22 @@ class SessionSeed:
             if (i is None or f is None or not self._checked_next(frame,i)
                     or i.mapping!=self.binding.frame_identity.mapping
                     or not 0<=self.lease._now()-i.captured_ns<=self.lease._age):return reject("c2SourceRejected")
-            cmd=parse_c2_line(raw,frame,self.space)
+            c3=self.c3_pointer_profile()
+            if self._c3_goal is not None and self._c3_goal.selection is not None and not c3:
+                return reject("c2PlanContextRejected")
+            cmd=(parse_c3_line if c3 else parse_c2_line)(raw,frame,self.space)
             if cmd is None:return reject("c2LineRejected")
-            if cmd.verb in ("click","scroll"):
-                witness=f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
-                                                   identity=i,max_age_ns=self.lease._age)
+            if cmd.verb in (C3_POINTER_VERBS if c3 else ("click","scroll")):
+                witness=(f.create_c3_target_witness(self.binding,frame,cmd,identity=i,max_age_ns=self.lease._age)
+                    if c3 else f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
+                                                   identity=i,max_age_ns=self.lease._age))
                 if not callable(witness):return reject("c2TargetRejected")
                 focus=None
             else:
                 focus=self._c2_focus_for(frame,cmd)
                 if focus is None:return reject("c2FocusUnavailable")
                 witness=None
-            self._c2_plan=(frame,i,c2_command_key(cmd),witness,focus)
+            self._c2_plan=(frame,i,self.scoped_action_key(cmd),witness,focus)
             if not self.c2_target_current(frame,cmd):
                 self._c2_plan=None;return reject("c2TargetRejected")
             self._c2_count("continuation","c2PlanAdmitted")
@@ -326,14 +344,17 @@ class SessionSeed:
 
     def c2_target_current(self,frame,cmd):
         try:
-            from .chained_trial import c2_command_allowed,c2_command_key,C2_MAX_ACTIONS
+            from .chained_trial import c2_command_allowed,c3_command_allowed
             from .native_frame_factory import native_factory
-            if (not self._c2 or not self._task_current() or not c2_command_allowed(cmd,first=self._first_active)
+            c3=self.c3_pointer_profile()
+            if self._c3_goal is not None and self._c3_goal.selection is not None and not c3:return False
+            if (not self._c2 or not self._task_current()
+                    or not (c3_command_allowed if c3 else c2_command_allowed)(cmd,first=self._first_active)
                     or not self.action_ledger.ready or self._effect_pin is not None
                     or not self.scoped_action_credit()):return False
             if self._first_active:return not self._sent and self.lease.c2_target_current(frame,cmd)
             p=self._c2_plan;f=native_factory(self._owner);i=self._identity(frame)
-            if (p is None or p[0] is not frame or p[1]!=i or p[2]!=c2_command_key(cmd)
+            if (p is None or p[0] is not frame or p[1]!=i or p[2]!=self.scoped_action_key(cmd)
                     or i is None or f is None or not self._checked_next(frame,i)
                     or not 0<=self.lease._now()-i.captured_ns<=self.lease._age):return False
             latest=f.latest_fresh(self.lease._age)
@@ -345,8 +366,10 @@ class SessionSeed:
     def _c2_wire_current(self,cmd,frame,item):
         if not self._c2:return True
         if not self.c2_target_current(frame,cmd):return False
-        if cmd.verb in ("click","scroll"):
-            expected={"x":cmd.args["x"],"y":cmd.args["y"],"display":frame.meta.get("display",0)}
+        from .chained_trial import C3_POINTER_VERBS
+        if cmd.verb in (C3_POINTER_VERBS if self.c3_pointer_profile() else ("click","scroll")):
+            expected={"x":cmd.args.get("x",cmd.args.get("x1")),
+                      "y":cmd.args.get("y",cmd.args.get("y1")),"display":frame.meta.get("display",0)}
             return (item.get("target")==expected and "kouwen_focus" not in item
                     and str(expected["display"])==self.binding.frame_identity.mapping.display_ref)
         focus=self._c2_focus_for(frame,cmd)
@@ -359,8 +382,7 @@ class SessionSeed:
     def _pin_current_action(self,cmd):
         from .verified_readback import PinnedActionEvidence
         if self._c2:
-            from .chained_trial import c2_command_key
-            self._c2_action_cmd=cmd;self._c2_action_key=c2_command_key(cmd);self._c2_plan=None
+            self._c2_action_cmd=cmd;self._c2_action_key=self.scoped_action_key(cmd);self._c2_plan=None
             self._c2_candidate_focus=None
         self._effect_pin=PinnedActionEvidence.capture_source(self)
         if self._effect_pin is None:return False
@@ -432,6 +454,13 @@ class SessionSeed:
             return
         if (recorded is True and type(reply) is dict and reply.get("cmd_id")==cmd_id
                 and reply.get("ok") is True and finite(reply.get("at"))):
+            if self._c3_goal is not None and self._c3_goal.selection is not None:
+                if not self.c3_pointer_profile():return
+                from .chained_trial import C3_POINTER_VERBS,c3_pointer_receipt_matches
+                if (self._action.verb in C3_POINTER_VERBS
+                        and not c3_pointer_receipt_matches(self._c2_action_cmd,reply)):
+                    self._c2_count("native","c3PointerReceiptRejected")
+                    return
             from .verified_readback import COMMAND_CLOCK_FIELD
             self._ack={"cmd_id":cmd_id,"ok":True,"at":reply["at"]}
             if COMMAND_CLOCK_FIELD in reply:self._ack[COMMAND_CLOCK_FIELD]=dict(reply[COMMAND_CLOCK_FIELD])
@@ -466,7 +495,9 @@ class SessionSeed:
             from .chained_trial import c2_command_key
             from .first_decision import trial_scroll_command
             cmd=self._c2_action_cmd
-            if (not trial_scroll_command(cmd) or c2_command_key(cmd)!=self._c2_action_key
+            from .chained_trial import c3_command_allowed
+            if (not (c3_command_allowed(cmd,first=True) if self.c3_pointer_profile() else trial_scroll_command(cmd))
+                    or self.scoped_action_key(cmd)!=self._c2_action_key
                     or action.line!=cmd.as_written or self._effect_pin is None):return None
         else:
             cmd=self.command
@@ -679,7 +710,8 @@ class SessionSeed:
             actual=f.focus_for(f.latest_frame) if f is not None else None
             valid=after is not None and after.same_field(actual)
             cmd=self._c2_action_cmd
-            if cmd.verb=="click" and valid:
+            if (cmd.verb=="click" and valid and (not self.c3_pointer_profile()
+                    or cmd.args["button"]=="left" and cmd.args["count"]==1)):
                 x,y=self._action.identity.mapping.to_region(cmd.args["x"],cmd.args["y"])
                 l,t,w,h=after.rect
                 self._c2_focus=after if l<=x<l+w and t<=y<t+h else None

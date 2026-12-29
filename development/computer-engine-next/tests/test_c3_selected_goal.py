@@ -4,7 +4,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from tests import test_direct_c_multiaction_c2_trial as fixture
 from computer_engine.runtime.session import ComputerSession
-from computer_engine.runtime.chained_trial import C3_TRIAL,C2_TRIAL
+from computer_engine.runtime.chained_trial import C3_TRIAL,C2_TRIAL,C3_POINTER_CAPABILITY,C3_POINTER_VERBS
 from computer_engine.runtime.direct_owner_bootstrap import (DirectOwnerSelection,C3_ACTION_SLOT,C3_SECONDS_SLOT)
 
 class SelectedGoal(unittest.IsolatedAsyncioTestCase):
@@ -14,15 +14,49 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
     fixture_budget=20
     header=fixture.C2Trial.header;event=fixture.C2Trial.event;send=fixture.C2Trial.send
     transaction=fixture.C2Trial.transaction;submit=fixture.C2Trial.submit;accept=fixture.C2Trial.accept
-    native_state=fixture.C2Trial.native_state;physical=fixture.C2Trial.physical
+    native_state=fixture.C2Trial.native_state
+    def physical(self):
+        return [c for c in self.commands if c["line"].split(" ",1)[0] in C3_POINTER_VERBS|{"type","press"}]
     start_c=fixture.C2Trial.start_c;seed=fixture.C2Trial.seed
     async def asyncSetUp(self):
         create=ComputerSession.create
         async def selected_create(owner,data):
             with patch.dict(os.environ,{C3_ACTION_SLOT:str(self.fixture_budget),C3_SECONDS_SLOT:"30"}):
-                return await create(owner,data)
+                return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),C3_POINTER_CAPABILITY]
+                    if getattr(self,"fixture_pointer_capability",True) else data.get("capabilities",[])))
         with patch.object(ComputerSession,"create",selected_create):
             await fixture.C2Trial.asyncSetUp(self)
+        # Synthetic original native peer: explicitly attach checked pointer
+        # evidence to its existing exact ACK, never production hardware.
+        self.omit_pointer_receipt=False
+        receive=self.s.receive;send=self.ws.send
+        async def point_receipt(msg):
+            if not isinstance(msg,bytes):
+                m=json.loads(msg)
+                if m.get("type")=="computer.command.results":
+                    from freefall.commands import LineParser
+                    for row in m["data"]["results"]:
+                        wire=next((c for c in self.commands if c["cmd_id"]==row["cmd_id"]),None)
+                        if wire and not self.omit_pointer_receipt:
+                            p=LineParser(width=320,height=180,space="pixels")
+                            parts=p.feed(wire["line"]+"\n")
+                            if parts and parts[0].verb in C3_POINTER_VERBS:
+                                cmd=parts[0];kind=cmd.verb;a=cmd.args
+                                buttons=2 if kind=="double" else a["count"] if kind=="click" else 1 if kind=="drag" else 0
+                                wheel=(abs(a["dx"])+abs(a["dy"]))//120 if kind=="scroll" else 0
+                                row["observed"]={"kouwen_c3_pointer":dict(v=1,kind="double" if kind=="click" and buttons==2 else kind,
+                                    motion_count=2 if kind=="drag" else 1,button_pairs=buttons,wheel_pairs=wheel,
+                                    pointer_reached=True,release_known=True)}
+                    msg=json.dumps(m)
+            return await receive(msg)
+        async def pointer_frame(raw):
+            m=json.loads(raw)
+            await send(raw)
+            if m["type"]=="computer.commands":
+                for cmd in m["data"]["cmds"]:
+                    if cmd["line"].split(" ",1)[0] in ("move","double","drag"):
+                        await self.frame("purple" if len(self.physical())%2 else "orange",self.at+.15)
+        self.s.receive=point_receipt;self.ws.send=pointer_frame
         self.proposal="click 500 500"
         self.plans=["scroll 750 500 0 120" if n%2==0 else "click 750 500" for n in range(self.fixture_budget)]
         self.desired=17
@@ -49,9 +83,30 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.config.max_turns,4)
         self.assertNotIn("最多4动作",self.posts[0]["messages"][0]["content"])
 
+    async def test_c3_native_pointer_profile_multiple_primitives(self):
+        self.proposal="click 500 500 right"
+        self.plans=["double 750 500","drag 200 350 700 650","scroll 750 500 120 240","move 650 450"]
+        self.desired=5
+        await self.start_c();await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual([c["line"].split()[0] for c in self.physical()],["click","double","drag","scroll","move"])
+        self.assertEqual(len(self.physical()),5)
+        self.assertEqual(self.lanes,["first","verify"]+["continue","verify"]*4)
+        self.assertTrue(self.seed().action_ledger.ready)
+
+    async def test_c3_missing_native_pointer_receipt_never_verifies(self):
+        self.desired=1;self.omit_pointer_receipt=True
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertNotIn("verified",self.states)
+        self.assertEqual(self.lanes,["first"])
+        self.assertFalse(self.seed().action_ledger.ready)
+
 class SelectedPause(SelectedGoal):
     fixture_budget=8
     test_real_selected_c3_goal_exceeds_dormant_ceiling_without_extra_first_request=None
+    test_c3_native_pointer_profile_multiple_primitives=None
+    test_c3_missing_native_pointer_receipt_never_verifies=None
     async def test_reviewed_budget_is_real_pause_not_goal_completion(self):
         self.desired=9
         claim=await self.start_c();await self.finish()
@@ -175,6 +230,40 @@ class SelectedPause(SelectedGoal):
         self.assertEqual(len(resumes),1)
         self.assertEqual([c["line"] for c in self.physical()],["click 160 90 left","click 240 90 left"])
         self.assertEqual(self.states,["running","verified"]);self.assertFalse(handoffs(self.s))
+
+class MissingPointerCapability(SelectedGoal):
+    fixture_pointer_capability=False
+    test_real_selected_c3_goal_exceeds_dormant_ceiling_without_extra_first_request=None
+    test_c3_native_pointer_profile_multiple_primitives=None
+    test_c3_missing_native_pointer_receipt_never_verifies=None
+    async def test_c3_without_pointer_capability_never_enters_C_route(self):
+        h,_=self.transaction()
+        await self.send(h);await self.event("unavailable")
+        self.assertFalse(self.physical());self.assertEqual(self.lanes,[])
+
+class PointerContract(unittest.TestCase):
+    def test_parser_exact_bounds_and_receipt_not_old_profile(self):
+        from freefall.types import Frame
+        from computer_engine.runtime.chained_trial import parse_c3_line,parse_c2_line,c3_pointer_receipt_matches
+        from freefall.commands import LineParser
+        # Parser only needs actual frame width/height; no image/media is read.
+        from types import SimpleNamespace
+        frame=SimpleNamespace(width=320,height=180)
+        for line in ("move 500 500","click 500 500 right","click 500 500 middle","click 500 500 left x2",
+                     "double 500 500","drag 200 300 800 700","scroll 500 500 -120 360"):
+            with self.subTest(line=line):
+                self.assertIsNotNone(parse_c3_line(line,frame,"norm1000",first=True))
+                self.assertIsNone(parse_c2_line(line,frame,"norm1000",first=True))
+        for line in ("click 500 500 right x2","click 500 500 left x3","drag 200 300 200 300",
+                     "scroll 500 500 0 0","scroll 500 500 120 480","scroll 500 500 60 120",
+                     "hold mouse left","press ctrl+l","open Browser","click 500 500\nmove 500 500"):
+            with self.subTest(line=line):self.assertIsNone(parse_c3_line(line,frame,"norm1000"))
+        cmd=parse_c3_line("click 500 500 left x2",frame,"norm1000")
+        row=dict(v=1,kind="double",motion_count=1,button_pairs=2,wheel_pairs=0,pointer_reached=True,release_known=True)
+        self.assertTrue(c3_pointer_receipt_matches(cmd,{"observed":{"kouwen_c3_pointer":row}}))
+        for wrong in (dict(row,kind="click"),dict(row,button_pairs=1),dict(row,motion_count=True),
+                      dict(row,pointer_reached=False),dict(row,release_known=False)):
+            self.assertFalse(c3_pointer_receipt_matches(cmd,{"observed":{"kouwen_c3_pointer":wrong}}))
 
 class SelectionContract(unittest.TestCase):
     def test_only_exact_c3_reviewed_resources(self):

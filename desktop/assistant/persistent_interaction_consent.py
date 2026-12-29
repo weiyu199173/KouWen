@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from .session import Assistant
 from . import delegation
-from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,goal_budget_valid,valid_c_trial
+from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,C3_ACTION_PROFILE,goal_budget_valid,valid_c_trial
 
 _SCHEMA=1
 _SPLIT_SCHEMA=2
@@ -108,7 +108,7 @@ class InteractionScope:
                     else _MULTIACTION_TRIAL_SCHEMA if self.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION
                     else _VOICE_TRIAL_SCHEMA if self.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL else _TRIAL_SCHEMA)
             value.update(schema=schema,c_trial=self.c_trial)
-            if schema==_GOAL_TRIAL_SCHEMA:value.update(c3_max_actions=self.c3_max_actions,c3_max_seconds=self.c3_max_seconds)
+            if schema==_GOAL_TRIAL_SCHEMA:value.update(c3_max_actions=self.c3_max_actions,c3_max_seconds=self.c3_max_seconds,action_profile=C3_ACTION_PROFILE)
         body=json.dumps(value,ensure_ascii=True,sort_keys=True,separators=(",",":"))
         if len(body)>2048:raise ValueError("oversize interaction scope")
         return body
@@ -125,7 +125,7 @@ class InteractionScope:
         trial=schema in (_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA,_MULTIACTION_TRIAL_SCHEMA,_GOAL_TRIAL_SCHEMA)
         targeted=trial or schema==_TARGET_SCHEMA or keyboard and "target_signature" in v
         expected=(common|({"dsh_receiver","dsh_media"} if split else set())|({"target_signature"} if targeted else set())
-                  |({"c_trial"} if trial else set())|({"c3_max_actions","c3_max_seconds"} if schema==_GOAL_TRIAL_SCHEMA else set()))
+                  |({"c_trial"} if trial else set())|({"c3_max_actions","c3_max_seconds","action_profile"} if schema==_GOAL_TRIAL_SCHEMA else set()))
         if (set(v)!=expected or v["purpose"]!=_PURPOSE or v["microphone"]!=("none" if keyboard else "complete-final-only")
                 or keyboard and v["audio_receiver"] is not None
                 or split and v["dsh_media"]!="approved-goal-text-only"
@@ -372,7 +372,7 @@ def native_interaction_review_text(scope):
                 "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
                 "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
                 "\n首脑仅使用主动文字、完整有效语段、必要任务上下文及选定显示器最新压缩画面。"
-                "当前原生输入范围：普通左键、竖直滚轮、非安全真实焦点内短文本及经核实导航回车。"
+                "当前原生输入范围：指针移动、单双击、有限拖动与滚轮、非安全真实焦点内短文本及经核实导航回车。"
                 f"本次运行资源预算 {scope.c3_max_actions} 个动作、{scope.c3_max_seconds//60} 分钟；预算不足暂停并保留同一目标，不视为任务完成。"
                 "不允许后台输入、密码字段、任意快捷键、系统命令或越权对外操作；本独立原生候选不启用 DSH。"
                 "每步真实核验与目标完成分离；未知动作不重放。关麦结束语音控制，停止（Stop）、撤权与系统许可有效。"

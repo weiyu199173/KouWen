@@ -351,13 +351,14 @@ class GuideTests(unittest.TestCase):
             prior=_NativeGuideReview(old,d);self.assertTrue(prior.commit(d,confirmed=True))
             review=_NativeGuideReview(new,d);row=json.loads(review.scope.canonical())
             self.assertEqual(row["schema"],8);self.assertEqual((row["c3_max_actions"],row["c3_max_seconds"]),(C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS))
+            self.assertEqual(row["action_profile"],"c3-goal-v1")
             self.assertFalse(store.matches(store.observe(),review.scope));self.assertFalse(review.commit(d,confirmed=False))
             self.assertTrue(store.matches(store.observe(),prior.scope))
             self.assertEqual(InteractionScope.parse(review.scope.canonical()),review.scope)
-            for changes in (dict(schema=7),dict(c_trial=C_TRIAL_VOICE_KEYBOARD_MULTIACTION),dict(c3_max_actions=1025),dict(c3_max_actions=True),dict(c3_max_seconds=0)):
+            for changes in (dict(schema=7),dict(c_trial=C_TRIAL_VOICE_KEYBOARD_MULTIACTION),dict(c3_max_actions=1025),dict(c3_max_actions=True),dict(c3_max_seconds=0),dict(action_profile="unknown")):
                 bad=dict(row,**changes)
                 with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(bad,sort_keys=True,separators=(",",":")))
-            for key in ("c3_max_actions","c3_max_seconds"):
+            for key in ("c3_max_actions","c3_max_seconds","action_profile"):
                 bad=dict(row);bad.pop(key)
                 with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(bad,sort_keys=True,separators=(",",":")))
             for content in (guide_scope_text(review.scope),native_interaction_review_text(review.scope)):

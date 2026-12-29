@@ -51,8 +51,12 @@ def _direct_review(value):
     r=DirectFirstReceiver()
     if (type(value) is not dict or set(value) not in ({"receiver","scope_revision","screen","input"},
                                                     {"receiver","scope_revision","screen","input","target_signature"},
-                                                    {"receiver","scope_revision","screen","input","target_signature","c2_focus"})):return False
+                                                    {"receiver","scope_revision","screen","input","target_signature","c2_focus"},
+                                                    {"receiver","scope_revision","screen","input","target_signature","action_profile"})):return False
     if "c2_focus" in value and (value["c2_focus"] is not True
+            or value["screen"]!="selected-display" or value["input"]!="selected-display"
+            or not _target_signature(value["target_signature"])):return False
+    if "action_profile" in value and (value["action_profile"]!="c3-goal-v1" or type(value["action_profile"]) is not str
             or value["screen"]!="selected-display" or value["input"]!="selected-display"
             or not _target_signature(value["target_signature"])):return False
     actual=value["receiver"]

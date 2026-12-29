@@ -250,7 +250,7 @@ def guide_scope_text(scope):
     lines.append("显示器："+str(scope.target_label))
     if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and scope.input=="selected-display":
         lines.extend(("开麦至关麦为同一语音控制会话；明确指令可发起、继续或改口同一目标。键盘独立，不需逐动作授权。",
-                      "当前实际可用：普通左键、滚轮、真实非安全焦点短文本、核实导航回车。每步实际核验；未知不重发。",
+                      "当前原生范围：指针移动、单双击、有限拖动与滚轮、真实非安全焦点短文本、核实导航回车。每步实际核验；未知不重发。",
                       f"运行资源：{scope.c3_max_actions} 动作 / {scope.c3_max_seconds//60} 分钟；资源用尽暂停保留目标，绝不是任务完成。",
                       "系统许可、Stop、撤权始终有效。旧C2范围不继承；本原生候选不启用DSH，不允许后台输入、密码或任意命令。"))
     elif scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and scope.input=="selected-display":

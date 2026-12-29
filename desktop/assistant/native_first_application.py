@@ -17,7 +17,7 @@ from .official_desktop_speech import OfficialListeningAsrAccess
 from .persistent_interaction_consent import InteractionReceiver,InteractionScope,NativeInteractionConsent
 from .official_first_dsh import OfficialFirstDshOwner
 from .native_c_trial import (C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,valid_c_trial,
-    direct_input_matches,c_trial_source_allowed,native_focus_trial,voice_control_trial)
+    direct_input_matches,c_trial_source_allowed,native_focus_trial,native_review_matches,voice_control_trial)
 from computer_engine.runtime.c_scheduler import NativeCTaskRef
 from computer_engine.runtime.native_control import NativePipeOwner
 
@@ -183,7 +183,7 @@ class NativeFirstApplication:
             elif direct is not None and direct.get("source")=="x11":return None
             if c.c_trial is not None and (direct is None or direct["review"].get("input")!=c.input
                     or direct["review"].get("screen")!=c.screen or direct.get("source")!="x11"
-                    or (direct["review"].get("c2_focus") is True)!=native_focus_trial(c.c_trial)):return None
+                    or not native_review_matches(c.c_trial,direct["review"])):return None
             return c
         except Exception:return None
 

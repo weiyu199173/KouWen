@@ -63,6 +63,17 @@ class Test(unittest.IsolatedAsyncioTestCase):
   for bad in ({**c2,"c2_focus":False},{**c2,"c2_focus":1},{**c2,"input":"none"},{**c2,"target_signature":None}):
    with self.assertRaises(ValueError):
     open_control(brain_url="ws://127.0.0.1:8765/v1/session",mode="drive",drive_selected=True,display=2,direct_review=bad)
+ async def test_c3_profile_exact_never_inherits_c2(self):
+  from computer_engine.runtime.native_control import open_control,_direct_evidence
+  _,_,_,_,e=await self.make_direct();old=e["review"]
+  c3={**old,"action_profile":"c3-goal-v1"}
+  command=open_control(brain_url="ws://127.0.0.1:8765/v1/session",mode="drive",drive_selected=True,display=2,direct_review=c3)
+  self.assertEqual(command["selection"]["direct_review"],c3)
+  self.assertTrue(_direct_evidence({**e,"review":c3},c3,2))
+  self.assertFalse(_direct_evidence(e,c3,2))
+  for bad in ({**c3,"c2_focus":True},{**c3,"action_profile":None},{**c3,"action_profile":"unknown"},{**c3,"input":"none"},{**c3,"target_signature":None}):
+   with self.assertRaises(ValueError):
+    open_control(brain_url="ws://127.0.0.1:8765/v1/session",mode="drive",drive_selected=True,display=2,direct_review=bad)
  async def test_direct_verified_receipt_exact_parent_child_one_use(self):
   o,r,w,seen,e=await self.make_direct()
   self.assertEqual(w.sent[-1]["selection"]["direct_review"],e["review"])

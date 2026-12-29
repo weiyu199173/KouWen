@@ -126,7 +126,7 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
             context=getattr(self,"_kouwen_c2_context",None)
             if not callable(prepare) or not callable(context) or not full_completion or len(images)!=1:
                 raise ProviderError("invalid bounded C2 continuation source")
-            messages=[Message("system",messages[0].content+C2_CONTINUE_PROMPT+context(images[0])),messages[1]]
+            messages=[Message("system",messages[0].content+getattr(self,"_kouwen_c3_prompt",C2_CONTINUE_PROMPT)+context(images[0])),messages[1]]
         # Original Freefall DeepSeek streaming path, no extra HTTP client.
         self._kouwen_role="verify" if self._direct_effect else "continuation" if continuation else "first"
         previous=self.timing

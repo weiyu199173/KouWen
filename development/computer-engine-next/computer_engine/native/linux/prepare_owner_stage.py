@@ -80,5 +80,7 @@ def prepare(dest):
  prepare_c2_focus(stage)
  from computer_engine.native.linux.patch_c2_state import prepare_c2_state
  prepare_c2_state(stage)
+ from computer_engine.native.linux.patch_c3_pointer import prepare_c3_pointer
+ prepare_c3_pointer(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

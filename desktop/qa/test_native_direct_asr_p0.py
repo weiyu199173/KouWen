@@ -147,8 +147,8 @@ class StandaloneIntegration(unittest.TestCase):
             self.assertEqual(kw["drive_selected"],driving)
             self.assertEqual(kw["direct_review"]["input"],self.config.input)
             if driving:self.assertEqual(kw["direct_selection"].c_trial,self.c_trial)
-            from desktop.assistant.native_c_trial import native_focus_trial
-            self.assertEqual(kw["direct_review"].get("c2_focus") is True,native_focus_trial(self.c_trial))
+            from desktop.assistant.native_c_trial import native_review_matches
+            self.assertTrue(native_review_matches(self.c_trial,kw["direct_review"]))
             reader=asyncio.StreamReader();writer=AOnlyWriter(reader);pipe=NativePipeOwner(reader,writer)
             await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],
                 drive_selected=kw["drive_selected"],direct_review=kw["direct_review"],display=kw["display"])
