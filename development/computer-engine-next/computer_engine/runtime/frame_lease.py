@@ -28,6 +28,8 @@ class FrameLease:
         self._readback = readback
         self._attempt, self._cancelled = Lock(), Event()
         self._original = None
+        # Fixed local diagnostic only; never stores media, IDs, or coordinates.
+        self.last_issue = None
 
     def cancel(self):
         self._cancelled.set()
@@ -39,38 +41,55 @@ class FrameLease:
                 and (not input or (a.computer_allowed and a.input_allowed))
                 and not self._cancelled.is_set())
 
+    def _reject(self, reason):
+        self.last_issue = reason
+        return False
+
     def _current(self, frame, *, input=False, initial=False):
+        self.last_issue = None
         try:
             ident = self.binding.frame_identity
             latest = self._mailbox.latest
             newest = self._ring.newest()
-            if (not self._allowed(input=input) or not matches_frame(frame, ident)
-                    or not retained(self._ring, frame)
-                    or not matches_frame(newest, latest)):
-                return False
+            if not self._allowed(input=input):
+                return self._reject("authority")
+            if not matches_frame(frame, ident):
+                return self._reject("original_mismatch")
+            if not retained(self._ring, frame):
+                return self._reject("ring_evicted")
+            if not matches_frame(newest, latest):
+                return self._reject("latest_mismatch")
             if initial and self._readback is None and (latest != ident or newest is not frame):
-                return False
+                return self._reject("initial_stale")
             if self._readback is not None and not self._readback.admits_frame(
                     self.binding, frame, self._ring):
-                return False
+                return self._reject("readback")
             now = self._now()
             if type(now) is not int or now < 0 or now >= self.binding.deadline_ns:
-                return False
+                return self._reject("deadline")
             check = self._mailbox.validate_for_proposal(
                 ident, now_ns=now, now_clock_ref=self._clock,
                 max_age_ns=self._age, target_current=self._target)
-            if not check.ok or not self._allowed(input=input):
-                return False
+            if not check.ok:
+                if check.reason == "target_unverified" and ident.content_sha256 != latest.content_sha256:
+                    return self._reject("content_changed")
+                return self._reject(check.reason)
+            if not self._allowed(input=input):
+                return self._reject("authority")
             end = self._now()
-            return (type(end) is int and now <= end < self.binding.deadline_ns
-                    and 0 <= end - ident.captured_ns <= self._age
-                    and 0 <= end - latest.captured_ns <= self._age
-                    and self._mailbox.latest is latest
-                    and self._ring.newest() is newest
-                    and matches_frame(frame, ident) and matches_frame(newest, latest)
-                    and retained(self._ring, frame) and not self._cancelled.is_set())
+            if type(end) is not int or not now <= end < self.binding.deadline_ns:
+                return self._reject("deadline")
+            if not 0 <= end - ident.captured_ns <= self._age:
+                return self._reject("proposal_expired")
+            if not 0 <= end - latest.captured_ns <= self._age:
+                return self._reject("latest_expired")
+            if (self._mailbox.latest is not latest or self._ring.newest() is not newest
+                    or not matches_frame(frame, ident) or not matches_frame(newest, latest)
+                    or not retained(self._ring, frame) or self._cancelled.is_set()):
+                return self._reject("changed_during_witness")
+            return True
         except Exception:
-            return False
+            return self._reject("other")
 
     def take(self):
         if not self._attempt.acquire(blocking=False):
@@ -94,4 +113,7 @@ class FrameLease:
     def original_for_owner(self):
         """Recheck after model latency and again at final input boundary."""
         frame = self._original
-        return frame if frame is not None and self._current(frame, input=True) else None
+        if frame is None:
+            self.last_issue = "no_original"
+            return None
+        return frame if self._current(frame, input=True) else None

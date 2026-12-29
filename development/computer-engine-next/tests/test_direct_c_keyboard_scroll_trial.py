@@ -30,7 +30,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         self.config.max_turns=4;self.config.replan_check=True
         self.lanes=[];self.states=[];self.stamps={}
         self.proposal="scroll 750 500 0 120";self.whole_done=.99;self.effect=VERIFIED
-        self.first_http_status=200;self.first_wire_override=None;self.first_complete=True
+        self.first_http_status=200;self.first_wire_override=None;self.first_complete=True;self.change_frame_during_model=False
         self.omit_clock=False;self.wait_verify=None
         self.verify_started=asyncio.Event()
         receive=self.s.receive;original_send=self.ws.send
@@ -69,6 +69,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
                 else:
                     text=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=data["utterance"],proposal=self.proposal))+"\n"
                 if self.first_wire_override is not None:text=self.first_wire_override
+                if self.change_frame_during_model:await self.frame("red",self.at+.15)
             elif isinstance(data,dict) and "questions" in data:
                 self.lanes.append("verify")
                 self.assertEqual(len(pics),2);self.verify_started.set()
@@ -151,6 +152,25 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
             self.assertIn(r["status"],("blocked_visual","unknown"))
             self.assertFalse(self.physical())
         self.assertEqual(self.lanes,["first"]*6)
+
+    async def test_visual_rejection_distinguishes_real_frame_change_and_model_action(self):
+        self.change_frame_during_model=True
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        self.assertEqual(r["status"],"blocked_visual");self.assertFalse(self.physical())
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["firstVisualRejected"],1)
+        self.assertEqual(counts["firstVisualContentChanged"],1)
+        self.assertNotIn("firstVisualActionInvalid",counts)
+        self.change_frame_during_model=False
+        self.proposal="scroll 750 500 0 240"
+        h,tx=self.transaction(2);_,r=await self.submit(h,tx)
+        self.assertEqual(r["status"],"blocked_visual");self.assertFalse(self.physical())
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["firstVisualRejected"],2)
+        self.assertEqual(counts["firstVisualContentChanged"],1)
+        self.assertEqual(counts["firstVisualActionTrialMismatch"],1)
+        self.assertEqual(counts["firstVisualActionInvalid"],1)
+        self.assertEqual(self.lanes,["first","first"])
 
     async def test_voice_c_d_legacy_unsigned_and_missing_clock_never_reach_provider(self):
         for seq,changes in enumerate((dict(source="voice"),dict(allowed=frozenset({("D","new")}),dsh="b"*64),

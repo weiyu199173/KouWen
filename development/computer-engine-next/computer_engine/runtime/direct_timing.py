@@ -17,8 +17,22 @@ PARSER_FAILURE_COUNTS=("firstHeaderFormat","firstHeaderJSON","firstHeaderVersion
     "firstHeaderTarget","firstHeaderRoute","firstHeaderBounds","firstParserProvider",
     "firstHeaderOrBodyRejected","firstBodyRejected","firstTerminalMissingHeader",
     "firstTerminalStreamRejected","firstTerminalBodyRejected")
+VISUAL_LEASE_COUNTS={
+    "authority":"firstVisualLeaseAuthority","original_mismatch":"firstVisualOriginalMismatch",
+    "ring_evicted":"firstVisualRingEvicted","latest_mismatch":"firstVisualLatestMismatch",
+    "initial_stale":"firstVisualInitialStale","readback":"firstVisualReadback",
+    "deadline":"firstVisualDeadline","retired":"firstVisualRetired","clock_mismatch":"firstVisualClock",
+    "epoch_mismatch":"firstVisualEpoch","no_frame":"firstVisualNoFrame","mapping_changed":"firstVisualMapping",
+    "unretained_frame":"firstVisualHistoryEvicted","latest_expired":"firstVisualLatestExpired",
+    "proposal_expired":"firstVisualProposalExpired","owner_witness_missing":"firstVisualWitnessMissing",
+    "owner_witness_failed":"firstVisualWitnessFailed","changed_during_witness":"firstVisualRace",
+    "target_unverified":"firstVisualTargetUnverified","content_changed":"firstVisualContentChanged",
+    "no_original":"firstVisualNoOriginal","other":"firstVisualLeaseOther",
+}
+VISUAL_FAILURE_COUNTS=(*VISUAL_LEASE_COUNTS.values(),"firstVisualActionInvalid",
+    "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch")
 FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
-    "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS
+    "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS
 
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")

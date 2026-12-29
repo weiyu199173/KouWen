@@ -108,18 +108,24 @@ def action_grammar(brain: SessionBrain, verbs: frozenset[str]) -> str:
         raise ValueError("original acting brain required")
     return _grammar(brain.space, brain.cfg.platform, brain.cfg.app_client, verbs)
 
-def _proposal_valid(decision, frame, space, verbs, *, c_trial=None):
-    # Validate, do not transform the original model line into a new raw/user
-    # command. The original Brain's real action parser still owns dispatch.
+def _proposal_issue(decision, frame, space, verbs, *, c_trial=None):
+    # Original parser and exact model line; diagnose without rewriting.
     line = decision.proposal
     if type(line) is not str or line.split(" ", 1)[0] not in verbs:
-        return False
+        return "firstVisualActionVerb"
     parser = LineParser(width=frame.width, height=frame.height, space=space, elements=None)
     parsed = parser.feed(line + "\n")
-    return (len(parsed) == 1 and isinstance(parsed[0], Command)
-            and parsed[0].verb in verbs and not parser.prose and not parser.buffer
-            and (c_trial is None or c_trial == KEYBOARD_SCROLL_ONCE
-                 and parsed[0].as_written == line and trial_scroll_command(parsed[0])))
+    if not (len(parsed) == 1 and isinstance(parsed[0], Command)
+            and parsed[0].verb in verbs and not parser.prose and not parser.buffer):
+        return "firstVisualActionParse"
+    if c_trial is not None and not (c_trial == KEYBOARD_SCROLL_ONCE
+            and parsed[0].as_written == line and trial_scroll_command(parsed[0])):
+        return "firstVisualActionTrialMismatch"
+    return None
+
+
+def _proposal_valid(decision, frame, space, verbs, *, c_trial=None):
+    return _proposal_issue(decision,frame,space,verbs,c_trial=c_trial) is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,10 +439,23 @@ class FirstDecisionAttempt:
                     if d.route == "C":
                         if type(turn) is MultiTargetDecisionTurn and turn.c_object_without_newline:
                             self._first_failure_count("firstCObjectNoLF")
-                        if (original is None or self._lease.original_for_owner() is not original
-                                or not self._same_frame(original)
-                                or not _proposal_valid(d,original,self.space,self.verbs,c_trial=self._c_trial)):
+                        # Diagnose both independent checks on original immutable
+                        # bytes without replacing the frame or using model text
+                        # as authority. No change to admission.
+                        from .direct_timing import VISUAL_LEASE_COUNTS
+                        lease_issue=None
+                        if original is None:lease_issue="firstVisualNoOriginal"
+                        elif self._lease.original_for_owner() is not original:
+                            lease_issue=VISUAL_LEASE_COUNTS.get(self._lease.last_issue,"firstVisualLeaseOther")
+                        elif not self._same_frame(original):lease_issue="firstVisualOriginalMismatch"
+                        action_issue=None if original is None else _proposal_issue(
+                            d,original,self.space,self.verbs,c_trial=self._c_trial)
+                        if lease_issue or action_issue:
                             self._first_failure_count("firstVisualRejected")
+                            if lease_issue:self._first_failure_count(lease_issue)
+                            if action_issue:
+                                self._first_failure_count("firstVisualActionInvalid")
+                                self._first_failure_count(action_issue)
                             return FirstDecisionResult("blocked_visual")
                         if not self._live():
                             self._first_not_live()

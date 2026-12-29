@@ -264,3 +264,9 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 - 04:41 正常退出。text 两次提交/两次真实 POST、完整 strict SSE/exhausted 均2，A 发布1（接纳到发布2440ms）、C routeHint/claim/input/ACK全0，firstParserRejected=0、firstTerminalRejected=1。协议提示收敛后不再中途拒绝，但未获取有效 C 终稿。无原返回内容，故完整单对象未加终末换行是强线索并非已证实这次模型原文。
 - 使用实际 C1 原 owner/MockTransport 构造完全合法单 C 对象无终末 LF，旧版返回 unknown（新专项红），修后同一条确切提议原样通过：一个首模型、一次合成输入、同钟 ACK、独立效果及一次核验、无 continuation。只在显式 C1、真实键盘/单一预绑定 C/new/有原屏幕时识别严格完整 C JSON 对象的闭合，不要求冗余最后换行；A 必须换行后非空答复，普通 v1/v2 与 D 默认旧契约不变。此处不修补字段、不填坐标、不放宽目标绑定，双对象/后续正文/未完结 SSE/重复键/错误别名/未闭对象皆拒绝。解析提议仍非真实操作许可，原同源 SSE 正常终态、作用域/时间/帧/映射/原命令解析/Stop/独立核验均保留。新增匿名终稿缺 header/流/正文分类与成功无末 LF 计数，以便重测直接验证线索。
 - 源码软件42/42，实际安装78/78；新轮包 SHA256 84279f35282d6e52d1daf45d84d89de64cc4a3571a5273cc21beaba2372efa6d 与前轮仅 direct_timing、first_decision、multi_target_route 与 RECORD 变更，实装字节一致，旧轮保留。等待同一自然话语真实复验，未宣称完成 C。
+
+### 04:48 真机证实 C 模型首决策格式已过，转入原视觉门
+- 正常退出；三次真实 text/POST/HTTP headers/strict SSE 全3，A发布1（2124ms）、C 完整无末LF 两次（firstCObjectNoLF=2），routeHint3，确证前轮无换行协议问题已解决。两次均 firstVisualRejected，C terminal/claim/input/ACK/verify/continuation 全0。首模型总耗时中位1239ms、最大1618ms，保留帧预留年龄中位175ms、最大349ms。未获取具体拒绝原因前不能将失败说成模型看不到画面。负责人要求下一轮先用普通视觉问答核实当前屏幕。
+- 原 FrameLease 要求原 JPEG、最新及中间帧真实映射/同钟、原 ring 保留、3s freshness、默认 exact_target_current 全屏 SHA 全同；实际 X11 grab 可包含自有动画/气泡，网页、系统变化也有可能导致拒绝。另有真实原动作 grammar、坐标、单竖直刻度校验分支。不能将全屏内容变化直接默许或跳过 gate。
+- 新增原实际租约失败固定类别（原/最新帧不匹配、ring/history、原/最新超时、mapping、clock、authority、内容变动、目标未核、竞态及其它）与实际模型动作解析/verb/trial 原样约束分类。保持原判断顺序、安全边界，分类同时观察原提议内容是否合法而不输出其具体坐标或文本；无重试、未绕过权限或图像验证。在真实原 owner 软件夹具模拟模型响应前确切新帧改变，firstVisualContentChanged 且动作格式通过、0物理输入；另单幅度不合规时 firstVisualActionTrialMismatch 且画面当前、0物理输入，均为模拟，非本次真人原因。
+- 源码63/63、实际已安装99/99 原 A/C/目标/strict SSE/IPC/native owner 回归；轮包 SHA256 59c3c61e607df6fdc8e741e76370d62769da48a25b2b17589b2722ce7fea6a06，与前轮仅 direct_timing、first_decision、frame_lease、RECORD 变更，实装字节一致。下一轮先视觉 A（识别当前网页），再明确 C1，退出采集新类别才能针对性修复。
