@@ -13,8 +13,11 @@ COUNTS=("postAttempt","responseHeaders","exhausted","strictVerified")
 TRANSPORT_FAILURE_COUNTS=("http401","http402","http403","http404","http429","httpOther4xx","http5xx","httpOther",
     "networkTimeout","networkTransport","completeTransport","sseMalformed","sseMissingEnd","sseUnexpectedEnd",
     "sseChoiceRejected","sseProviderError","providerRetired","providerOther","consumerClosed","streamCancelled","streamOther")
+PARSER_FAILURE_COUNTS=("firstHeaderFormat","firstHeaderJSON","firstHeaderVersion","firstHeaderFields",
+    "firstHeaderTarget","firstHeaderRoute","firstHeaderBounds","firstParserProvider",
+    "firstHeaderOrBodyRejected","firstBodyRejected")
 FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
-    "firstDeadline","firstStopped","firstCancelled","firstAttemptException")
+    "firstDeadline","firstStopped","firstCancelled","firstAttemptException")+PARSER_FAILURE_COUNTS
 
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")

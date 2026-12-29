@@ -117,6 +117,12 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
     async def test_one_native_notch_then_independent_whole_task_verification(self):
         h,tx=self.transaction();_,r=await self.submit(h,tx)
         self.assertEqual(r["route"],"C");self.assertFalse(self.physical())
+        prompt=self.posts[-1]["messages"][0]["content"]
+        self.assertIn('"target":"new","relation":"new"',prompt)
+        self.assertIn("不要 Markdown",prompt)
+        self.assertNotIn("new|continue|revise",prompt)
+        self.assertNotIn('D:',prompt)
+        self.assertIn("X Y 用本次画面确定的整数坐标替换",prompt)
         await self.accept(h,tx,r);await self.finish()
         self.assertEqual([c["line"] for c in self.physical()],["scroll 240 90 0 120"])
         self.assertEqual(self.lanes,["first","verify"])
@@ -172,6 +178,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
         self.assertEqual(counts["http401"],1);self.assertEqual(counts["responseHeaders"],2)
         self.assertEqual(counts["firstParserRejected"],1)
+        self.assertEqual(counts["firstHeaderFormat"],1)
         self.assertEqual(counts["exhausted"],0)
         self.first_wire_override=None
         h,tx=self.transaction(3,final="synthetic ordinary question")
@@ -180,6 +187,27 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
         self.assertEqual(counts["strictVerified"],1);self.assertEqual(counts["exhausted"],1)
         self.assertEqual(self.lanes,["first"]*3);self.assertFalse(self.physical())
+
+    async def test_parser_stays_strict_and_distinguishes_bad_header_and_trailing_body(self):
+        valid=dict(v=2,route="C",target="new",relation="new",goal="synthetic goal",proposal=self.proposal)
+        variants=(
+            ("{invalid JSON}\n","firstHeaderJSON"),
+            (json.dumps({**valid,"v":1})+"\n","firstHeaderVersion"),
+            (json.dumps({**valid,"target":"t1"})+"\n","firstHeaderTarget"),
+            (json.dumps({**valid,"extra":True})+"\n","firstHeaderFields"),
+            (json.dumps(valid)+"\n"+ "forbidden follow-up prose","firstHeaderOrBodyRejected"),
+        )
+        for seq,(wire,expected) in enumerate(variants,1):
+            self.first_wire_override=wire
+            h,tx=self.transaction(seq);_,r=await self.submit(h,tx)
+            self.assertEqual(r["status"],"unknown")
+            self.assertFalse(self.physical())
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["firstParserRejected"],len(variants))
+        for _,expected in variants[:-1]:self.assertEqual(counts[expected],1)
+        self.assertEqual(counts.get("firstHeaderOrBodyRejected",0)+counts.get("firstBodyRejected",0),1)
+        self.assertEqual(counts["strictVerified"],0)
+        self.assertEqual(self.lanes,["first"]*len(variants))
 
     async def test_voice_and_keyboard_A_share_scope_without_native_input(self):
         for seq,source in enumerate(("voice","text"),1):

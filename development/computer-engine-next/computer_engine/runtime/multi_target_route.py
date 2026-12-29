@@ -213,6 +213,7 @@ class MultiTargetDecisionTurn:
         self._lock=threading.Lock();self._provider=self._timing=None
         self._header="";self._header_seen=False;self._alias=None
         self._finished=self._attempted=False;self._failure=None;self._proposal=None
+        self.diagnostic=None
     @property
     def binding(self):return self.envelope.request
     @property
@@ -232,22 +233,29 @@ class MultiTargetDecisionTurn:
         except (AttributeError,TypeError):return False
     def _normalize_header(self,raw):
         line=raw.removesuffix("\r")
+        self.diagnostic="firstHeaderFormat"
         if not line.startswith("{") or not line.endswith("}") or _size(raw)>MAX_HEADER_BYTES:
             raise ValueError("invalid v2 header")
+        self.diagnostic="firstHeaderJSON"
         obj=json.loads(line,object_pairs_hook=_pairs,parse_constant=_nonfinite)
+        self.diagnostic="firstHeaderVersion"
         if type(obj) is not dict or type(obj.get("v")) is not int or obj["v"]!=2:
             raise ValueError("wrong v2 version")
         route=obj.get("route")
+        self.diagnostic="firstHeaderFields"
         if route=="A":
             if set(obj)!={"v","route","disposition"}:raise ValueError("A has no execution target")
         elif route in ("C","D"):
             fields={"v","route","target","relation","goal"}|({"proposal"} if route=="C" else set())
             if set(obj)!=fields or type(obj["target"]) is not str:raise ValueError("exact target field")
+            self.diagnostic="firstHeaderTarget"
             target=self.envelope.target(obj.pop("target"))
             if target is None or type(obj["relation"]) is not str or (route,obj["relation"]) not in target.allowed:
                 raise ValueError("target relation not reserved")
             self._alias=target.alias
-        else:raise ValueError("unknown route")
+        else:
+            self.diagnostic="firstHeaderRoute"
+            raise ValueError("unknown route")
         obj["v"]=1
         return json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False)+"\n"
 
@@ -255,17 +263,21 @@ class MultiTargetDecisionTurn:
         with self._lock:
             if self._finished or self._failure:return ""
             try:
+                self.diagnostic="firstParserProvider"
                 _size(delta)
                 if not delta:return ""
                 if not self._live_provider(provider):raise ValueError("wrong provider stream")
                 if not self._header_seen:
                     prefix,sep,tail=delta.partition("\n");self._header+=prefix
+                    self.diagnostic="firstHeaderBounds"
                     if _size(self._header)>MAX_HEADER_BYTES:raise ValueError("header bound")
                     if not sep:return ""
                     delta=self._normalize_header(self._header)+tail
                     self._header="";self._header_seen=True
+                self.diagnostic="firstHeaderOrBodyRejected" if self._legacy.route_hint is None else "firstBodyRejected"
                 body=self._legacy.feed(provider,delta)
                 if self._legacy.failure:self._failure=self._legacy.failure;return ""
+                self.diagnostic=None
                 return body
             except (ValueError,TypeError,RecursionError,UnicodeError):
                 self._failure="invalid_v2_stream";self._header="";return ""
