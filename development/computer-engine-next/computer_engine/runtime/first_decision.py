@@ -29,7 +29,8 @@ from .multi_target_route import TargetSet,TargetProposal,MultiTargetDecisionTurn
 FIRST_VERBS = frozenset(("click", "double", "drag", "open", "scroll", "press", "type"))
 CONTEXT_BYTES = 4096
 AUTHORITY_POLL = 0.025
-KEYBOARD_SCROLL_ONCE = "keyboard-scroll-once"
+from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,
+    is_scroll_trial,scroll_trial_source_allowed)
 
 
 def trial_scroll_command(cmd):
@@ -118,7 +119,7 @@ def _proposal_check(decision, frame, space, verbs, *, c_trial=None):
     if not (len(parsed) == 1 and isinstance(parsed[0], Command)
             and parsed[0].verb in verbs and not parser.prose and not parser.buffer):
         return "firstVisualActionParse",None
-    if c_trial is not None and not (c_trial == KEYBOARD_SCROLL_ONCE
+    if c_trial is not None and not (is_scroll_trial(c_trial)
             and parsed[0].as_written == line and trial_scroll_command(parsed[0])):
         return "firstVisualActionTrialMismatch",None
     return None,parsed[0]
@@ -243,13 +244,13 @@ class FirstDecisionAttempt:
                     or any(route=="C" for t in target_set.targets for route,_ in t.allowed)
                         and (binding.frame_identity is None or not verbs)):
                 raise ValueError("exact v2 target set/context and native frame required")
-        if c_trial is not None and (c_trial != KEYBOARD_SCROLL_ONCE or target_set is None
+        if c_trial is not None and (not is_scroll_trial(c_trial) or target_set is None
                 or verbs not in (frozenset(), frozenset({"scroll"}))
-                or (verbs and binding.source != "text")):
-            raise ValueError("bounded keyboard scroll trial requires exact v2 scope")
+                or (verbs and not scroll_trial_source_allowed(c_trial,binding.source))):
+            raise ValueError("bounded scroll trial requires exact v2 source and scope")
         if prior_verified_scroll is not None and (
-                type(prior_verified_scroll) is not str or prior_verified_scroll not in ("up","down") or c_trial!=KEYBOARD_SCROLL_ONCE
-                or binding.source!="text" or not context_allowed or verbs!=frozenset({"scroll"})
+                type(prior_verified_scroll) is not str or prior_verified_scroll not in ("up","down") or not scroll_trial_source_allowed(c_trial,binding.source)
+                or not context_allowed or verbs!=frozenset({"scroll"})
                 or target_set is None or len(target_set.targets)!=1
                 or target_set.targets[0].alias!="new" or target_set.targets[0].allowed!=frozenset({("C","new")})):
             raise ValueError("bounded previous verified scroll fact requires exact C1 target")
@@ -299,7 +300,7 @@ class FirstDecisionAttempt:
             "电脑操作请求需要澄清授权，不准猜测或改为 D 执行电脑。"
         )
         if f is None:self._prompt=no_frame_first_prompt(version=1 if target_set is None else 2)
-        if c_trial == KEYBOARD_SCROLL_ONCE:
+        if is_scroll_trial(c_trial):
             if verbs:
                 # The trial reserves exactly one new C target, not the general
                 # multi-task D/revise/continue contract. Give the model a precise
@@ -387,12 +388,13 @@ class FirstDecisionAttempt:
         if self._spent:
             return FirstDecisionResult("not_admitted")
         self._spent = True
-        allow_c_object_end=(self._c_trial==KEYBOARD_SCROLL_ONCE and self.verbs==frozenset({"scroll"})
+        allow_c_object_end=(scroll_trial_source_allowed(self._c_trial,self.binding.source) and self.verbs==frozenset({"scroll"})
             and self.target_set is not None and len(self.target_set.targets)==1
             and self.target_set.targets[0].alias=="new"
             and self.target_set.targets[0].allowed==frozenset({("C","new")}))
         turn = DecisionTurn(self.binding) if self.target_set is None else MultiTargetDecisionTurn(
-            self.target_set,allow_c_object_end=allow_c_object_end)
+            self.target_set,allow_c_object_end=allow_c_object_end,
+            scroll_trial=self._c_trial if allow_c_object_end else None)
         started = keep = False
         iterator = pending = stop_wait = original = None
         try:

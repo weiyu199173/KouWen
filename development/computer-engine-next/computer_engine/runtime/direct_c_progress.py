@@ -91,8 +91,9 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                 # verified outcome. Store only a bounded direction fact for
                 # understanding the person's next explicit request, never a
                 # reusable coordinate, command or permission.
-                from .first_decision import KEYBOARD_SCROLL_ONCE,trial_scroll_command
-                if (getattr(getattr(rt,"selection",None),"c_trial",None)==KEYBOARD_SCROLL_ONCE and len(actions)==1
+                from .first_decision import trial_scroll_command
+                from .scroll_trial import scroll_trial_source_allowed
+                if (scroll_trial_source_allowed(getattr(getattr(rt,"selection",None),"c_trial",None),b.source) and len(actions)==1
                         and trial_scroll_command(seed.command) and rt.scope_epoch==header["authority_epoch"]
                         and rt.scope_key==scope_key and transfer._state=="released"):
                     rt.c1_verified_scroll=(rt.scope_epoch,rt.scope_key,proof.identity.epoch,

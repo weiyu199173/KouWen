@@ -18,6 +18,7 @@ from computer_engine.runtime.verified_readback import COMMAND_CLOCK_CAPABILITY,C
 
 class C1Trial(unittest.IsolatedAsyncioTestCase):
     fixture_witness_signature="f"*64
+    fixture_trial=KEYBOARD_SCROLL_ONCE
     header=fixture.DirectBootstrap.header
     event=fixture.DirectBootstrap.event
     send=fixture.DirectBootstrap.send
@@ -26,7 +27,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         create=ComputerSession.create
         async def actual_create(owner,data):
             self.initial_ring=owner.ring
-            with patch.dict(os.environ,{TRIAL_SLOT:KEYBOARD_SCROLL_ONCE}):
+            with patch.dict(os.environ,{TRIAL_SLOT:self.fixture_trial}):
                 return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),COMMAND_CLOCK_CAPABILITY]))
         def jpeg_value(value):
             return value if type(value) is bytes else jpeg(value)

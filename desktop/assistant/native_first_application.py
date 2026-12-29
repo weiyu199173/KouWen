@@ -16,7 +16,7 @@ from .official_desktop_link import OfficialDesktopLink
 from .official_desktop_speech import OfficialListeningAsrAccess
 from .persistent_interaction_consent import InteractionReceiver,InteractionScope,NativeInteractionConsent
 from .official_first_dsh import OfficialFirstDshOwner
-from .native_c_trial import valid_c_trial,direct_input_matches
+from .native_c_trial import valid_c_trial,direct_input_matches,c_trial_source_allowed
 from computer_engine.runtime.c_scheduler import NativeCTaskRef
 from computer_engine.runtime.native_control import NativePipeOwner
 
@@ -290,10 +290,10 @@ class NativeFirstApplication:
         from computer_engine.runtime.multi_target_route import ExecutionTarget,MAX_TARGETS
         h=self.host;fresh=set();targets=[];priors=[]
         if cap.c_trial is not None:
-            # Independent C1: only a fresh typed candidate, never voice,
-            # continuation/revision, or a second outstanding C. A remains
-            # available even while the exact previous C effect is unknown.
-            if (admission.source=="text" and h._dsh_task is None
+            # Exact reviewed C1 input sources only; no continuation,
+            # revision, D or second outstanding C. Old keyboard-only
+            # trial never widens to voice. A remains available.
+            if (c_trial_source_allowed(cap.c_trial,admission.source) and h._dsh_task is None
                     and self._trial_fresh_c_permitted(c_prior,admission.request_id)):
                 fresh.add(("C","new"))
         elif scope.input!="none" and cap.inline_image:
@@ -461,9 +461,10 @@ class NativeFirstApplication:
         if r=="C" and (reserved["frame_hash"] is None or p.scope.input=="none"
                 or not p.capability.inline_image):return False
         if p.capability.c_trial is not None and r!="A":
-            if (r,rel)!=("C","new") or ticket.input.source!="text" or ticket.binding.source!="text" or (
-                    p.targets is None or h._dsh_task is not None
-                    or not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id)):return False
+            if ((r,rel)!=("C","new") or not c_trial_source_allowed(p.capability.c_trial,ticket.input.source)
+                    or ticket.binding.source!=ticket.input.source or ticket.scope.c_trial!=p.capability.c_trial
+                    or (p.targets is None or h._dsh_task is not None
+                    or not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id))):return False
         selected=None;d_prior=p.d_prior
         if p.targets is not None:
             if r=="A":

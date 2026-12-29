@@ -96,14 +96,22 @@ class Test(unittest.IsolatedAsyncioTestCase):
                     await OwnerGeneration._terminate_owned(gen.brain,timeout=2.)
                     await gen._stdout_task
     async def test_exact_private_trial_to_brain_only_and_invalid_mode_before_spawn(self):
+        from computer_engine.runtime.scroll_trial import KEYBOARD_SCROLL_ONCE
+        await self._exact_private_trial_to_brain(KEYBOARD_SCROLL_ONCE)
+
+    async def test_new_voice_keyboard_trial_to_brain_only_and_invalid_mode_before_spawn(self):
+        from computer_engine.runtime.scroll_trial import VOICE_KEYBOARD_SCROLL_ONCE
+        await self._exact_private_trial_to_brain(VOICE_KEYBOARD_SCROLL_ONCE)
+
+    async def _exact_private_trial_to_brain(self,trial):
         from types import SimpleNamespace
-        from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection,KEYBOARD_SCROLL_ONCE,TRIAL_SLOT
+        from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection,TRIAL_SLOT
         from computer_engine.runtime.direct_first_provider import DirectFirstReceiver,KEY_SLOT,NAME
         from computer_engine.runtime.native_owner_process import NativeOwnerProcess
         if sys.platform!="linux":self.skipTest("Linux native environment fixture")
         config=self.inputs();clock="linux-monotonic:"+"a"*64
         with patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=clock):
-            selection=DirectOwnerSelection(7,clock,c_trial=KEYBOARD_SCROLL_ONCE)
+            selection=DirectOwnerSelection(7,clock,c_trial=trial)
             with self.assertRaises(ValueError):DirectOwnerSelection(7,clock,c_trial="any-input")
         receiver=DirectFirstReceiver()
         review={"receiver":{"provider":receiver.provider,"provider_name":receiver.provider_name,
@@ -127,7 +135,7 @@ class Test(unittest.IsolatedAsyncioTestCase):
         with patch("asyncio.create_subprocess_exec",new=spawn),patch.object(NativeOwnerProcess,"launch",return_value=SimpleNamespace(owner=SimpleNamespace(),process=None)) as launch:
             gen=await OwnerGeneration.launch(**config)
             try:
-                self.assertEqual(calls[0][TRIAL_SLOT],KEYBOARD_SCROLL_ONCE)
+                self.assertEqual(calls[0][TRIAL_SLOT],trial)
                 self.assertNotIn(TRIAL_SLOT,launch.call_args.kwargs["owner_env"])
                 self.assertNotIn(KEY_SLOT,launch.call_args.kwargs["owner_env"])
             finally:

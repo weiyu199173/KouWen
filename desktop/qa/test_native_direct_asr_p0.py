@@ -754,6 +754,94 @@ class StandaloneC1Integration(unittest.TestCase):
         self.assertEqual(len(self.processes),1)
 
 
+class StandaloneVoiceC1Integration(unittest.TestCase):
+    """Real Host + sealed synthetic audio + exact new native review/IPC."""
+    from desktop.assistant.native_c_trial import C_TRIAL_VOICE_KEYBOARD_SCROLL as c_trial
+    capture_with_driver=True
+    setUp=StandaloneIntegration.setUp
+    eventually=StandaloneIntegration.eventually
+    native_send=StandaloneIntegration.native_send
+    editor_send=StandaloneIntegration.editor_send
+    answered=StandaloneIntegration.answered
+    guide_review=StandaloneIntegration.guide_review
+
+    def test_new_voice_scope_does_not_inherit_old_keyboard_and_exact_voice_pending_stop(self):
+        from desktop.assistant.native_c_trial import C_TRIAL_KEYBOARD_SCROLL
+        from desktop.qa.native_startup_guide import Display,_NativeGuideReview
+        from desktop.voice.test_continuous import Driver,wait
+        from desktop.assistant.ordinary_audio_consent import activated_listening_direct
+        d=Display(2,"Synthetic selected display",1440,900,1.,"c"*64)
+        old=_NativeGuideReview(SimpleNamespace(profile=self.h.assistant.path,audio_transport="direct",
+                                               c_trial=C_TRIAL_KEYBOARD_SCROLL),d)
+        self.assertTrue(old.commit(d,confirmed=True))
+        new=self.launcher.selected()
+        self.assertEqual(old.scope.input,new.input);self.assertNotEqual(old.scope,new)
+        self.assertFalse(self.consent.store.matches(self.consent.store.observe(),new))
+        with patch("desktop.assistant.persistent_interaction_consent._present_current_native_review",return_value=False):
+            self.editor_send("旧键盘授权不能继承",False)
+        self.assertEqual(self.processes,[])
+        self.assertTrue(self.consent.store.matches(self.consent.store.observe(),old.scope))
+        self.guide_review()
+        self.assertFalse(self.consent.store.matches(self.consent.store.observe(),old.scope))
+        self.assertTrue(self.consent.store.matches(self.consent.store.observe(),new))
+        driver=Driver(self,ordered=True)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value="语音，请向下滚动一次"):
+            self.native_send("键盘，请向下滚动一次")
+            self.eventually(lambda:self.answered("键盘，请向下滚动一次"))
+            app=self.h._native_first_application;writer=self.processes[0].writer
+            typed=list(writer.headers.values())[-1]
+            self.assertEqual(typed["source"],"text")
+            self.assertEqual([(t["alias"],t["allowed"]) for t in typed["targets"]],[("new",[["C","new"]])])
+            self.assertIsNone(self.h._listening_fixture) # keyboard never opens mic
+            self.assertTrue(self.consent.enable(self.owner))
+            source=self.h._listening_fixture._source
+            self.assertIs(self.h._native_first_application,app)
+            self.assertEqual(self.consent._active.scope,new)
+            with self.assertRaises(ValueError):
+                activated_listening_direct(self.owner,self.consent._active,c_trial=C_TRIAL_KEYBOARD_SCROLL)
+            self.assertTrue(wait(lambda:source._scope is not None))
+            for _ in range(34):driver.push(driver.frame(0))
+            self.assertTrue(wait(lambda:source.diagnostic_view()["quietGatePasses"]==1))
+            writer.hold=True
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:writer.pending is not None)
+            voice=list(writer.headers.values())[-1]
+            self.assertEqual(voice["source"],"voice")
+            self.assertEqual([(t["alias"],t["allowed"]) for t in voice["targets"]],[("new",[["C","new"]])])
+            self.assertEqual(voice["direct_grant"]["input"],"selected-display")
+            self.assertIsNone(voice["direct_grant"]["dsh_configuration"])
+            self.native_send("待判别期间的普通问答")
+            actions=self.h.native_first_user_actions()
+            with self.h.lock:
+                active=app.ingress._active_turn
+                queued=next(t for t in app.ingress._turns.values() if t is not active)
+                self.assertEqual(active.ticket.binding.source,"voice")
+                self.assertEqual(active.ticket.input.source,"voice")
+                self.assertEqual(queued.ticket.selection.allowed,frozenset({("A",None)}))
+                choices=actions["stop_choices"]()
+                self.assertEqual([(c.route,c.task_id,c.revision) for c in choices],
+                                 [("P",active.ticket.binding.task_id,active.ticket.binding.revision)])
+                for r,rel in (("C","continue"),("C","revise"),("D","new")):
+                    self.assertFalse(app.authorize(active.ticket,dict(route=r,relation=rel,target_alias="new"),active.reserved))
+                # Genuine authenticated current reservation only. This is
+                # Host approval of the exact voice C/new proposal, not a
+                # claimed native result or physical action in the fixture.
+                self.assertTrue(app.authorize(active.ticket,dict(route="C",relation="new",target_alias="new"),active.reserved))
+                self.assertEqual(app._c_trial_claim,active.ticket.binding.request_id)
+                self.assertFalse(app._trial_fresh_c_permitted(None,"other"))
+                writer.hold=False
+                self.assertEqual(actions["stop_choice"](choices[0]),"pending_requested")
+                self.assertTrue(active.veto.is_set());self.assertFalse(queued.veto.is_set())
+                self.assertFalse(actions["stop_choice"](choices[0]))
+            self.eventually(lambda:self.answered("待判别期间的普通问答"))
+            self.assertTrue(self.h.snapshot(native=True)["voice"]["active"])
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(source.join(2))
+            self.assertEqual(len(self.processes),1)
+            self.assertFalse(self.processes[0].stopped)
+            self.assertTrue(self.consent.revoke(self.owner))
+            self.eventually(lambda:self.processes[0].stopped)
+
+
 class StandaloneEntry(unittest.TestCase):
     def test_trusted_main_without_dsh_never_spawns_or_pairs(self):
         root=Path(self.enterContext(tempfile.TemporaryDirectory()))

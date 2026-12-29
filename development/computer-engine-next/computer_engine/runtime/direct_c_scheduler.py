@@ -13,7 +13,8 @@ from freefall.commands import Command
 from freefall.server.dispatch import SessionBrain, WireGate, WireSink
 from freefall.decide.structured import StructuredDecider
 from .c_scheduler import CDispatchReceipt, CExecutionBarrier, NativeCTaskRef
-from .first_decision import FirstDecisionResult,KEYBOARD_SCROLL_ONCE,trial_scroll_command,_proposal_valid
+from .first_decision import FirstDecisionResult,trial_scroll_command,_proposal_valid
+from .scroll_trial import is_scroll_trial,scroll_trial_source_allowed
 from .first_decision_ipc import FIELDS, digest, text_hash, valid_header, valid_direct_grant, valid_direct_accept
 from .native_frame_factory import NativeFrameFactory, native_factory
 from .unified_route import Binding, ClaimedDecision
@@ -55,10 +56,10 @@ class DirectCScheduler:
                     or f.latest is None or f.latest.epoch!=b.frame_identity.epoch
                     or f.latest.mapping.display_ref!=str(o.display) or o.display not in o.displays):
                 return frozenset()
-            if permit.runtime.selection.c_trial==KEYBOARD_SCROLL_ONCE:
+            if is_scroll_trial(permit.runtime.selection.c_trial):
                 from .verified_readback import native_clock_required
                 receipt=f.receipt_for(f.latest_frame)
-                if (permit.header["source"]!="text" or permit.header["v"]!=2
+                if (not scroll_trial_source_allowed(permit.runtime.selection.c_trial,permit.header["source"]) or permit.header["v"]!=2
                         or {tuple(r) for r in g["allowed"]}!={("A",None),("C","new")}
                         or "prior_c" in g or receipt is None or receipt.source_kind!="x11_sync"
                         or receipt.target_signature!=g.get("target_signature") or not native_clock_required(o)):
@@ -121,13 +122,13 @@ class DirectCScheduler:
             # Drive, not a window-limited session. Never widen the latter.
             if g["screen"]!="selected-display" or g["input"]!="selected-display":
                 return reject("original selected-display input scope required")
-            single_scroll=permit.runtime.selection.c_trial==KEYBOARD_SCROLL_ONCE
-            if single_scroll and (h["v"]!=2 or h["source"]!="text" or d.relation!="new"
+            single_scroll=is_scroll_trial(permit.runtime.selection.c_trial)
+            if single_scroll and (h["v"]!=2 or not scroll_trial_source_allowed(permit.runtime.selection.c_trial,h["source"]) or d.relation!="new"
                     or result.target_proposal.alias!="new" or "prior_c" in g
                     or result.verbs!=frozenset({"scroll"})
                     or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
-                                           c_trial=KEYBOARD_SCROLL_ONCE)):
-                return reject("bounded trial admits only one original keyboard scroll")
+                                           c_trial=permit.runtime.selection.c_trial)):
+                return reject("bounded trial admits only one original authorized scroll")
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")

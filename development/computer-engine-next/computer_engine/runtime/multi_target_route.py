@@ -207,10 +207,14 @@ class MultiTargetDecisionTurn:
     content to the original strict parser. No additional model call, no
     post-output Binding substitution, no fallback to an unbound target.
     """
-    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False):
-        if type(envelope) is not TargetSet or type(allow_c_object_end) is not bool:
+    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None):
+        from .scroll_trial import is_scroll_trial,scroll_trial_source_allowed
+        if (type(envelope) is not TargetSet or type(allow_c_object_end) is not bool
+                or scroll_trial is not None and (not allow_c_object_end or not is_scroll_trial(scroll_trial))):
             raise ValueError("authenticated v2 envelope required")
-        if allow_c_object_end and (envelope.request.source!="text" or envelope.request.frame_identity is None
+        source_allowed=(envelope.request.source=="text" if scroll_trial is None
+                        else scroll_trial_source_allowed(scroll_trial,envelope.request.source))
+        if allow_c_object_end and (not source_allowed or envelope.request.frame_identity is None
                 or len(envelope.targets)!=1 or envelope.targets[0].alias!="new"
                 or envelope.targets[0].allowed!=frozenset({("C","new")})):
             raise ValueError("single exact new computer target required")

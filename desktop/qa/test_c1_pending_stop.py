@@ -55,6 +55,25 @@ class PendingC1StopTests(unittest.TestCase):
         self.app.stop_task.assert_not_called()
         self.ingress.loop.call_soon_threadsafe.assert_called_once()
 
+    def test_new_voice_trial_pending_stop_stays_exact_source_scope_and_task(self):
+        from desktop.assistant.native_c_trial import C_TRIAL_VOICE_KEYBOARD_SCROLL
+        trial=C_TRIAL_VOICE_KEYBOARD_SCROLL
+        voice=self.turn("new-voice",source="voice",trial=trial)
+        text=self.turn("new-text",trial=trial)
+        old=self.turn("old-voice",source="voice")
+        mismatch=self.turn("source-mismatch",source="voice",trial=trial)
+        mismatch.ticket.binding.source="text"
+        scope_mismatch=self.turn("scope-mismatch",source="voice",trial=trial)
+        scope_mismatch.ticket.scope.c_trial="keyboard-scroll-once"
+        known_a=self.turn("new-known-a",source="voice",trial=trial,route="A")
+        choices=self.host._native_stop_choices(self.owner)
+        self.assertEqual([(c.route,c.task_id,c.revision) for c in choices],
+                         [("P","new-voice",1),("P","new-text",1)])
+        self.assertEqual(self.host._native_stop_choice(self.owner,choices[0]),"pending_requested")
+        self.assertTrue(voice.veto.is_set())
+        for t in (text,old,mismatch,scope_mismatch,known_a):self.assertFalse(t.veto.is_set())
+        self.assertFalse(self.host._native_stop_choice(self.owner,choices[0]))
+        self.app.stop_task.assert_not_called()
     def test_pending_choice_only_transitions_to_exact_real_c(self):
         turn=self.turn("candidate")
         choice=self.host._native_stop_choices(self.owner)[0]

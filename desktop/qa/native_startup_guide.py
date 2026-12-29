@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 from desktop.assistant import quick_appearance
-from desktop.assistant.native_c_trial import C_TRIAL_KEYBOARD_SCROLL,valid_c_trial,direct_input_matches
+from desktop.assistant.native_c_trial import C_TRIAL_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIALS,valid_c_trial,direct_input_matches
 from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
 from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,round_native_surface
 
@@ -248,7 +248,10 @@ def guide_scope_text(scope):
     else:
         lines.append("仅键盘诊断：禁用麦克风与 ASR。请先正常退出已打开的 DSH。")
     lines.append("显示器："+str(scope.target_label))
-    if scope.c_trial==C_TRIAL_KEYBOARD_SCROLL and scope.input=="selected-display":
+    if scope.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL and scope.input=="selected-display":
+        lines.extend(("C1 键盘与语音单步联调为新授权，旧键盘专用授权不继承。主动发送的键盘文字或完整语音终稿均可发起新任务；模型只可在所选显示器上执行一次滚动，随后核验真实效果。",
+                      "不允许点击、键入、连续操作、旧任务改口执行或委托 DSH。未知结果不重试。完整电脑操作需重新确认；系统权限、停止和撤销始终有效。请清理敏感画面；服务可能计费。"))
+    elif scope.c_trial==C_TRIAL_KEYBOARD_SCROLL and scope.input=="selected-display":
         lines.extend(("C1 专用授权，完整电脑操作需重新确认。本轮仅允许键盘发起新任务；模型可在所选显示器上执行一次滚动，随后核验真实效果。不允许点击、键入、连续操作或语音操作电脑。",
                       "不允许委托 DSH。未知结果不重试。系统权限、停止和撤销始终有效。请清理敏感画面；服务可能计费。"))
     elif scope.input=="none":
@@ -662,7 +665,9 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     add(permission,label("准备启动","title"))
     text(permission,"选择显示器","键盘与语音并行可用，不需要切换模式。" if installed.audio_transport=="direct" else "键盘诊断入口。")
     selected=combo([]);add(permission,selected)
-    add(permission,label("本轮 · 问答与键盘单步滚动联调" if installed.c_trial is not None else "本轮 · 问答","section-title"))
+    trial_title=("本轮 · 问答与键盘、语音单步滚动联调" if installed.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL
+                 else "本轮 · 问答与键盘单步滚动联调" if installed.c_trial==C_TRIAL_KEYBOARD_SCROLL else "本轮 · 问答")
+    add(permission,label(trial_title,"section-title"))
     scope_lines=label("先完成环境检测并选择显示器。","secondary",True)
     scope_lines.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);add(permission,scope_lines)
     consent=Gtk.CheckButton(label="同意上述接收方、用途和选定显示器，直至我撤销");add(permission,consent)
@@ -954,7 +959,7 @@ def main():
     p.add_argument("--appimage",type=Path,help="可选 DSH 安装检测；仅旧键盘诊断入口必须提供");p.add_argument("--port",type=int,default=18765)
     p.add_argument("--design-preview",action="store_true",help="只查看同一向导的设计，不启动或修改设置")
     p.add_argument("--native-keyboard-only",action="store_true",help="仅供键盘故障诊断，不开麦；正常默认入口同时支持键盘和语音")
-    p.add_argument("--native-c-trial",choices=(C_TRIAL_KEYBOARD_SCROLL,),help="仅 C1 实际联调；须明确审核新增单屏单步滚动权限")
+    p.add_argument("--native-c-trial",choices=C_TRIALS,help="仅 C1 实际联调；须明确审核所选键盘或键盘与语音单屏单步滚动范围")
     a=p.parse_args()
     try:
         installed=Installed(a.runtime_root,a.native_root,a.appimage,a.port,

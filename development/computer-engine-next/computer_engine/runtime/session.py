@@ -20,7 +20,8 @@ class ComputerSession(TargetedStopMixin,Session):
         self._direct_no_screen=False
         self.voice_input=VoiceRuntime(self,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=cut_off_open)
     async def create(self,data):
-        from .direct_owner_bootstrap import selection_from_environment,configure_direct_owner,DirectOwnerBootstrap,KEYBOARD_SCROLL_ONCE
+        from .direct_owner_bootstrap import selection_from_environment,configure_direct_owner,DirectOwnerBootstrap
+        from .scroll_trial import is_scroll_trial
         selection=selection_from_environment()
         if selection is not None:
             if self.owner is not True or self.local or self.ws is None:
@@ -28,7 +29,7 @@ class ComputerSession(TargetedStopMixin,Session):
             configure_direct_owner(self.cfg,selection)
             self._direct_selection=selection
             caps=data.get("capabilities")
-            if selection.c_trial==KEYBOARD_SCROLL_ONCE:
+            if is_scroll_trial(selection.c_trial):
                 from .native_frame_factory import CAPABILITY,DISPLAY_WITNESS_CAPABILITY
                 from .verified_readback import COMMAND_CLOCK_CAPABILITY
                 if (data.get("platform")=="linux" and data.get("mode")=="drive"

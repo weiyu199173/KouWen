@@ -293,6 +293,77 @@ class GuideTests(unittest.TestCase):
                      patch("desktop.qa.native_official_companion_text.main") as companion,redirect_stderr(StringIO()):
                     self.assertEqual(native_direct_entry.main(),2)
                     companion.assert_not_called();metadata.assert_not_called()
+    def test_voice_c1_distinct_exact_scope_review_and_cli(self):
+        import hashlib
+        from dataclasses import replace
+        from desktop.assistant.session import Assistant
+        from desktop.assistant.native_c_trial import (C_TRIAL_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_SCROLL,
+                                                     c_trial_source_allowed)
+        from desktop.assistant.persistent_interaction_consent import (InteractionScope,InteractionScopeStore,
+                                                                     native_interaction_review_text)
+        from desktop.qa.native_startup_guide import _NativeGuideReview
+        from desktop.qa import native_direct_entry
+        from computer_engine.runtime.x11_display_preflight import X11DisplayChoice
+        for source in ("text","voice","renderer",None,True):
+            self.assertEqual(c_trial_source_allowed(C_TRIAL_KEYBOARD_SCROLL,source),source=="text")
+            self.assertEqual(c_trial_source_allowed(C_TRIAL_VOICE_KEYBOARD_SCROLL,source),source in ("text","voice"))
+            self.assertFalse(c_trial_source_allowed(None,source))
+            self.assertFalse(c_trial_source_allowed("unknown-trial",source))
+        with TemporaryDirectory() as temp:
+            root=Path(temp);native=root/"native";(native/"venv/bin").mkdir(parents=True)
+            old=Installed(root,native,None,c_trial=C_TRIAL_KEYBOARD_SCROLL)
+            new=replace(old,c_trial=C_TRIAL_VOICE_KEYBOARD_SCROLL)
+            app=Assistant(old.profile);store=InteractionScopeStore(app)
+            new.python.write_bytes(b"synthetic python")
+            new.owner.parent.mkdir(parents=True);new.owner.write_bytes(b"synthetic owner")
+            (native/"native-x11-verified.sha256").write_text(hashlib.sha256(new.owner.read_bytes()).hexdigest())
+            (root/"engine-home").mkdir(mode=0o700)
+            d=display_choices(json.dumps([self.row()]))[0]
+            first=_NativeGuideReview(old,d);self.assertTrue(first.commit(d,confirmed=True))
+            old_canonical=first.scope.canonical();old_revision=store.observe().row.revision
+            review=_NativeGuideReview(new,d)
+            self.assertEqual(json.loads(old_canonical)["schema"],5)
+            self.assertEqual(json.loads(review.scope.canonical())["schema"],6)
+            self.assertEqual(first.scope.input,review.scope.input)
+            self.assertEqual(first.scope.audio_receiver,review.scope.audio_receiver)
+            self.assertEqual(first.scope.model_receiver,review.scope.model_receiver)
+            self.assertIsNone(review.scope.dsh_receiver)
+            self.assertNotEqual(first.scope,review.scope)
+            self.assertEqual(InteractionScope.parse(old_canonical),first.scope)
+            self.assertEqual(InteractionScope.parse(review.scope.canonical()),review.scope)
+            for scope,change in ((first.scope,{"schema":6}),(review.scope,{"schema":5}),
+                        (first.scope,{"c_trial":C_TRIAL_VOICE_KEYBOARD_SCROLL}),
+                        (review.scope,{"c_trial":C_TRIAL_KEYBOARD_SCROLL})):
+                obj=json.loads(scope.canonical());obj.update(change)
+                with self.subTest(change=change),self.assertRaises(ValueError):
+                    InteractionScope.parse(json.dumps(obj,sort_keys=True,separators=(",",":")))
+            self.assertFalse(store.matches(store.observe(),review.scope))
+            self.assertFalse(review.commit(d,confirmed=False))
+            self.assertTrue(store.matches(store.observe(),first.scope))
+            self.assertEqual(store.observe().row.revision,old_revision)
+            for text in (guide_scope_text(review.scope),native_interaction_review_text(review.scope)):
+                for term in ("语音终稿","新任务","一次","完整电脑操作","DSH","停止"):
+                    # Native review describes the new task as 新电脑任务.
+                    self.assertIn(term,text.replace("新电脑任务","新任务"))
+            review=_NativeGuideReview(new,d)
+            self.assertTrue(review.commit(d,confirmed=True))
+            self.assertTrue(store.matches(store.observe(),review.scope))
+            self.assertFalse(store.matches(store.observe(),first.scope))
+            self.assertGreater(store.observe().row.revision,old_revision)
+            self.assertEqual(first.scope.canonical(),old_canonical)
+            cmd=new.command(d,consent=True,timings=False)
+            self.assertNotIn("--native-view-only",cmd)
+            self.assertEqual(cmd[cmd.index("--native-c-trial")+1],C_TRIAL_VOICE_KEYBOARD_SCROLL)
+            self.assertIn("--native-disable-d",cmd)
+            choice=X11DisplayChoice(d.id,d.width,d.height,d.scale,(0,0),d.label,d.signature)
+            with patch.object(sys,"argv",["guide-child",*cmd[4:]]),patch.dict(os.environ,{"DISPLAY":":99","XDG_SESSION_TYPE":"x11"},clear=True), \
+                 patch("computer_engine.runtime.x11_display_preflight.preflight_x11_displays",new_callable=AsyncMock,return_value=(choice,)), \
+                 patch("desktop.qa.native_official_companion_text.main",return_value=0) as companion:
+                self.assertEqual(native_direct_entry.main(),0)
+                cfg=companion.call_args.kwargs["native_x11_selection"]
+                self.assertEqual(cfg.c_trial,C_TRIAL_VOICE_KEYBOARD_SCROLL)
+                self.assertEqual(cfg.input,"selected-display");self.assertTrue(cfg.audio_enabled)
+                self.assertFalse(cfg.dsh_enabled);self.assertEqual(cfg.target_signature,d.signature)
     def test_invalid_api_key_is_refused(self):
         for key in ("","x","sk-test\nsecret","sk-test secret",None,"超长密钥测试"):
             self.assertFalse(valid_key(key))

@@ -10,7 +10,8 @@ from dataclasses import dataclass
 import asyncio,json,os,time
 from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
     describe_direct_first,reserve_direct_first)
-from .first_decision import FIRST_VERBS,FirstDecisionAttempt,KEYBOARD_SCROLL_ONCE
+from .first_decision import FIRST_VERBS,FirstDecisionAttempt
+from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,is_scroll_trial,scroll_trial_source_allowed)
 from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
@@ -33,7 +34,7 @@ class DirectOwnerSelection:
         if (type(self.generation) is not int or not 0<self.generation<2**63
                 or not self.clock_ref or self.clock_ref!=local_clock_ref() or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384):
             raise ValueError("actual direct owner clock and generation required")
-        if self.c_trial is not None and self.c_trial != KEYBOARD_SCROLL_ONCE:
+        if self.c_trial is not None and not is_scroll_trial(self.c_trial):
             raise ValueError("unsupported direct C trial")
 
 def selection_from_environment():
@@ -100,7 +101,7 @@ class DirectPermit:
             return False
         if [accept["route"],accept["relation"]] not in self.grant["allowed"]:return False
         self.accepted=dict(accept);self.phase="accepted"
-        if self.runtime.selection.c_trial==KEYBOARD_SCROLL_ONCE and accept["route"]=="C":
+        if is_scroll_trial(self.runtime.selection.c_trial) and accept["route"]=="C":
             self.runtime.c1_verified_scroll=None
         return True
     def bind_transfer(self,header,reserved,ref,job):
@@ -251,10 +252,10 @@ class DirectOwnerBootstrap:
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
-        if self.selection.c_trial == KEYBOARD_SCROLL_ONCE:
+        if is_scroll_trial(self.selection.c_trial):
             grants={tuple(row) for row in g["allowed"]}
             permitted={("A",None)}
-            if header["source"]=="text":permitted.add(("C","new"))
+            if scroll_trial_source_allowed(self.selection.c_trial,header["source"]):permitted.add(("C","new"))
             if (not multi or g["screen"]!="selected-display" or g["input"]!="selected-display"
                     or not g.get("target_signature") or g["dsh_configuration"] is not None
                     or "prior_c" in g or not {("A",None)}<=grants<=permitted
@@ -285,7 +286,7 @@ class DirectOwnerBootstrap:
             if frame is None:return None
             receipt=f.receipt_for(f.latest_frame)
             if receipt is None or receipt.target_signature!=g.get("target_signature"):return None
-            if self.selection.c_trial==KEYBOARD_SCROLL_ONCE:
+            if is_scroll_trial(self.selection.c_trial):
                 from .verified_readback import native_clock_required
                 if (receipt.source_kind!="x11_sync" or not native_clock_required(self.owner)
                         or self.owner.platform!="linux" or self.owner.mode!="drive"
@@ -307,8 +308,8 @@ class DirectOwnerBootstrap:
                 if frame is not None:
                     f=native_factory(self.owner)
                     p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS,
-                        allow_scroll_target=(self.selection.c_trial==KEYBOARD_SCROLL_ONCE and multi
-                            and header["source"]=="text" and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}))
+                        allow_scroll_target=(is_scroll_trial(self.selection.c_trial) and multi
+                            and scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}))
                     if p.lease is None:raise ValueError("actual current native frame lease unavailable")
                 verbs=frozenset()
                 if any(row[0]=="C" for row in g["allowed"]):
@@ -320,7 +321,7 @@ class DirectOwnerBootstrap:
                         and max_tokens==cap and space==NORM1000 and actual_verbs==verbs and p.request_current())
                 prior_scroll=None
                 fact=self.c1_verified_scroll
-                if (self.selection.c_trial==KEYBOARD_SCROLL_ONCE and verbs==frozenset({"scroll"})
+                if (scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and verbs==frozenset({"scroll"})
                         and header["context_allowed"] is True and b.frame_identity is not None
                         and fact is not None and fact[:3]==(self.scope_epoch,self.scope_key,b.frame_identity.epoch)):
                     prior_scroll=fact[3]

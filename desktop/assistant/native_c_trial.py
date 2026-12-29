@@ -5,10 +5,19 @@ native Gate, OS permissions, and the original engine action budget are
 independently required before physical input.
 """
 C_TRIAL_KEYBOARD_SCROLL="keyboard-scroll-once"
+C_TRIAL_VOICE_KEYBOARD_SCROLL="voice-keyboard-scroll-once"
+C_TRIALS=(C_TRIAL_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_SCROLL)
 
 
 def valid_c_trial(value):
-    return value is None or type(value) is str and value==C_TRIAL_KEYBOARD_SCROLL
+    return value is None or type(value) is str and value in C_TRIALS
+
+
+def c_trial_source_allowed(trial,source):
+    """The exact installed trial, not content-based routing or a new grant."""
+    if type(trial) is not str or type(source) is not str:return False
+    return (trial==C_TRIAL_KEYBOARD_SCROLL and source=="text"
+            or trial==C_TRIAL_VOICE_KEYBOARD_SCROLL and source in ("text","voice"))
 
 
 def direct_input_matches(c_trial,screen,input_range,target_signature,target_label):

@@ -431,20 +431,21 @@ class CompanionHost(Host):
         return True # native local preparation scheduled; not a model result
 
     def _pending_c1_stop_binding(self,app,turn,*,verify):
-        # A limited C1 keyboard request can still be pending BEFORE its
+        # A limited C1 reviewed input can still be pending BEFORE its
         # first model route/claim. Expose only the exact private fresh
         # binding, never treat it as an accepted C or stop other A turns.
+        from desktop.assistant.native_c_trial import c_trial_source_allowed
         try:
             ticket=turn.ticket;b=ticket.binding;sel=ticket.selection;p=sel.target
+            trial=getattr(ticket.scope,"c_trial",None)
             if (turn.accepted or turn.veto.is_set() or "new" in turn.target_veto
                     or app.ingress._turns.get(b.request_id) is not turn
                     or ticket.profile is not self.assistant or ticket.project!=self.dsh_project
                     or app.ingress._now()>=b.deadline_ns
-                    or ticket.input.source!="text" or b.source!="text"
+                    or not c_trial_source_allowed(trial,ticket.input.source) or b.source!=ticket.input.source
                     or ticket.scope.screen!="selected-display" or ticket.scope.input!="selected-display"
                     or ticket.scope.dsh_receiver is not None
-                    or getattr(ticket.scope,"c_trial",None)!="keyboard-scroll-once"
-                    or getattr(p.capability,"c_trial",None)!="keyboard-scroll-once"
+                    or getattr(p.capability,"c_trial",None)!=trial
                     or p.retired or p.route not in (None,"C")
                     or sel.allowed!=frozenset({("A",None),("C","new")})
                     or type(sel.targets) is not tuple or len(sel.targets)!=1
@@ -461,7 +462,7 @@ class CompanionHost(Host):
 
     def _native_stop_choices(self,owner):
         # Actual original C receipt and actual owned independent D tasks,
-        # plus an exact pending C1-eligible keyboard binding. Ordinary A
+        # plus an exact pending C1-eligible reviewed binding. Ordinary A
         # and other unclassified first decisions never become Stop targets.
         from desktop.assistant import delegation
         with self.lock:

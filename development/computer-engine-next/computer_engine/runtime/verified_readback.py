@@ -153,12 +153,13 @@ class PinnedActionEvidence:
     @staticmethod
     def _trial(seed):
         from .session_seed import SessionSeed
-        from .first_decision import KEYBOARD_SCROLL_ONCE,trial_scroll_command
+        from .first_decision import trial_scroll_command
+        from .scroll_trial import scroll_trial_source_allowed
         o=seed._owner
-        return (type(seed) is SessionSeed and seed.binding.source=="text"
+        trial=getattr(getattr(getattr(o,"_direct_owner_runtime",None),"selection",None),"c_trial",None)
+        return (type(seed) is SessionSeed and scroll_trial_source_allowed(trial,seed.binding.source)
                 and o is not None and getattr(o,"_kouwen_active_c_seed",None) is seed
                 and getattr(o,"_kouwen_active_c_job",None) is o.job and o.job is not None and not o.job.done()
-                and getattr(getattr(getattr(o,"_direct_owner_runtime",None),"selection",None),"c_trial",None)==KEYBOARD_SCROLL_ONCE
                 and seed._brain.cfg.max_turns==1 and seed._sent and seed.lease.scroll_target_bound
                 and trial_scroll_command(seed.command) and seed.lease.scroll_target_matches(seed.frame,seed.command)
                 and native_clock_required(o) and seed._task_current())

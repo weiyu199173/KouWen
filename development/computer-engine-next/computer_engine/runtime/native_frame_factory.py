@@ -402,8 +402,17 @@ class NativeFrameFactory:
         i=binding.frame_identity;latest=self.latest
         return (latest is not None and type(i) is FrameIdentity and binding.owner_generation==self.generation
                 and (frame is None or self.identity_for(frame)==i) and self.exact_target_current(i,latest))
+    def _scroll_source_allowed(self,binding):
+        # Preserve the original keyboard-only lower-level fixture seam. A
+        # voice observation can acquire this special witness ONLY inside the
+        # actual separate reviewed voice+keyboard trial owner generation.
+        from .scroll_trial import scroll_trial_source_allowed
+        trial=getattr(getattr(getattr(self.owner,"_direct_owner_runtime",None),"selection",None),"c_trial",None)
+        return (type(binding) is Binding and
+                (binding.source=="text" if trial is None else scroll_trial_source_allowed(trial,binding.source)))
+
     def create_scroll_target_witness(self,binding,frame,point):
-        """One local C1 keyboard scroll point on the original signed frame.
+        """One local C1 authorized scroll point on the original signed frame.
 
         This opt-in witness compares exact decoded RGB pixels of a fixed,
         bounded neighborhood around the parsed model point in every retained
@@ -415,7 +424,7 @@ class NativeFrameFactory:
         """
         try:
             from .verified_readback import native_clock_required
-            if (type(binding) is not Binding or binding.source!="text" or binding.dsh_session_ref is not None
+            if (not self._scroll_source_allowed(binding) or binding.dsh_session_ref is not None
                     or binding.owner_generation!=self.generation or binding.frame_identity is None
                     or type(point) is not tuple or len(point)!=2 or any(type(v) is not int for v in point)):
                 return None
@@ -434,7 +443,7 @@ class NativeFrameFactory:
             signature=source.target_signature
 
             def screen_live():
-                return (self.live() and self.mailbox is mailbox and o.platform=="linux"
+                return (self._scroll_source_allowed(binding) and self.live() and self.mailbox is mailbox and o.platform=="linux"
                         and o.mode=="drive" and o.consent is True and "drive" in o.modes
                         and o.capture_mode=="screen" and not o.private_capture and o.frames_held is None
                         and str(o.display)==mapping.display_ref
@@ -499,7 +508,7 @@ class NativeFrameFactory:
         """
         from .frame_lease import FrameLease
         if (type(allow_scroll_target) is not bool or allow_scroll_target and
-                (target_current is not None or readback is not None or type(binding) is not Binding or binding.source!="text")
+                (target_current is not None or readback is not None or not self._scroll_source_allowed(binding))
                 or self.latest is None or self.mailbox is None or binding.frame_identity is None
                 or binding.owner_generation!=self.generation
                 or binding.frame_identity.epoch!=self.mailbox.epoch
