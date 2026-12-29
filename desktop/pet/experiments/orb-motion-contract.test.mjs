@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import briefing from '../web/task-briefing.js';
-import {orbVisualState} from '../web/three-orb-scene.mjs';
 import {createOrbMotionProjection,aggregateActiveMotion} from './orb-motion-contract.mjs';
 // Only source-derived artificial snapshots; never a real Host or remote call.
 const A='a'.repeat(32),B='b'.repeat(32),L='c'.repeat(24),base={phase:'idle',taskId:null,receiptCurrent:false};
@@ -22,7 +21,6 @@ const native=(phase='acting')=>({...base,phase,taskId:L,taskReview:{schema:1,loc
 const receipt=(status='verified',phase='done')=>({...base,phase,receiptCurrent:true,receipt:{taskId:L,status,taskKind:'calculator',evidence:'native-calculator-display',stopConfirmed:status==='stopped'},taskReview:{schema:1,local:phase,operation:'calculator',receipt:status}});
 const motion=()=>createOrbMotionProjection(briefing).update;
 test('baseline raw phase cannot prove completion or sleep',()=>{
-  assert.equal(orbVisualState('done',''), 'settled');assert.equal(orbVisualState('idle',''), 'standby');
   const o=motion();assert.equal(o({ ...base,phase:'done'}).mode,'uncertain');assert.equal(o({...base,replyRefreshPending:true}).mode,'uncertain');
 });
 test('empty current, disconnected, replay; no raw phase acts',()=>{

@@ -433,17 +433,17 @@
       $('pet-keyboard').setAttribute('aria-label','原生键盘输入');
     }
     const micSafety=voiceActive||dockVoice?.canMute===true||['关麦中','关麦待核实'].includes(dockVoice?.chip);
-    $('voice').hidden=plainRealMode?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;
+    $('voice').hidden=(plainRealMode||finalVisual())?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;
     const quickbar=$('pet-quickbar');
-    if(quickbar)quickbar.dataset.open=String(plainRealMode&&(!$('pet-keyboard').hidden||!$('voice').hidden));
+    if(quickbar)quickbar.dataset.open=String((plainRealMode||finalVisual())&&(!$('pet-keyboard').hidden||!$('voice').hidden));
     // The original official workbench remains the task home, but its
     // shortcut is removed from the ball. Legacy fixture task controls
     // retain their own behavior; safety Stop remains independent.
-    $('pet-tasks').hidden=localRecognition||plainRealMode||!shortcuts&&!queuedBriefs&&!stopVisible;
+    $('pet-tasks').hidden=localRecognition||plainRealMode||finalVisual()||!shortcuts&&!queuedBriefs&&!stopVisible;
     $('stop').hidden=!stopVisible;
     const tasks=$('pet-tasks');
     tasks.setAttribute('aria-label','任务面板');tasks.setAttribute('title','任务面板');
-    put('pet-task-count',plainRealMode?'':(queuedBriefs?('任务 '+queuedBriefs):'任务'));
+    put('pet-task-count',(plainRealMode||finalVisual())?'':(queuedBriefs?('任务 '+queuedBriefs):'任务'));
     if($('summon').setAttribute)$('summon').setAttribute('aria-expanded',String(shortcuts||!$('panel').hidden));
     $('voice-card').hidden=(!$('panel').hidden&&petView==='detail')||(!$('voice-card-text').textContent);
   }
@@ -458,7 +458,18 @@
     put('voice-card-text',caption!==null?caption:[continuousCue,voiceText||$('notice').textContent].filter(Boolean).join(' '));
     syncShortcuts();
   }
+  let finalWorkbenchAvailable=false;
+  function openFinalWorkbench(){
+    if(!finalWorkbenchAvailable){notice('当前官方 DSH 工作台尚未接通。');return;}
+    command('official_workbench_focus',{},outcome=>{
+      if(outcome!=='accepted')notice('未能确认打开官方 DSH 工作台。');
+    });
+  }
   function showMode(mode,focus=true){
+    if(finalVisual()&&(mode==='settings'||mode==='tasks')){
+      if(!$('panel').hidden&&(petView==='tasks'||petView==='settings'))panel(false,false);
+      openFinalWorkbench();return;
+    }
     if(!split){panel(true,focus);return;}
     if(plainRealMode&&(mode==='tasks'||mode==='detail')){
       if(!$('panel').hidden&&(petView==='tasks'||petView==='detail'))panel(false,false);
@@ -597,23 +608,34 @@
   // in a lower region; transient cards start at the nearest clear origin
   // above that region and follow one continuous route. No independent
   // temporary slots. Metrics match the responsive original shell CSS.
-  const briefMetrics=()=>innerHeight<=350?
-    {h:33,gap:6,step:39,distance:117,max:195,
-      rail:Math.min(228,Math.max(132,innerHeight-68)),cap:innerHeight<=253?36:56}:
-    {h:50,gap:8,step:58,distance:174,max:290,
-      rail:Math.min(340,innerHeight-112),cap:innerHeight>=446?106:innerHeight>=380?84:62};
+  const briefMetrics=()=>{
+    const m=innerHeight<=350?
+      {h:33,gap:6,step:39,distance:117,max:195,
+        rail:Math.min(228,Math.max(132,innerHeight-68)),cap:innerHeight<=253?36:56}:
+      {h:50,gap:8,step:58,distance:174,max:290,
+        rail:Math.min(340,innerHeight-112),cap:innerHeight>=446?106:innerHeight>=380?84:62};
+    const track=$('task-briefs'),n=Number(track.dataset.kwPinnedHeight);
+    if((plainRealMode||finalVisual())&&track.dataset.kwPinnedRail==='true'&&Number.isSafeInteger(n)&&n>=0&&n<=340){
+      m.rail=n;
+      m.cap=Math.min(m.cap,Math.max(1,Math.floor((n-2*m.gap)/3)));
+      m.h=Math.min(m.h,m.cap);
+      m.pinned=true;
+    }
+    return m;
+  };
   // Measure only the current bounded display string. The inert probe is
   // outside #task-briefs (the native hit-shape query), never a fourth
   // visible card, and is removed synchronously. No history or receipt.
   let nextBriefMeasure=null;
   function plainBriefHeight(card,summary,m){
     if(!card.plainText)return m.h;
-    const stamp=innerWidth+':'+innerHeight;
+    const stamp=innerWidth+':'+innerHeight+(m.pinned?':'+m.cap+':'+m.rail:'');
     if(nextBriefMeasure?.key===card.key&&nextBriefMeasure.summary===summary&&nextBriefMeasure.stamp===stamp)
       return nextBriefMeasure.h;
     const probe=document.createElement('article'),main=document.createElement('div'),body=document.createElement('span');
     probe.className='pet-brief';probe.dataset.contentOnly='true';probe.setAttribute('aria-hidden','true');
     probe.style.setProperty('visibility','hidden');probe.style.setProperty('pointer-events','none');
+    if(m.pinned){probe.style.setProperty('max-height',m.cap+'px','important');probe.style.setProperty('min-height',Math.min(m.cap,40)+'px','important');}
     main.className='pet-brief-main';body.className='pet-brief-summary';body.textContent=summary;
     main.append(body);probe.append(main);document.body.append(probe);
     let h=m.cap;
@@ -629,13 +651,15 @@
   function paintBriefs(frameOnly=false){
     if(!briefModel)return;
     const parent=$('task-briefs'),now=performance.now();
-    const hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within');
     const m=briefMetrics(),reduced=reducedBriefMotion();
+    const hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within')||
+      Boolean(m.pinned&&parent.dataset.kwPinnedEmpty==='true');
+    if(m.pinned&&parent.style.getPropertyValue('--kw-brief-cap')!==m.cap+'px')parent.style.setProperty('--kw-brief-cap',m.cap+'px');
     let v=briefModel.view(now,{hold}),structural=false;
-    const variable=plainRealMode||v.visible.some(c=>c.plainText)||v.next?.plainText===true||
+    const variable=m.pinned||plainRealMode||v.visible.some(c=>c.plainText)||v.next?.plainText===true||
       v.blockedFixed?.plainText===true;
     if(parent.dataset.variableCards!==String(variable))parent.dataset.variableCards=String(variable);
-    const planned=new Map(), stamp=innerWidth+':'+innerHeight;
+    const planned=new Map(), stamp=innerWidth+':'+innerHeight+(m.pinned?':'+m.cap+':'+m.rail:'');
     const tall=c=>variable?plainBriefHeight(c,bubbleSummary(c),m):m.h;
     const topLimit=h=>variable?m.rail-h:m.max;
     const extent=r=>(variable?r.h:m.h)+m.gap;
@@ -821,14 +845,14 @@
       briefFrame=requestAnimationFrame(()=>{briefFrame=null;paintBriefs(true)});
     else if(!animate&&briefFrame!==null){cancelAnimationFrame(briefFrame);briefFrame=null;}
   }
-  // Only an explicitly served Three experiment can import this local
-  // display reducer. Normal WebP loads no new module, and the renderer
-  // receives three fixed fields, never the task, transcript or authority.
-  const orbMotionEnabled=document.documentElement?.dataset?.orbPreview==='three'&&
-    document.documentElement.dataset.orbMotionDemo!=='true';
+  // The final Horizon renderer receives display-only state, never task, transcript or authority.
+  function finalVisual(){return document.body?.dataset?.renderer==='horizon';}
+  const orbRendererActive=()=>finalVisual();
+  const orbMotionEnabled=orbRendererActive()&&document.documentElement.dataset.orbMotionDemo!=='true';
   let orbMotion=null,orbMotionSnapshot=null,orbMotionSeeded=false,orbMotionStop=null,orbMotionLocalStop=null;
   function publishOrbMotion(){
     if(!orbMotionEnabled)return;
+    if(!orbRendererActive()){orbMotionSnapshot=null;return;}
     const s=orbMotionSnapshot;
     const mute=micPending?.enabled===false||dockMuteRevision!==null&&Number.isSafeInteger(s?.voice?.captureRevision)&&
       s.voice.captureRevision<=dockMuteRevision;
@@ -845,7 +869,7 @@
       if(s)orbMotionSeeded=true;
     }catch{}
     const data=document.body.dataset;
-    for(const [k,v] of Object.entries({orbMotion:f.mode,orbMotionTransition:String(f.transition),orbMotionCompletion:String(f.completion)}))
+    for(const [k,v] of Object.entries({orbMotion:f.mode,orbMotionTransition:String(f.transition),orbMotionCompletion:String(f.completion),orbVoiceStage:s?.voice?.stage??'',orbVoiceLocalStage:s?.voice?.ordinaryStage??'',orbVoiceRevision:String(s?.voice?.captureRevision??0),orbVoiceOnsets:String(s?.voice?.diagnostic?.onsets??0)}))
       if(data[k]!==v)data[k]=v;
   }
   if(orbMotionEnabled){
@@ -922,7 +946,7 @@
       else showMode('keyboard');
     }};
     $('pet-tasks').onclick=e=>{if(e.isTrusted){
-      if(plainRealMode)return;
+      if(plainRealMode||finalVisual())return;
       if(petView==='tasks'&&!$('panel').hidden)panel(false,true);
       else showMode('tasks');
     }};
@@ -943,6 +967,7 @@
     window.addEventListener('xukong-pet-focus-lost',()=>{clearHistoryPage();paintBriefs();});
     if(briefModel){
       document.addEventListener('visibilitychange',()=>paintBriefs());
+      window.addEventListener('xukong-native-brief-reflow',()=>paintBriefs());
       // These update hold at the actual boundary, even while a frame is
       // suspended. A held card is never restarted/replaced.
       for(const event of ['pointerenter','pointerleave','focusin','focusout'])
@@ -1279,6 +1304,8 @@
   function render(s) {
     if(!s||typeof s!=='object')return false;
     syncOfficialAppearance(s.officialAppearance);
+    const wb=s.officialWorkbench;
+    finalWorkbenchAvailable=wb!==null&&typeof wb==='object'&&Object.keys(wb).length===1&&wb.available===true;
     const previousNativeMic=nativeMicControl;
     nativeMicControl=s.nativeMicControl===true;
     const firstControls=s.nativeFirstControls;
@@ -1478,8 +1505,8 @@
     if(split){
       put('keyboard-receipt',plainRealMode?(p==='thinking'?'正在处理你的问题…':p==='done'?'答复已完成。':p==='error'?'这次没有取得完整答复。':''):
         p==='idle'?'':short(label+'：'+d,130));
-      $('keyboard-detail').hidden=plainRealMode||(p==='idle'&&!dshTask);
-      $('keyboard-close').hidden=plainRealMode;
+      $('keyboard-detail').hidden=plainRealMode||finalVisual()||(p==='idle'&&!dshTask);
+      $('keyboard-close').hidden=plainRealMode||finalVisual();
       // Only the original exact text-submission focus proof can move the
       // user's keyboard editor to local approval detail. A background
       // task never steals focus or exposes a successor's private approval.
@@ -1974,6 +2001,18 @@
   const systemTransparency=matchMedia('(prefers-reduced-transparency: reduce)');
   let oldScroll=0;
   let preferences={...defaults},officialAppearanceActive=false;
+  let officialExtras={size:100,flow:100,range:100,rate:100};
+  // Native right-click choices are cosmetic only. A null size/rate follows
+  // the official accepted appearance value; a local choice overrides it.
+  let quickAppearance={panel:'light',orb:'black',size:null,rate:null};
+  function applyQuickAppearance(value){
+    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==4||
+       !['light','dark'].includes(value.panel)||!['black','white','silver','inferno'].includes(value.orb)||
+       !(value.size===null||Number.isSafeInteger(value.size)&&value.size>=65&&value.size<=135)||
+       !(value.rate===null||Number.isSafeInteger(value.rate)&&value.rate>=50&&value.rate<=150))return false;
+    quickAppearance={panel:value.panel,orb:value.orb,size:value.size,rate:value.rate};
+    applyAppearance();return true;
+  }
   const numberIn=(x,lo,hi,f)=>Number.isSafeInteger(x)&&x>=lo&&x<=hi?x:f;
   try {
     const s=JSON.parse(sessionStorage.getItem(prefKey));
@@ -1986,16 +2025,17 @@
   function syncOfficialAppearance(value) {
     // Only visual values received from the paired Host's exact local cache.
     // No permission, capture, task or control state is affected.
-    const keys=['translucency','intensity','reduce','follow'];
-    const valid=value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===4&&
+    const keys=['translucency','intensity','reduce','follow'],optional={size:[65,135],flow:[0,350],range:[0,180],rate:[50,150]};
+    const valid=value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(k=>keys.includes(k)||Object.hasOwn(optional,k))&&
       keys.every(k=>Object.hasOwn(value,k))&&Number.isSafeInteger(value.translucency)&&value.translucency>=0&&value.translucency<=100&&
       Number.isSafeInteger(value.intensity)&&value.intensity>=35&&value.intensity<=145&&
-      typeof value.reduce==='boolean'&&typeof value.follow==='boolean';
+      typeof value.reduce==='boolean'&&typeof value.follow==='boolean'&&
+      Object.entries(optional).every(([k,[lo,hi]])=>!Object.hasOwn(value,k)||Number.isSafeInteger(value[k])&&value[k]>=lo&&value[k]<=hi);
     const hadOfficial=officialAppearanceActive;
     officialAppearanceActive=Boolean(valid);
     if(valid){
-      const changed=keys.some(k=>preferences[k]!==value[k]);
-      if(changed)preferences=Object.fromEntries(keys.map(k=>[k,value[k]]));
+      const changed=keys.some(k=>preferences[k]!==value[k])||Object.keys(optional).some(k=>officialExtras[k] !== (value[k]??100));
+      if(changed){preferences=Object.fromEntries(keys.map(k=>[k,value[k]]));officialExtras=Object.fromEntries(Object.keys(optional).map(k=>[k,value[k]??100]));}
       if(changed||!hadOfficial){applyAppearance();put('appearance-status','外观偏好由官方叩问设置管理。');}
     }else if(hadOfficial){applyAppearance();put('appearance-status','官方外观未同步，保留当前外观。');}
   }
@@ -2004,6 +2044,15 @@
     for(const [key,value] of [['appearanceReduce',preferences.reduce],['appearanceFollow',preferences.follow],
                              ['appearanceIntensity',preferences.intensity]]){
       if(document.body.dataset[key]!==String(value))document.body.dataset[key]=String(value);
+    }
+    const size=quickAppearance.size??officialExtras.size,rate=quickAppearance.rate??officialExtras.rate;
+    if(finalVisual()){
+      const d=document.body.dataset,values={kwPanelTheme:quickAppearance.panel,kwOrbPalette:quickAppearance.orb,appearanceSize:size,appearanceRate:rate,appearanceFlow:officialExtras.flow,appearanceRange:officialExtras.range};
+      for(const [k,v] of Object.entries(values))if(d[k]!==String(v))d[k]=String(v);
+      const scale=size/100,sizeVars={'--kw-orb-w':178,'--kw-orb-h':142,'--kw-orb-canvas-w':176,'--kw-orb-canvas-h':139,'--kw-orb-compact-w':132,'--kw-orb-compact-h':109,'--kw-orb-compact-canvas-w':132,'--kw-orb-compact-canvas-h':104};
+      for(const [k,v] of Object.entries(sizeVars)){
+        const px=Math.round(v*scale)+'px';if(document.body.style.getPropertyValue(k)!==px)document.body.style.setProperty(k,px);
+      }
     }
     const alpha=String(.94-.87*preferences.translucency/100);
     if(document.body.style.getPropertyValue('--pearl-opacity')!==alpha)
@@ -2117,7 +2166,7 @@
     };
   }
   window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,refreshScopeBrief,
-    observeHost:hostObservation, forgetObservation,
+    observeHost:hostObservation, forgetObservation,applyQuickAppearance,
     open:()=>split?showMode('detail',false):panel(true),
     openTasks:()=>showMode('tasks'),openSettings:()=>showMode('settings'),
     close:()=>panel(false)});

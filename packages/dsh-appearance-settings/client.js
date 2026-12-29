@@ -173,7 +173,7 @@ class Rig{
 }
 // Analytic disc-plane intersection at phi and phi+pi; the narrow critical
 // curve is resolved separately so it survives downsampling in the dock.
-function render(w,h,p,out=new Uint8ClampedArray(w*h*4)){
+function render(w,h,p,out=new Uint8ClampedArray(w*h*4),palette="black"){
  init();out.fill(0);
  const tilt=sin(p.inc),ca=cos(p.inc),sa=abs(tilt),sign=tilt<0?-1:1;
  // Fit the projected disc in the transparent 5:4 surface, including face-on views.
@@ -182,7 +182,7 @@ function render(w,h,p,out=new Uint8ClampedArray(w*h*4)){
  const C=cos(p.roll)*scale,S=sin(p.roll)*scale;
  // Blend the two photosphere surfaces at grazing incidence.
  const thick=max(.034,sa),cross=sa<.034,blend=.5+.5*smooth(sa/.034);
- const horizon=ca*ca;
+ const horizon=ca*ca,coolGrade=palette==="white"||palette==="silver";
  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
   const u=i+.5-w*.5,v=j+.5-h*(.5+p.y),x=u*C+v*S,y=v*C-u*S,b2=x*x+y*y;
   if(b2>307)continue;
@@ -217,11 +217,106 @@ function render(w,h,p,out=new Uint8ClampedArray(w*h*4)){
   out[id]=gain*(1-exp(-light*(1.16+.47*f+.46*p.tint)*1.48));
   out[id+1]=gain*(1-exp(-light*(1.15-.23*f-.23*p.tint)*1.48));
   out[id+2]=gain*(1-exp(-light*(1.14-.53*f-.29*p.tint)*1.48));
+  const rawBrightness=coolGrade?(out[id]+out[id+1]+out[id+2])/765:0;
+  // The original ray trace has already selected the visible foreground
+  // disc (including rays crossing the projected horizon). Only tint the
+  // uncovered interior; radial colour must never overpaint its radiance.
+  // Weak glancing samples blend smoothly instead of cutting a hard edge.
+  const interiorVisibility=palette==="black"?1:1-smooth(sum/.08);
+  // Ice-blue white hole: re-grade the same optical samples, never invert
+  // highlights into black. The horizon stays luminous pearl; deep blue
+  // shadows, cobalt midtones and ice-blue/white highlights define the disc.
+  if(palette==="white"){
+    const lv=(out[id]*.2126+out[id+1]*.7152+out[id+2]*.0722)/255;
+    let R,G,B,t;
+    if(lv<.28){
+      t=smooth(lv/.28);R=32+6*t;G=57+63*t;B=85+130*t;
+    }else if(lv<.64){
+      t=smooth((lv-.28)/.36);R=38+77*t;G=120+80*t;B=215+27*t;
+    }else{
+      t=smooth((lv-.64)/.36);R=115+131*t;G=200+51*t;B=242+13*t;
+    }
+    // Across the luminous interior let pearl shade toward silver-blue
+    // near its rim, with the unchanged disc resolving the dark contour.
+    const core=(1-smooth((b-4.55)/.85))*interiorVisibility,shade=smooth(b/5.2);
+    out[id]=R*(1-core)+(249-28*shade)*core;
+    out[id+1]=G*(1-core)+(252-16*shade)*core;
+    out[id+2]=B*(1-core)+(255-5*shade)*core;
+  }
+  // Silver-blue comparison: desaturated steel shadows, silver-blue
+  // disc and cool white interior. The ice-blue and black modes are unchanged.
+  if(palette==="silver"){
+    const lv=(out[id]*.2126+out[id+1]*.7152+out[id+2]*.0722)/255;
+    let R,G,B,t;
+    if(lv<.28){
+      t=smooth(lv/.28);R=61+53*t;G=82+59*t;B=103+65*t;
+    }else if(lv<.64){
+      t=smooth((lv-.28)/.36);R=114+70*t;G=141+67*t;B=168+57*t;
+    }else{
+      t=smooth((lv-.64)/.36);R=184+64*t;G=208+43*t;B=225+30*t;
+    }
+    const core=(1-smooth((b-4.55)/.85))*interiorVisibility,shade=smooth(b/5.2);
+    out[id]=R*(1-core)+(246-30*shade)*core;
+    out[id+1]=G*(1-core)+(248-20*shade)*core;
+    out[id+2]=B*(1-core)+(251-10*shade)*core;
+  }
+  // Eternal Inferno: the same optical intensity drives obsidian shadows,
+  // crimson plasma, molten red-orange and sparse white-hot highlights.
+  // It is a distinct colour grade, not another geometry or a colour filter.
+  if(palette==="inferno"){
+    const lv=(out[id]*.2126+out[id+1]*.7152+out[id+2]*.0722)/255;
+    let R,G,B,t;
+    if(lv<.22){
+      t=smooth(lv/.22);R=17+109*t;G=2+6*t;B=6+18*t;
+    }else if(lv<.58){
+      t=smooth((lv-.22)/.36);R=126+104*t;G=8+22*t;B=24-17*t;
+    }else if(lv<.84){
+      t=smooth((lv-.58)/.26);R=230+25*t;G=30+88*t;B=7+20*t;
+    }else{
+      t=smooth((lv-.84)/.16);R=255;G=118+110*t;B=27+141*t;
+    }
+    const core=(1-smooth((b-4.48)/.77))*interiorVisibility,shade=smooth(b/5.2);
+    out[id]=R*(1-core)+(6+20*shade)*core;
+    out[id+1]=G*(1-core)+(2+shade)*core;
+    out[id+2]=B*(1-core)+(4+5*shade)*core;
+  }
+  // At grazing incidence the real projected disc gets very thin. Preserve
+  // its optical energy and the transparent carrier; only deepen the cool
+  // colour grade where that actual disc has energy, never draw a fixed line.
+  if(coolGrade){
+    const side=(1-smooth(sa/.26))*smooth(sum/.12)*smooth((b-4.9)/.65)*.62*(1-smooth((rawBrightness-.72)/.16)*smooth(sa/.075));
+    if(side>0){
+      const ice=palette==="white",R=ice?27:52,G=ice?65:75,B=ice?129:103;
+      out[id]=out[id]*(1-side)+R*side;
+      out[id+1]=out[id+1]*(1-side)+G*side;
+      out[id+2]=out[id+2]*(1-side)+B*side;
+    }
+  }
   out[id+3]=255*alpha;
  }
  return out;
 }
-root.KWLight={Rig,clips,render};
+// Compose the already projected native clip with the existing DSH lane.
+// No task state is created here. Invalid/absent native data leaves DSH alone.
+function selectNativeMotion(clip,active,dsh){
+ if(!Object.hasOwn(clips,clip))return null;
+ const busy=['listening','waiting','thinking','acting','stopping','approving','verifying','clarifying'].includes(dsh);
+ // A real current native operation is never subordinated to a stale DSH
+ // snapshot (especially 'uncertain'); DSH's own controls remain unchanged.
+ if(active)return clip;
+ if(busy||dsh==='complete'||dsh==='failed')return null;
+ return clip;
+}
+// Only the existing trusted owner calls this display-only packet adapter.
+function applyNativeMotion(body,packet){
+ if(!body?.dataset||!packet||typeof packet.active!=='boolean')return false;
+ if(packet.clip===null){delete body.dataset.orbNativeMotion;delete body.dataset.orbNativeActive;return true;}
+ if(typeof packet.clip!=='string'||!Object.hasOwn(clips,packet.clip))return false;
+ body.dataset.orbNativeMotion=packet.clip;
+ body.dataset.orbNativeActive=String(packet.active);
+ return true;
+}
+root.KWLight={Rig,clips,render,selectNativeMotion,applyNativeMotion};
 })(optics);
 
       const KWLight=optics.KWLight;

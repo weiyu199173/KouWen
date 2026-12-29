@@ -35,8 +35,9 @@ function fixture(size={}){
   for(const m of read('index.html').matchAll(/<([A-Za-z][\w.-]*)\b([^>]*?\sid="([^"]+)"[^>]*)>/g))
     els.set(m[3],node(m[3],m[2]));
   const $=id=>{assert.ok(els.has(id),id);return els.get(id)};
-  doc={documentElement:{dataset:size.motionFactory?{orbPreview:'three',...(size.motionDemo?{orbMotionDemo:'true'}:{})}:{}},getElementById:$,querySelector:sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null,
+  doc={documentElement:{dataset:size.motionFactory?{...(size.motionDemo?{orbMotionDemo:'true'}:{})}:{}},getElementById:$,querySelector:sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null,
     createElement:id=>node(id),body:node('body'),activeElement:null,hidden:false,hasFocus:()=>true,addEventListener(){}};
+  if(size.horizon||size.motionFactory)doc.body.dataset.renderer='horizon';
   const window={addEventListener(k,fn){events.set(k,fn)},dispatchEvent(e){
     if(e.type==='xukong-command'){commands.push(e);return false}
     events.get(e.type)?.(e);return true}};
@@ -1921,7 +1922,7 @@ test('unopened real official voice keeps dock clear, then shows two icon strip w
 });
 
 
-test('Three motion uses only authenticated Host observation, monotone actual steps and exact Stop',async()=>{
+test('Horizon motion uses only authenticated Host observation, monotone actual steps and exact Stop',async()=>{
   const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
   const f=fixture({motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
   const base={phase:'idle',taskId:null,receiptCurrent:false};
@@ -1967,7 +1968,7 @@ test('Three motion uses only authenticated Host observation, monotone actual ste
   assert.equal(reopened.doc.body.dataset.orbMotionCompletion,'0');
 });
 
-test('Three motion listening uses current direct capture and local close veto, never a raw phase',async()=>{
+test('Horizon motion listening uses current direct capture and local close veto, never a raw phase',async()=>{
   const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
   const f=fixture({motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
   const base={phase:'idle',taskId:null,receiptCurrent:false};
@@ -1996,4 +1997,38 @@ test('native mic ownership only changes accessibility on handover',()=>{
   render(false);render(false);
   assert.deepEqual(removed,['tabindex','aria-hidden']);
   assert.equal(mic.attrs['aria-hidden'],undefined);
+});
+
+
+test('final Horizon ordinary standby uses actual motion and the two Stage 9 shortcut icons',async()=>{
+  const {createOrbMotionProjection}=await import('../web/orb-motion-contract.mjs');
+  const f=fixture({horizon:true,motionFactory:createOrbMotionProjection}),{$}=f;
+  f.observe({phase:'idle',taskId:null,receiptCurrent:false,voice:{available:false,active:false,stage:'off'}});
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(f.doc.body.dataset.orbMotion,'standby');
+  f.click('summon');
+  assert.equal($('pet-quickbar').dataset.open,'true');
+  assert.equal($('pet-keyboard').hidden,false);
+  assert.equal($('voice').hidden,false);
+  assert.equal($('pet-tasks').hidden,true);
+  f.api.openSettings();
+  assert.equal($('panel').hidden,true);
+  assert.equal(f.commands.length,0);
+});
+
+
+test('final VIS quick cosmetics are independent, follow official size/rate until explicit local override, never send commands',async()=>{
+  const {createOrbMotionProjection}=await import('../web/orb-motion-contract.mjs');
+  const f=fixture({horizon:true,motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
+  f.observe({phase:'idle',officialAppearance:{translucency:85,intensity:100,reduce:false,follow:true,size:115,flow:100,range:100,rate:90}});
+  assert.equal(d.appearanceSize,'115');assert.equal(d.appearanceRate,'90');
+  assert.equal(f.api.applyQuickAppearance({panel:'dark',orb:'white',size:120,rate:75}),true);
+  assert.equal(d.kwPanelTheme,'dark');assert.equal(d.kwOrbPalette,'white');
+  assert.equal(d.appearanceSize,'120');assert.equal(d.appearanceRate,'75');
+  f.observe({phase:'idle',officialAppearance:{translucency:85,intensity:100,reduce:false,follow:true,size:110,flow:100,range:100,rate:100}});
+  assert.equal(d.appearanceSize,'120');assert.equal(d.appearanceRate,'75');
+  assert.equal(f.api.applyQuickAppearance({panel:'light',orb:'black',size:null,rate:null}),true);
+  assert.equal(d.appearanceSize,'110');assert.equal(d.appearanceRate,'100');
+  assert.equal(f.api.applyQuickAppearance({panel:'light',orb:'black',size:500,rate:null}),false);
+  assert.equal(f.commands.length,0);
 });

@@ -97,23 +97,7 @@ body[data-phase=listening] .face{transform:translate(-1px,-2px)}body[data-phase=
   #reminder #reminder-snooze-status,.reminder-kicker{color:CanvasText}
 }
 
-/* WebGL replaces only the decorative portrait. The same summon button,
-   SVG fallback, keyboard target, label, and task pointer stay in place. */
-#blackhole-canvas {
-  position:absolute; top:50%; left:50%; z-index:1;
-  width:96px; height:84px; transform:translate(-50%,-50%);
-  pointer-events:none; user-select:none;
-}
-#summon[data-orb-ready="true"] .orb-fallback {visibility:hidden; animation:none}
 #small-label {z-index:2}
-body[data-positioned="true"] #blackhole-canvas {visibility:hidden}
-@media(max-height:350px) {
-  #blackhole-canvas {width:53px;height:47px}
-}
-@media(forced-colors:active) {
-  #blackhole-canvas {display:none!important}
-  body:not([data-positioned="true"]) #summon[data-orb-ready="true"] .orb-fallback {visibility:visible}
-}
 
 #timeline-link {
   position:fixed; top:8px; left:8px; z-index:1000; pointer-events:auto;

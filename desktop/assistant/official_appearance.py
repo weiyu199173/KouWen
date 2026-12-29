@@ -1,4 +1,4 @@
-"""Read the paired official Desktop's four scalar cosmetic preferences.
+"""Read the paired official Desktop's validated scalar cosmetic preferences.
 
 This is a local visual cache, not a settings writer or permission source.
 No socket, browser, profile, key, input, screen or audio access.
@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 
 _FIELDS=("translucency","intensity","reduce","follow")
+_OPTIONAL={"size":(65,135),"flow":(0,350),"range":(0,180),"rate":(50,150)}
 
 def _owned_directory(path,private=False):
     state=path.lstat()
@@ -24,12 +25,13 @@ def _pairs(pairs):
     return result
 
 def appearance_value(value):
-    if (type(value) is not dict or set(value)!=set(_FIELDS)
+    if (type(value) is not dict or not set(_FIELDS)<=set(value)<=set(_FIELDS)|set(_OPTIONAL)
             or type(value["translucency"]) is not int or not 0<=value["translucency"]<=100
             or type(value["intensity"]) is not int or not 35<=value["intensity"]<=145
-            or type(value["reduce"]) is not bool or type(value["follow"]) is not bool):
+            or type(value["reduce"]) is not bool or type(value["follow"]) is not bool
+            or any(k in value and (type(value[k]) is not int or not lo<=value[k]<=hi) for k,(lo,hi) in _OPTIONAL.items())):
         return None
-    return {key:value[key] for key in _FIELDS}
+    return {key:value[key] for key in (*_FIELDS,*_OPTIONAL) if key in value}
 
 def read_official_appearance(data_root):
     """Fixed owner-only cache. Absent/unknown never supplies a new value."""

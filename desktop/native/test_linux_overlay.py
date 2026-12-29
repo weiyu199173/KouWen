@@ -80,3 +80,13 @@ class WindowBoundary(unittest.TestCase):
                     self.assertIsNone(host._dsh_task);self.assertEqual(host.snapshot()['phase'],'error')
                     self.assertIn('没有连接',host.snapshot()['detail'])
                 finally:host.begin_shutdown();server.shutdown();worker.join(2)
+
+
+class CompactKeyboardPlacement(unittest.TestCase):
+    def test_compact_editor_avoids_ball_and_clamps_at_workarea_edge(self):
+        from desktop.native.linux_overlay import compact_keyboard_origin
+        work=(0,28,1440,872)
+        self.assertEqual(compact_keyboard_origin(work,(720,464,142),(280,36)),(580,349))
+        self.assertEqual(compact_keyboard_origin(work,(60,104,142),(280,36)),(0,183))
+        self.assertEqual(compact_keyboard_origin(work,(1370,850,142),(280,36)),(1160,735))
+        self.assertIsNone(compact_keyboard_origin(work,(720,464,142),(2000,36)))
