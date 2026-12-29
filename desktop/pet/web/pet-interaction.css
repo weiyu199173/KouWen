@@ -468,3 +468,9 @@ body[data-renderer=horizon][data-kw-panel-theme] #panel :is(h1,h2,#appearance-ti
 body[data-renderer=horizon][data-kw-panel-theme] :is(#panel button,#reminder button,#pet-shortcuts button){font-family:var(--kw-vis-body-font)!important;font-weight:500!important;}
 body[data-renderer=horizon][data-kw-panel-theme] :is(#panel #approve,#panel #send){border-radius:var(--kw-vis-action)!important;}
 body[data-renderer=horizon][data-kw-panel-theme] #panel output{font-family:var(--kw-vis-mono-font)!important;}
+/* Disabled compact send had an older, more specific transparent style.
+   Keep it readable and visibly unavailable under every current palette. */
+body[data-renderer=horizon][data-kw-panel-theme][data-kw-orb-palette] #panel[data-pet-view=keyboard] #composer #send:disabled{
+ background:var(--kw-readable-disabled-fill)!important;color:var(--kw-readable-disabled-ink)!important;
+ border-color:var(--kw-readable-edge)!important;opacity:1!important;
+}
