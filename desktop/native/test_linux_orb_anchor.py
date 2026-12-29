@@ -146,7 +146,7 @@ class OrbAnchor(unittest.TestCase):
         pre=r'''
 const posted=[], props={right:'14px',bottom:'10px'};
 const dock={style:{setProperty(k,v){props[k]=v}}};
-const orb={id:'summon',hidden:false,closest:()=>null,dataset:{},
+const orb={id:'summon',hidden:false,closest:()=>null,dataset:{},style:{setProperty(k,v){if(k==='transform')throw Error('Unexpected pin correction')}},
   addEventListener(){},getBoundingClientRect(){
     const r=props.right==='auto'?null:Number.parseFloat(props.right);
     const b=props.bottom==='auto'?null:Number.parseFloat(props.bottom);
@@ -166,9 +166,9 @@ globalThis.webkit={messageHandlers:{xukongOverlayLayout:{postMessage(s){posted.p
 '''
         post=r'''
 if(posted.length!==1)throw Error('No initial synchronous layout');
-window.__kwNativeAnchor(1,'right','bottom',8,56,340);
+window.__kwNativeAnchor(1,'right','bottom',8,56,340,331,436);
 if(posted.length!==2||document.body.dataset.kwRail!=='340')throw Error('No anchor synchronous layout');
-window.__kwNativeAnchor(1,'left','top',8,8,340);
+window.__kwNativeAnchor(1,'left','top',8,8,340,57,56);
 if(posted.length!==2)throw Error('Stale native anchor was reapplied');
 console.log(JSON.stringify(posted.map(JSON.parse)));
 '''

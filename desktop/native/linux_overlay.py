@@ -398,6 +398,20 @@ body[data-kw-linux-anchor]:is([data-plain-real-text=true],[data-renderer=horizon
 body[data-kw-linux-anchor]:is([data-plain-real-text=true],[data-renderer=horizon]) #task-briefs[data-kw-pinned-rail=true] .pet-brief{
  min-height:min(40px,var(--kw-brief-cap,106px))!important;max-height:var(--kw-brief-cap,106px)!important;
 }
+/* Both the reader and rail use the measured, pinned ball, not the
+   untransformed flex location. The reader occupies its own available side. */
+body[data-kw-linux-anchor][data-renderer=horizon] #panel[data-kw-pinned-reader=true]{
+ position:fixed!important;left:var(--kw-reader-left)!important;right:auto!important;
+ top:var(--kw-reader-top,auto)!important;bottom:var(--kw-reader-bottom,auto)!important;
+ width:var(--kw-reader-width)!important;max-width:none!important;
+ max-height:var(--kw-reader-height)!important;
+}
+body[data-kw-linux-anchor][data-renderer=horizon] #task-briefs[data-kw-pinned-rail=true][data-kw-pinned-side=top] .pet-brief{
+ top:0!important;bottom:auto!important;transform:translateY(calc(0px - var(--brief-y,0px)))!important;
+}
+body[data-kw-linux-anchor][data-renderer=horizon] #task-briefs[data-kw-pinned-rail=true][data-kw-pinned-side=bottom] .pet-brief{
+ bottom:0!important;top:auto!important;transform:translateY(var(--brief-y,0px))!important;
+}
 @media(max-height:350px){
  body[data-kw-linux-anchor][data-kw-y=top] #dock:has(#reminder:not([hidden])) #panel{grid-row:2!important}
  body[data-kw-linux-anchor][data-kw-y=top] #dock:has(#reminder:not([hidden])) :is(#reminder,.dockline){grid-row:1!important}
@@ -439,30 +453,61 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
     }
     return rail;
   }
-  function alignBriefTrack(rail,b){
-    if(!rail)return;
+  function setGeometry(node,props){
+    for(const [k,v] of Object.entries(props))
+      if(node.style.getPropertyValue(k)!==v)node.style.setProperty(k,v);
+  }
+  function pinnedReader(){
+    const panel=document.getElementById('panel');
+    if(!panel)return null;
+    const active=document.body.dataset.renderer==='horizon'&&!panel.hidden&&panel.dataset.petView==='receipt';
+    if(active){if(panel.dataset.kwPinnedReader!=='true')panel.dataset.kwPinnedReader='true';return panel;}
+    if(panel.dataset.kwPinnedReader==='true')delete panel.dataset.kwPinnedReader;
+    return null;
+  }
+  function alignPinnedSurfaces(rail,panel,b){
+    if(!rail&&!panel)return;
     const horizontal=document.body.dataset.kwX,vertical=document.body.dataset.kwY;
-    const gap=8,width=Math.max(0,Math.min(286,innerWidth-16)),
-      left=Math.max(8,Math.min(innerWidth-8-width,horizontal==='left'?b.left:b.right-width));
-    // These are actual local CSS edges after the existing pin, not
-    // desktop pixels or a guessed monitor position. Never cover the ball.
-    const down=vertical==='top',anchor=down?Math.ceil(b.bottom+gap):Math.floor(b.top-gap);
+    const gap=8,low=Math.floor(b.top-gap),high=Math.ceil(b.bottom+gap);
+    const above=Math.max(0,low-8),below=Math.max(0,innerHeight-8-high);
+    // A native drag can preserve its carrier/ball pin while reducing room
+    // on the original side. Reflow only the surroundings; prefer the native
+    // direction unless it is too cramped, with an explicit dead band.
+    const desired=vertical==='top',need=panel?160:120;
+    const current=desired?below:above,other=desired?above:below;
+    const down=current<need&&other>current+32?!desired:desired;
+    const side=down?'top':'bottom';
+    const leftFor=width=>Math.max(8,Math.min(innerWidth-8-width,horizontal==='left'?b.left:b.right-width));
+    let anchor=down?high:low;
+    if(panel){
+      const width=Math.max(0,Math.min(332,innerWidth-16));
+      const room=down?below:above;
+      setGeometry(panel,{'--kw-reader-left':leftFor(width)+'px',
+        '--kw-reader-width':width+'px','--kw-reader-height':room+'px',
+        '--kw-reader-top':down?anchor+'px':'auto',
+        '--kw-reader-bottom':down?'auto':innerHeight-anchor+'px'});
+      const actual=panel.getBoundingClientRect();
+      // Do not cover another task brief. If the reading surface needs all
+      // available space its existing brief queue is temporarily held, not dismissed.
+      anchor=down?Math.ceil(actual.bottom+gap):Math.floor(actual.top-gap);
+    }
+    if(!rail)return;
+    const width=Math.max(0,Math.min(286,innerWidth-16)),left=leftFor(width);
     const height=Math.max(0,Math.floor(Math.min(innerHeight<=350?228:340,
       down?innerHeight-8-anchor:anchor-8)));
-    const top=down?anchor:anchor-height;
-    const props={'--kw-brief-left':left+'px','--kw-brief-top':top+'px',
-      '--kw-brief-width':width+'px','--kw-brief-height':height+'px'};
-    for(const [k,v] of Object.entries(props))if(rail.style.getPropertyValue(k)!==v)rail.style.setProperty(k,v);
+    const top=down?Math.min(innerHeight-8,anchor):Math.max(8,anchor-height);
+    setGeometry(rail,{'--kw-brief-left':left+'px','--kw-brief-top':top+'px',
+      '--kw-brief-width':width+'px','--kw-brief-height':height+'px'});
     const empty=String(height<36||width<100);
-    if(rail.dataset.kwPinnedHeight!==String(height)||rail.dataset.kwPinnedEmpty!==empty){
-      rail.dataset.kwPinnedHeight=String(height);rail.dataset.kwPinnedEmpty=empty;
+    if(rail.dataset.kwPinnedHeight!==String(height)||rail.dataset.kwPinnedEmpty!==empty||rail.dataset.kwPinnedSide!==side){
+      rail.dataset.kwPinnedHeight=String(height);rail.dataset.kwPinnedEmpty=empty;rail.dataset.kwPinnedSide=side;
       window.dispatchEvent(new Event('xukong-native-brief-reflow'));
     }
   }
   function syncOrbPin(){
     const ball=document.getElementById('summon');
     if(!pin||!ball)return;
-    const rail=pinnedBriefTrack();
+    const rail=pinnedBriefTrack(),panel=pinnedReader();
     const b=ball.getBoundingClientRect(),w=b.right-b.left,h=b.bottom-b.top;
     if(!(w>0&&h>0&&w+16<=innerWidth&&h+16<=innerHeight))return;
     const x=Math.max(8+w/2,Math.min(innerWidth-8-w/2,pin[0]));
@@ -476,7 +521,7 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
       ball.style.setProperty('transition','none','important');
       ball.style.setProperty('transform','translate('+shiftX+'px,'+shiftY+'px)','important');
     }
-    alignBriefTrack(rail,ball.getBoundingClientRect());
+    alignPinnedSurfaces(rail,panel,ball.getBoundingClientRect());
   }
 """ + _LINUX_LAYOUT + r"""
   const orb=document.getElementById('summon');
