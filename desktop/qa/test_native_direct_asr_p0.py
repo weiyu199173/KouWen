@@ -1,0 +1,281 @@
+"""Independent A/voice integration through the original private native owner.
+
+Software fixtures only: no real GUI, DSH, microphone, screen pixels, or model.
+The existing authenticated pipe and original Host/consent logic are exercised;
+the synthetic peer does not testify to an actual cloud answer or OS release.
+"""
+import asyncio
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from computer_engine.runtime import multi_target_wire as wire
+from computer_engine.runtime.direct_first_provider import KEY_SLOT
+from computer_engine.runtime.native_control import NativePipeOwner
+from desktop.assistant import Assistant
+from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess, direct_recipient
+from desktop.assistant.direct_native_launcher import (
+    DirectNativeLauncher, InstalledDirectSelection, direct_voice_scope, installed_factory,
+)
+from desktop.qa import native_official_companion_text as companion
+from desktop.qa.test_direct_native_launcher import CLOCK, Process, Writer
+
+
+def config_at(root):
+    p=root/"verified-python"
+    n=root/"verified-owner"
+    p.write_bytes(b"synthetic installed interpreter")
+    n.write_bytes(b"synthetic installed owner")
+    engine=root/"engine"
+    engine.mkdir(mode=0o700)
+    sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
+    return InstalledDirectSelection(p,sha(p),n,sha(n),engine,8765,None,None,None,
+        screen="selected-display",input="none",display=2,target_signature="c"*64,
+        target_label="Synthetic selected display",dsh_enabled=False,audio_enabled=True,
+        audio_transport="direct")
+
+
+class AOnlyWriter(Writer):
+    """Synthetic peer exercising the exact original v2 reservation/ACK wire."""
+    def __init__(self,reader):
+        super().__init__(reader)
+        self.headers={}
+        self.reservations={}
+        self.receipts={}
+        self.model_requests=[]
+        self.pending=None
+        self.hold=False
+
+    def _reply(self,message):
+        self.push(dict(type="first_decision",data=message))
+
+    def write(self,raw):
+        super().write(raw)
+        ctl=json.loads(raw)
+        if ctl["kind"]!="input" or ctl["event"]["type"]!="first_decision":return
+        d=ctl["event"]["request"]
+        rid=d["request_id"]
+        op=d["op"]
+        if op=="reserve":
+            self.headers[rid]=d
+            reserved=wire.owner_reserved(d,nonce="f"*64,frame_hash="e"*64 if d["want_frame"] else None,
+                                         max_tokens=600)
+            self.reservations[rid]=reserved
+            self._reply(reserved)
+            return
+        h,r=self.headers[rid],self.reservations[rid]
+        if op=="request":
+            self.model_requests.append(d)
+            self._reply(wire.owner_reply(h,r,"submitted",local_only=True))
+            self._reply(wire.owner_reply(h,r,"provisional",route="A"))
+            answer="合成答复："+d["text"]
+            self._reply(wire.owner_reply(h,r,"provisional",delta=answer))
+            result=wire.owner_reply(h,r,"receipt",status="completed",model_terminal=True,
+                                    route="A",disposition="ready",answer=answer)
+            self.receipts[rid]=result
+            if self.hold:self.pending=result
+            else:self._reply(result)
+        elif op=="accept":
+            self._reply(wire.owner_reply(h,r,"claimed",route="A",local_only=True,
+                         dsh_session_ref=None,receipt_hash=d["receipt_hash"]))
+        elif op=="cancel":
+            self._reply(wire.owner_reply(h,r,"retired",local_only=True))
+
+
+class StandaloneIntegration(unittest.TestCase):
+    def setUp(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config=config_at(root)
+        self.h=companion.CompanionHost(Assistant(root/"profile.sqlite3"),dsh=None,dsh_text_only=True,
+                                       native_direct_only=True)
+        self.enterContext(patch.dict(os.environ,{KEY_SLOT:"synthetic-not-a-real-key"}))
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.local_clock_ref",return_value=CLOCK))
+        self.enterContext(patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=CLOCK))
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.OfficialOwnerAccess",
+                                side_effect=AssertionError("no D owner in direct P0")))
+        self.enterContext(patch("desktop.assistant.official_desktop_speech.OfficialListeningAsrAccess.native_recipient",
+                                side_effect=AssertionError("no paired ASR lookup")))
+        self.enterContext(patch("desktop.assistant.direct_listening_asr.HTTPSConnection",
+                                side_effect=AssertionError("no live ASR in fixture")))
+        self.capture=self.enterContext(patch("desktop.voice.mic.Capture.start",
+                                             side_effect=AssertionError("physical capture forbidden")))
+        # Original source construction/type/lease and consent are used; only
+        # hardware-arming is replaced. Stop/mute really retire the never-open
+        # source through ContinuousSpeechSource.stop and its release witness.
+        self.start=self.enterContext(patch("desktop.voice.continuous.ContinuousSpeechSource.start",
+                                           autospec=True,return_value=object()))
+        self.processes=[];self.reviews=[]
+        async def launch(**kw):
+            self.assertTrue(kw["direct_activation_current"]())
+            self.assertEqual(kw["provider_env"],{KEY_SLOT:"synthetic-not-a-real-key"})
+            self.assertEqual(kw["mode"],"guide")
+            self.assertFalse(kw["drive_selected"])
+            reader=asyncio.StreamReader();writer=AOnlyWriter(reader);pipe=NativePipeOwner(reader,writer)
+            await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],
+                drive_selected=kw["drive_selected"],direct_review=kw["direct_review"],display=kw["display"])
+            p=Process(reader,writer,pipe);self.processes.append(p);return p
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.OwnerGeneration.launch",side_effect=launch))
+        self.launcher=DirectNativeLauncher(self.h,None,self.config)
+        self.addCleanup(self.launcher.close)
+        self.addCleanup(self.h.begin_shutdown)
+        self.binding=self.launcher.binding()
+        self.assertTrue(self.h.bind_activated_listening_native(self.binding.owner,self.binding.binding))
+        self.consent=self.h._interaction_consent
+        self.owner=self.binding.owner
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",
+                                side_effect=lambda scope:self.reviews.append(scope) or True))
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent._present_current_native_review",
+                                side_effect=lambda scope,current:current() and (self.reviews.append(scope) or True)))
+
+    def eventually(self,check,timeout=3):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            result=check()
+            if result:return result
+            time.sleep(.01)
+        self.fail("fixture condition not reached")
+
+    def native_send(self,text):
+        a=self.h.native_first_user_actions()
+        ticket=a["begin_text"]()
+        self.assertIsNotNone(ticket)
+        outcome=[]
+        self.assertTrue(a["submit_text"](ticket,text,outcome.append))
+        self.assertFalse(a["submit_text"](ticket,"forbidden replay",outcome.append))
+        self.eventually(lambda:outcome)
+        self.assertEqual(outcome,[True])
+
+    def answered(self,text):
+        s=self.h.snapshot(native=True)
+        return any(row["status"]=="answer" and row["text"]=="合成答复："+text for row in
+                   s.get("nativeFirstDecision",{}).get("records",()))
+
+    def assert_legacy_blocked(self):
+        for payload in ({"kind":"text","text":"old model path"},
+                        {"kind":"voice_capture","enabled":True,"captureRevision":1},
+                        {"kind":"voice_attention"},{"kind":"take_voice_draft"},
+                        {"kind":"official_workbench_focus"}):
+            self.assertFalse(self.h.command(payload),payload["kind"])
+        self.assertFalse(self.h.native_first_text(object(),"wrong owner",7))
+
+    def test_one_scope_keyboard_voice_mute_and_revoke(self):
+        selected=direct_voice_scope("selected-display","c"*64,"Synthetic selected display")
+        self.assertEqual(self.launcher.selected(),selected)
+        self.assertEqual(selected.audio_receiver,direct_recipient())
+        self.assertIsNone(selected.dsh_receiver)
+        self.assertIsNone(self.h.dsh)
+        self.assertEqual(self.processes,[])
+        self.assertEqual(self.reviews,[])
+        self.assertIsNone(self.h._listening_fixture)
+        self.assertFalse(self.h.snapshot(native=True)["voice"]["active"])
+        self.assert_legacy_blocked()
+
+        self.native_send("keyboard one")
+        self.eventually(lambda:self.answered("keyboard one"))
+        self.start.assert_not_called()
+        self.assertFalse(self.consent.status()["activationLive"])
+        self.assertEqual(self.reviews,[selected])
+        self.assertEqual(len(self.processes),1)
+        app=self.h._native_first_application
+        writer=self.processes[0].writer
+        self.assertIsNone(app.dsh)
+        self.assertIsNone(app.ingress._dsh)
+        self.assertIsNone(app.ingress._dsh_target)
+        self.assertEqual(len(writer.model_requests),1)
+        self.assertEqual(list(writer.headers.values())[0]["targets"],[])
+        self.assertFalse(self.h.snapshot(native=True)["nativeFirstControls"]["stop"])
+
+        # Open the actual controller on the same consent/owner. It receives
+        # the direct ASR class, not the paired status/IPC adapter.
+        self.assertTrue(self.consent.enable(self.owner))
+        c=self.h._listening_fixture
+        self.assertIs(type(c._transcribe),DirectListeningAsrAccess)
+        self.assertTrue(c._approval.real and c._approval.direct_asr)
+        self.assertIsNone(c._approval.native_link)
+        self.assertIs(c._transcribe._approval,c._approval)
+        old_source=c._source
+        self.assertEqual(self.start.call_count,1)
+        self.assertIs(self.h._native_first_application,app)
+        self.assertEqual(len(self.processes),1)
+        self.assertEqual(self.reviews,[selected])
+        self.assert_legacy_blocked()
+
+        # An A sent while mic authority is active remains the same task
+        # through local mute and an attempted unrelated/unknown Stop.
+        writer.hold=True
+        self.native_send("keyboard while listening")
+        self.eventually(lambda:writer.pending is not None)
+        self.assertIs(c._source,old_source)
+        self.assertEqual(self.h.native_first_user_actions()["stop_choices"](),())
+        self.assertFalse(self.h.native_first_stop(self.owner,"1"*32,1))
+        self.assertTrue(self.consent.mute(self.owner))
+        self.assertFalse(self.processes[0].stopped)
+        self.assertIs(self.h._native_first_application,app)
+        self.assertTrue(old_source.release_known and old_source.join(0))
+        self.launcher.loop.call_soon_threadsafe(writer._reply,writer.pending)
+        self.eventually(lambda:self.answered("keyboard while listening"))
+
+        # New source generation after mute, same owner and old consent.
+        self.assertTrue(self.consent.enable(self.owner))
+        self.assertIs(self.h._listening_fixture,c)
+        self.assertIsNot(c._source,old_source)
+        self.assertIs(self.h._native_first_application,app)
+        self.assertEqual(self.start.call_count,2)
+        self.assertEqual(self.reviews,[selected])
+        self.assertTrue(self.consent.mute(self.owner))
+        writer.hold=False
+        self.native_send("keyboard after mute")
+        self.eventually(lambda:self.answered("keyboard after mute"))
+        self.assertEqual(len(writer.model_requests),3)
+        self.assertEqual(len(self.processes),1)
+        self.assertTrue(self.consent.revoke(self.owner))
+        self.eventually(lambda:self.processes[0].stopped)
+        self.capture.assert_not_called()
+
+
+class StandaloneEntry(unittest.TestCase):
+    def test_trusted_main_without_dsh_never_spawns_or_pairs(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config=config_at(root)
+        profile=Assistant(root/"profile.sqlite3")
+        runtime=root/"xdg-runtime";runtime.mkdir(mode=0o700)
+        data=root/"xdg-data";data.mkdir()
+        seen=[]
+        argv=["fixture","--confirmed-native-continuous-preview","--assistant-profile",str(profile.path)]
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ,{"XDG_RUNTIME_DIR":str(runtime),"XDG_DATA_HOME":str(data),
+                                                      KEY_SLOT:"synthetic-not-a-real-key"}))
+            stack.enter_context(patch("sys.argv",argv))
+            stack.enter_context(patch.object(companion,"_verified_x11_preview_selection",return_value=True))
+            stack.enter_context(patch.object(companion,"_check_web_assets"))
+            stack.enter_context(patch.object(companion,"_prepare_native",return_value=object()))
+            stack.enter_context(patch("desktop.assistant.direct_native_launcher.local_clock_ref",return_value=CLOCK))
+            no_spawn=stack.enter_context(patch.object(companion.subprocess,"Popen",side_effect=AssertionError("no DSH launch")))
+            no_unshare=stack.enter_context(patch.object(companion.subprocess,"run",side_effect=AssertionError("no DSH preflight")))
+            no_pair=stack.enter_context(patch.object(companion,"OfficialDesktopLink",side_effect=AssertionError("no paired gateway")))
+            # No real server, GTK, native process or device is opened.
+            stack.enter_context(patch.object(companion,"make_server",side_effect=lambda core:contextlib.nullcontext(SimpleNamespace(core=core))))
+            def serve(server,runner):
+                h=server.core;seen.append(h)
+                self.assertIsNone(h.dsh)
+                self.assertTrue(h._native_direct_only and h._dsh_text_only)
+                self.assertFalse(h._canonical_workbench)
+                self.assertFalse(h.snapshot(native=True)["voice"]["active"])
+                self.assertIsNone(h._native_first_application)
+                self.assertIsNone(h._listening_fixture)
+                self.assertFalse(h.command({"kind":"text","text":"legacy"}))
+            stack.enter_context(patch.object(companion,"serve_native",side_effect=serve))
+            stack.enter_context(patch("desktop.assistant.direct_native_launcher.OwnerGeneration.launch",
+                                      side_effect=AssertionError("no native owner before explicit gesture")))
+            self.assertEqual(companion.main(native_first_owner_factory=installed_factory(config),
+                                              native_x11_selection=config,native_direct_only=True),0)
+            no_spawn.assert_not_called();no_unshare.assert_not_called();no_pair.assert_not_called()
+            self.assertEqual(len(seen),1);self.assertTrue(seen[0]._closing)
+            self.assertEqual(list(runtime.iterdir()),[])

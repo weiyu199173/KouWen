@@ -39,6 +39,7 @@ class NativeFirstCapability:
     target_label:str|None=field(default=None,compare=False,repr=False)
     multi_target:bool=False
     audio_enabled:bool=True
+    audio_transport:str="paired"
     def __post_init__(self):
         if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
                 or type(self.receiver) is not InteractionReceiver
@@ -47,6 +48,8 @@ class NativeFirstCapability:
                 or not self.provider_name or type(self.inline_image) is not bool
                 or type(self.context_allowed) is not bool or type(self.context) is not str
                 or type(self.audio_enabled) is not bool or not self.audio_enabled and (self.input!="none" or self.dsh_receiver is not None)
+                or self.audio_transport not in ("direct","paired")
+                or self.audio_transport=="direct" and (not self.audio_enabled or self.input!="none" or self.dsh_receiver is not None)
                 or type(self.multi_target) is not bool or self.multi_target and self.receiver.provider!="deepseek-direct"
                 or len(self.context.encode())>4096 or "\x00" in self.context
                 or not self.context_allowed and self.context
@@ -100,8 +103,10 @@ class NativeFirstApplication:
         retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,dsh_target_current=None,
         dsh_owner_access=None,
         now_ns=None):
-        if (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
-                or gateway.listening_native is not True or host.dsh is not gateway
+        standalone=(gateway is None and getattr(host,"_native_direct_only",False) is True)
+        if ((not standalone and (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
+                or gateway.listening_native is not True)) or host.dsh is not gateway
+                or standalone and any(x is not None for x in (dsh_describe,dsh_dispatch,dsh_owner_access,first_provider_access,dsh_target_current))
                 or not host._dsh_text_only or type(pipe) is not NativePipeOwner
                 or not all(callable(x) for x in (capability,capability_current,os_permission,
                     authorize_owner,claimed_c_current,retire_input,stop_c,close_owner))
@@ -172,7 +177,13 @@ class NativeFirstApplication:
         if self._closing or self.host._closing or self.host.dsh is not self.gateway:return None
         c=self._cap()
         if c is None:return None
-        audio=OfficialListeningAsrAccess.native_recipient(self.gateway) if c.audio_enabled else None
+        if c.audio_transport=="direct":
+            if self.gateway is not None or not self.host._native_direct_only:return None
+            from .direct_listening_asr import direct_recipient
+            audio=direct_recipient()
+        else:
+            if self.gateway is None:return None
+            audio=OfficialListeningAsrAccess.native_recipient(self.gateway) if c.audio_enabled else None
         if c.audio_enabled and audio is None:return None
         scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver,
                                target_signature=c.target_signature,target_label=c.target_label)

@@ -12,6 +12,14 @@ from desktop.voice.mic import Capture
 from .ordinary_audio_consent import ListeningFixtureApproval
 
 
+def exact_native_asr(approval,access):
+    if approval.direct_asr:
+        from .direct_listening_asr import DirectListeningAsrAccess
+        return type(access) is DirectListeningAsrAccess and access._approval is approval and approval.native_link is None
+    from .official_desktop_speech import OfficialListeningAsrAccess
+    return type(access) is OfficialListeningAsrAccess and access._approval is approval and access._link is approval.native_link
+
+
 class ListeningFixtureController:
     def __init__(self,approval,owner,*,start_capture,transcribe,submit,capture_hint=None,aggregate_timings=None,adaptive_energy=False):
         if (type(approval) is not ListeningFixtureApproval or not approval.current(owner)
@@ -21,9 +29,7 @@ class ListeningFixtureController:
                 or type(adaptive_energy) is not bool):
             raise ValueError("exact listening input owner required")
         if approval.real:
-            from .official_desktop_speech import OfficialListeningAsrAccess
-            if (start_capture!=Capture.start or type(transcribe) is not OfficialListeningAsrAccess
-                    or transcribe._approval is not approval or transcribe._link is not approval.native_link):
+            if start_capture!=Capture.start or not exact_native_asr(approval,transcribe):
                 raise ValueError("real capture requires the exact installed signed provider")
         elif start_capture==Capture.start:
             raise ValueError("explicit synthetic capture and provider required")
@@ -85,6 +91,7 @@ class ListeningFixtureController:
         if self._source is source:
             activation=self._approval.activation
             if activation is not None:activation.veto.set()
+            if self._approval.direct_asr:self._transcribe.retire()
 
     def rebind_activation(self,owner,approval,transcribe):
         # Reuse the existing controller. A new native click has a new
@@ -97,11 +104,9 @@ class ListeningFixtureController:
             old=self._source;prior=self._approval.activation
             if (prior is None or prior.local_current() or approval.activation.generation<=prior.generation
                     or approval.real is not self._approval.real
-                    or approval.native_link is not self._approval.native_link
+                    or approval.native_link is not self._approval.native_link or approval.direct_asr is not self._approval.direct_asr
                     or old is not None and (old.release_known is not True or not old.join(0))):return False
-            if approval.real:
-                from .official_desktop_speech import OfficialListeningAsrAccess
-                if type(transcribe) is not OfficialListeningAsrAccess or transcribe._approval is not approval:return False
+            if approval.real and not exact_native_asr(approval,transcribe):return False
             self._approval,self._transcribe,self._source=approval,transcribe,None
             self._revision+=1;return True
 
@@ -136,6 +141,7 @@ class ListeningFixtureController:
             if action=="revoke":
                 self._revision+=1;self._approval.revoke(owner)
                 if old is not None:old.stop("withdrawn")
+                if self._approval.direct_asr:self._transcribe.retire()
                 return True
             return False
 

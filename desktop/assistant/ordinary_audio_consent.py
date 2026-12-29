@@ -418,6 +418,7 @@ def present_native_audio_approval(owner,*,profile="short"):
 _LISTENING_FIXTURE=object()
 _LISTENING_ACTIVATED_FIXTURE=object()
 _LISTENING_NATIVE_ACTIVATION=object()
+_LISTENING_DIRECT_ACTIVATION=object()
 LISTENING_SEGMENT_MAX_FRAMES=_LONG_SEGMENT_FRAMES
 
 
@@ -425,12 +426,17 @@ class ListeningFixtureApproval:
     def __init__(self,mint,owner,*,seconds,activation=None,native_link=None):
         from .persistent_interaction_consent import InteractionActivation
         if type(owner) is not object:raise ValueError("exact listening owner required")
-        real=mint is _LISTENING_NATIVE_ACTIVATION
+        direct=mint is _LISTENING_DIRECT_ACTIVATION
+        real=mint is _LISTENING_NATIVE_ACTIVATION or direct
         if mint is _LISTENING_ACTIVATED_FIXTURE or real:
             if (seconds is not None or type(activation) is not InteractionActivation
                     or activation.controller._owner is not owner
                     or not activation.authority_current()):raise ValueError("exact native activation required")
-            if real:
+            if direct:
+                from .direct_listening_asr import direct_recipient
+                if native_link is not None or activation.scope.audio_receiver!=direct_recipient() or activation.scope.input!="none" or activation.scope.dsh_receiver is not None:
+                    raise ValueError("exact reviewed independent speech scope required")
+            elif real:
                 from .official_desktop_link import OfficialDesktopLink
                 from .official_desktop_speech import OfficialListeningAsrAccess
                 if (type(native_link) is not OfficialDesktopLink or native_link.is_loopback_fixture
@@ -444,7 +450,7 @@ class ListeningFixtureApproval:
             deadline=time.monotonic()+seconds;generation=0
         else:raise ValueError("bounded or explicitly activated listening fixture required")
         self._owner=owner;self.deadline=deadline;self.activation=activation
-        self.real,self.native_link=real,native_link
+        self.real,self.native_link,self.direct_asr=real,native_link,direct
         self._lock=Lock();self._veto=Event();self._generation=generation
         self._lease=None
 
@@ -497,6 +503,10 @@ def activated_listening_fixture(owner,activation):
 def activated_listening_native(owner,activation,link):
     return ListeningFixtureApproval(_LISTENING_NATIVE_ACTIVATION,owner,
         seconds=None,activation=activation,native_link=link)
+
+
+def activated_listening_direct(owner,activation):
+    return ListeningFixtureApproval(_LISTENING_DIRECT_ACTIVATION,owner,seconds=None,activation=activation)
 
 
 class _ListeningGeneration:

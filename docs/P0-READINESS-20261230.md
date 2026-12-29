@@ -72,3 +72,12 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 - 负责人确认进入 ASR 阶段；现有键盘和只读视觉不得被语音模式取代。实际官包 RC.1 已配置 API，先做零采音、零模型提交的配对预检。
 - 新 bridge preview.10 仅显式诊断时记录固定就绪阶段，不记录原异常、凭据、原音、内容或身份，现有签名 recipient 和原授权不变。实际离线安装通过、18 个文件与源字节一致；Node 28 项 27 通过/1 既有可选跳过（新增诊断负例无 resolve 调用）。
 - 目标机真实官方工作台配对预检得到 services_missing，未得到签名 ASR recipient。已校验 RC.1 官包自带语音输入 bundle 中文 README 明确该功能默认禁用，需在官方插件管理启用「语音输入」，已有 API Key 可用云端识别。下一步启用该官方 bundle 后重新验证真实 recipient；不下载本地模型、不凭此宣称已开麦或转写成功。
+
+## 负责人确认 · 独立 ASR 直连及中文自然表达
+
+01:51 明确接受移除 DSH 工作台语音中转，叩问使用自己的 API 直连官方 DeepSeek `/v1/tools/asr`，专业 DSH 保留独立；01:55 认可同一次首决策理解中文口语、重复、明确改口，保留否定、数字、时间、人名及约束，影响目标的歧义才澄清。历史工作台 bridge 诊断保留用于恢复，不作为新 P0 语音默认入口。
+
+- 实际已校验 RC.1 官包公开 provider：单完整 PCM16/16k mono WAV multipart file、固定 `/v1/tools/asr`、30 秒 timeout、64 KiB 响应、`text` 与可选 `duration_ms`；旧 fixture 的 request_id 不是官方必要字段。新独立直连严格 TLS/固定 SNI、无代理/重定向/重试，实际封存段和原 source lease 仅一次请求，撤权和静音关闭当前尝试。原始转写仅由既有 ContinuousSpeechSource 生成精确 ListeningFinal 并由原 Host 接纳；无本地音频落盘、无额外模型规划。
+- 复用原 CompanionHost、原 NativeFirstApplication、DirectNativeLauncher、Capture/VAD、唯一 native owner、HostFirstIngress。独立 P0 exact gateway=None、不启动官包、不需要 DSH 正常退出或安装就绪；公共旧 typed/voice、D、真实电脑输入保留关闭。真实一次范围授权含 ASR + 首脑 + 已选只读屏，默认不开麦；键盘随时保留，静音不取消已接纳任务；原 paired/D 路历史入口保留但不默认使用。本轮限制仅是真机阶段，不是最终产品边界。
+- 两种原首决策契约统一加入同次自然表述理解规则，不改变输入原文、route JSON schema、任务归属、首帧租约或模型往返次数。实际引擎轮离线重建，和此前轮仅两合同模块及 RECORD 不同，SHA256 83891070dc5f7d9cc453c1f34ed352b0ac0b5aab89e831a4d34936776b1552a3，精确实际 import 已核验。
+- 关键软件回归 26/26（原启动向导、真实本地 TLS、原 Host/owner standalone、同一 owner 的键盘与语音、静音和恢复）。真实本地 TLS 6/6：两段各一次 POST、静音零请求、严格响应、不重试、撤回/释放；新原 Host 2/2，未调用真实 ASR、麦克风和电脑输入。待真人验证真实 API Key 兼容、VAD、ASR、中文改口与全链路时延。

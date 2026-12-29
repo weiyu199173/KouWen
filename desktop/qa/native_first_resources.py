@@ -15,7 +15,7 @@ N=256
 
 class RootResources:
     def __init__(self,core,official):
-        if type(official) is not subprocess.Popen or core.dsh.process is not official:
+        if not (official is None and core.dsh is None and getattr(core,"_native_direct_only",False) is True or type(official) is subprocess.Popen and getattr(core.dsh,"process",None) is official):
             raise ValueError("actual owned official launcher required")
         self.core,self.official=core,official
         self.pages=os.sysconf("SC_PAGE_SIZE");self.hz=os.sysconf("SC_CLK_TCK")

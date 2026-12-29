@@ -13,7 +13,7 @@ from hashlib import sha256
 import json,re,threading
 from freefall.providers.base import StreamTiming
 from .unified_route import (Binding,Decision,DecisionTurn,MAX_HEADER_BYTES,
-                            _line,_pairs,_nonfinite,_size,_uint)
+                            _line,_pairs,_nonfinite,_size,_uint,NATURAL_UTTERANCE)
 
 MAX_TARGETS=8
 MAX_CONTEXT=4096
@@ -23,6 +23,7 @@ _ROUTES=frozenset({("C","new"),("D","new"),
                   ("C","continue"),("C","revise"),("D","continue"),("D","revise")})
 ROUTE_CONTRACT_V2=(
     '根据完整话语、经授权目标别名与最少同任务上下文，以及本次获准当前图像理解用户目标。'
+    + NATURAL_UTTERANCE +
     '首行必须为完整JSON对象，随后换行。'
     'A: {"v":2,"route":"A","disposition":"ready"} 后接自然语言答案；歧义时 disposition=clarify。'
     'C: {"v":2,"route":"C","target":"已提供别名","relation":"new|continue|revise","goal":"完整目标",'
