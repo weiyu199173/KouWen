@@ -41,55 +41,41 @@ def set_native_theme(orb,panel):
     _NATIVE_CHOICE=(orb if orb in ("black","white","silver","inferno") else "black",
                     panel if panel in ("light","dark") else "light")
 
-def rounded_region(width,height,radius):
-    """Logical pixel clip shared by GTK paint and input, symmetric at any scale."""
-    import cairo
+def rounded_rects(width,height,radius):
+    """Local logical pixel bands; no display, Python Cairo or images needed."""
     from math import ceil,sqrt
     w,h=int(width),int(height)
     r=max(0,min(int(radius),w//2,h//2))
-    out=cairo.Region()
-    if w<=0 or h<=0:return out
-    if h>2*r:out.union(cairo.RectangleInt(0,r,w,h-2*r))
+    if w<=0 or h<=0:return ()
+    top=[]
     for y in range(r):
-        inset=max(0,ceil(r-sqrt(r*r-(r-y-.5)**2)-.5))
-        for line in (y,h-1-y):
-            out.union(cairo.RectangleInt(inset,line,w-2*inset,1))
-    return out
+        x=max(0,ceil(r-sqrt(r*r-(r-y-.5)**2)-.5))
+        if top and top[-1][0]==x:
+            left,start,span,count=top[-1]
+            top[-1]=(left,start,span,count+1)
+        else:top.append((x,y,w-2*x,1))
+    middle=[(0,r,w,h-2*r)] if h>2*r else []
+    return tuple(top+middle+[(x,h-y-count,span,count) for x,y,span,count in reversed(top)])
 
 @lru_cache(maxsize=1)
-def _region_writer():
-    """Prefer GI; minimal Ubuntu GTK often omits the optional gi-cairo bridge."""
-    import gi
-    try:
-        gi.require_foreign("cairo")
-    except ImportError:
-        import ctypes as C
-        from .x11_pet_shape import bind
-        # Same GDK/Cairo ABI as the GI method. Only our own GdkWindow is
-        # accepted, never a foreign XID, screenshot, or input operation.
-        gdk=C.CDLL("libgdk-3.so.0");cairo=C.CDLL("libcairo.so.2");ptr=C.c_void_p
-        class Rectangle(C.Structure):
-            _fields_=[(n,C.c_int) for n in ("x","y","width","height")]
-        pointer=bind(C.pythonapi,"PyCapsule_GetPointer",ptr,[C.py_object,C.c_char_p])
-        create=bind(cairo,"cairo_region_create_rectangles",ptr,[C.POINTER(Rectangle),C.c_int])
-        destroy=bind(cairo,"cairo_region_destroy",None,[ptr])
-        bounding=bind(gdk,"gdk_window_shape_combine_region",None,[ptr,ptr,C.c_int,C.c_int])
-        hit=bind(gdk,"gdk_window_input_shape_combine_region",None,[ptr,ptr,C.c_int,C.c_int])
-        def write(surface,region):
-            native=pointer(surface.__gpointer__,None);raw=None
-            if region is not None:
-                rects=[region.get_rectangle(i) for i in range(region.num_rectangles())]
-                rows=(Rectangle*len(rects))(*(Rectangle(v.x,v.y,v.width,v.height) for v in rects))
-                raw=create(rows,len(rows))
-            try:
-                bounding(native,raw,0,0)
-                if surface.get_display().supports_input_shapes():hit(native,raw,0,0)
-            finally:
-                if raw:destroy(raw)
-    else:
-        def write(surface,region):
-            surface.shape_combine_region(region,0,0)
-            if surface.get_display().supports_input_shapes():surface.input_shape_combine_region(region,0,0)
+def _xshape_writer(display_name):
+    """Use the same system XShape as the pet; no optional gi-cairo module."""
+    import atexit
+    import ctypes as C
+    from .x11_pet_shape import InputShape,Rect,bind
+    channel=InputShape(display_name)
+    atexit.register(channel.close)
+    reset=bind(C.CDLL("libXext.so.6"),"XShapeCombineMask",None,
+               [C.c_void_p,C.c_ulong,C.c_int,C.c_int,C.c_int,C.c_ulong,C.c_int])
+    def write(xid,rects):
+        # Only private GTK editor/menu/guide/dialog surfaces. Never someone
+        # else's XID; never use this on the transparent desktop pet.
+        if rects is None:
+            for kind in (0,2):reset(channel.display,xid,kind,0,0,0,0)
+        else:
+            rows=(Rect*len(rects))(*(Rect(*v) for v in rects))
+            for kind in (0,2):channel.replace(channel.display,xid,kind,0,0,rows,len(rows),0,0)
+        channel.sync(channel.display,0)
     return write
 
 def round_native_surface(window,token):
@@ -107,15 +93,25 @@ def round_native_surface(window,token):
         nonlocal last
         surface=widget.get_window()
         if surface is None or not surface.get_display().supports_shapes():return
-        w,h=surface.get_width(),surface.get_height()
+        # X11 GTK may report is_shaped() even with a rectangular server-side
+        # bounding region prior to map. Apply the bounding and input masks
+        # on the actual private X window, including after GTK's first map.
+        from gi.repository import GdkX11
+        if not isinstance(surface,GdkX11.X11Window):return
+        w,h=surface.get_width(),surface.get_height();scale=surface.get_scale_factor()
         if min(w,h)<=1:return
         square=bool(surface.get_state() & (Gdk.WindowState.MAXIMIZED|Gdk.WindowState.FULLSCREEN|Gdk.WindowState.TILED))
-        key=(surface,w,h,square)
+        key=(surface,w,h,scale,square,widget.get_mapped())
         if key==last:return
-        region=None if square else rounded_region(w,h,radius)
-        _region_writer()(surface,region)
+        rects=None if square else rounded_rects(w*scale,h*scale,radius*scale)
+        display=surface.get_display()
+        # The GTK connection must create the XID before the shape connection
+        # is allowed to use it. No desktop data or display pixels are read.
+        display.sync()
+        _xshape_writer(display.get_name())(surface.get_xid(),rects)
         last=key
     window.connect_after("realize",update)
+    window.connect_after("map",update)
     window.connect_after("size-allocate",update)
     window.connect_after("configure-event",update)
     window.connect_after("window-state-event",update)

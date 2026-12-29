@@ -1,6 +1,6 @@
 """Shared interface semantics; actual GTK priority check on the target desktop."""
 import unittest
-from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,native_editor_css,native_menu_css,native_mic_css,web_tokens_css,skin_menu_shell,round_native_surface,rounded_region
+from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,native_editor_css,native_menu_css,native_mic_css,web_tokens_css,skin_menu_shell,round_native_surface,rounded_rects
 
 class VisThemeTests(unittest.TestCase):
     def test_shared_state_colors_and_rounding(self):
@@ -112,18 +112,18 @@ class VisThemeTests(unittest.TestCase):
             menu.destroy();dialog.destroy();Gtk.StyleContext.remove_provider_for_screen(screen,p)
 
     def test_rounded_mask_corners_body_and_small_surfaces(self):
-        try:import cairo
-        except ImportError:self.skipTest("pycairo unavailable")
+        def contains(rects,x,y):
+            return any(l<=x<l+w and t<=y<t+h for l,t,w,h in rects)
         for w,h,r in ((280,36,18),(91,89,16),(129,150,24),(10,9,24),(501,257,24)):
-            mask=rounded_region(w,h,r)
+            mask=rounded_rects(w,h,r)
             for x,y in ((0,0),(w-1,0),(0,h-1),(w-1,h-1)):
-                self.assertFalse(mask.contains_point(x,y))
+                self.assertFalse(contains(mask,x,y))
             for x,y in ((w//2,0),(0,h//2),(w-1,h//2),(w//2,h-1),(w//2,h//2)):
-                self.assertTrue(mask.contains_point(x,y))
+                self.assertTrue(contains(mask,x,y))
             for y in range(h):
                 for x in range(min(r,w)):
-                    self.assertEqual(mask.contains_point(x,y),mask.contains_point(w-1-x,h-1-y))
-        self.assertTrue(rounded_region(1,1,18).contains_point(0,0))
+                    self.assertEqual(contains(mask,x,y),contains(mask,w-1-x,h-1-y))
+        self.assertTrue(contains(rounded_rects(1,1,18),0,0))
 
     def test_real_gtk_toplevel_shaped_before_first_map(self):
         try:
@@ -139,7 +139,25 @@ class VisThemeTests(unittest.TestCase):
             surf=win.get_window()
             if not surf.get_display().supports_shapes():self.skipTest("Display lacks native shape support")
             self.assertFalse(win.get_mapped())
-            self.assertTrue(surf.is_shaped())
+            import ctypes as C
+            from desktop.native.x11_pet_shape import Rect,bind
+            from gi.repository import GdkX11
+            if not isinstance(surf,GdkX11.X11Window):self.skipTest("Not an X11 window")
+            lib=C.CDLL("libX11.so.6");ext=C.CDLL("libXext.so.6");ptr=C.c_void_p;pi=C.POINTER(C.c_int)
+            disp=bind(lib,"XOpenDisplay",ptr,[C.c_char_p])(surf.get_display().get_name().encode())
+            self.assertTrue(disp)
+            read=bind(ext,"XShapeGetRectangles",C.POINTER(Rect),[ptr,C.c_ulong,C.c_int,pi,pi])
+            free=bind(lib,"XFree",C.c_int,[ptr]);close=bind(lib,"XCloseDisplay",C.c_int,[ptr])
+            try:
+                scale=surf.get_scale_factor();w=surf.get_width()*scale;h=surf.get_height()*scale
+                for kind in (0,2):  # real server-side bounding & input, not CSS / is_shaped()
+                    n=C.c_int();order=C.c_int();buf=read(disp,surf.get_xid(),kind,C.byref(n),C.byref(order))
+                    try:rects=[(v.x,v.y,v.w,v.h) for v in buf[:n.value]]
+                    finally:free(buf)
+                    def contains(x,y):return any(l<=x<l+sw and t<=y<t+sh for l,t,sw,sh in rects)
+                    for x,y in ((0,0),(w-1,0),(0,h-1),(w-1,h-1)):self.assertFalse(contains(x,y))
+                    for x,y in ((w//2,0),(0,h//2),(w//2,h//2)):self.assertTrue(contains(x,y))
+            finally:close(disp)
         finally:win.destroy()
 
     def test_real_mic_uses_all_shared_palette_states(self):
