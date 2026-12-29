@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=叩问·联调版
+Comment=图形启动引导：连接 DeepSeek 首脑、外观预览与本轮授权
+Exec="@PYTHON@" -B -m desktop.qa.native_startup_guide --runtime-root "@RUNTIME_ROOT@" --native-root "@NATIVE_ROOT@" --appimage "@APPIMAGE@"
+Path=@REPO@
+Icon=kouwen-horizon-r9
+Terminal=false
+Categories=Utility;
