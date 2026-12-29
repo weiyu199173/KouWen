@@ -100,6 +100,8 @@ class DirectPermit:
             return False
         if [accept["route"],accept["relation"]] not in self.grant["allowed"]:return False
         self.accepted=dict(accept);self.phase="accepted"
+        if self.runtime.selection.c_trial==KEYBOARD_SCROLL_ONCE and accept["route"]=="C":
+            self.runtime.c1_verified_scroll=None
         return True
     def bind_transfer(self,header,reserved,ref,job):
         # The existing one C permit retains only its original exact cancel
@@ -174,6 +176,7 @@ class DirectOwnerBootstrap:
         self.owner,self.selection,self.receiver=owner,selection,receiver
         self.ws=owner.ws;self.pending=self.executing=None;self.closed=False
         self.scope_epoch=None;self.scope_key=None;self.scheduler=None
+        self.c1_verified_scroll=None # only previous independently verified direction in exact scope
         self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
         from .direct_timing import MARKER,DirectTiming
         self.metrics=DirectTiming() if os.environ.get(MARKER)=="1" else None
@@ -287,6 +290,7 @@ class DirectOwnerBootstrap:
                 if (receipt.source_kind!="x11_sync" or not native_clock_required(self.owner)
                         or self.owner.platform!="linux" or self.owner.mode!="drive"
                         or self.owner.consent is not True):return None
+        if (epoch,key)!=(self.scope_epoch,self.scope_key):self.c1_verified_scroll=None
         self.scope_epoch,self.scope_key=epoch,key
         p=DirectPermit(self,header,frame);self.pending=p
         try:
@@ -314,10 +318,17 @@ class DirectOwnerBootstrap:
                 def owner_current(bound,provider,session,brain,space,max_tokens,actual_verbs):
                     return (bound==b and provider is p.provider and session is self.owner and brain is None
                         and max_tokens==cap and space==NORM1000 and actual_verbs==verbs and p.request_current())
+                prior_scroll=None
+                fact=self.c1_verified_scroll
+                if (self.selection.c_trial==KEYBOARD_SCROLL_ONCE and verbs==frozenset({"scroll"})
+                        and header["context_allowed"] is True and b.frame_identity is not None
+                        and fact is not None and fact[:3]==(self.scope_epoch,self.scope_key,b.frame_identity.epoch)):
+                    prior_scroll=fact[3]
                 return FirstDecisionAttempt(b,p.provider,session=self.owner,verbs=verbs,frame_lease=p.lease,
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
-                    on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial)
+                    on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial,
+                    prior_verified_scroll=prior_scroll)
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return None
@@ -387,6 +398,7 @@ class DirectOwnerBootstrap:
         p.retire("exact native C Stop")
         return actual
     def stop(self):
+        self.c1_verified_scroll=None
         self.cancel_connection_warm()
         for p in (self.pending,self.executing):
             if p is not None:p.retire("owner Stop")

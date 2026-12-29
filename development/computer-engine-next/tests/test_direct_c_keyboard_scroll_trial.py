@@ -25,6 +25,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         create=ComputerSession.create
         async def actual_create(owner,data):
+            self.initial_ring=owner.ring
             with patch.dict(os.environ,{TRIAL_SLOT:KEYBOARD_SCROLL_ONCE}):
                 return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),COMMAND_CLOCK_CAPABILITY]))
         def jpeg_value(value):
@@ -36,7 +37,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         self.lanes=[];self.states=[];self.stamps={}
         self.proposal="scroll 750 500 0 120";self.whole_done=.99;self.effect=VERIFIED
         self.first_http_status=200;self.first_wire_override=None;self.first_complete=True;self.change_frame_during_model=False;self.first_update_frame=None
-        self.omit_clock=False;self.wait_verify=None
+        self.omit_clock=False;self.wait_verify=None;self.verify_wire_override=None
         self.verify_started=asyncio.Event()
         receive=self.s.receive;original_send=self.ws.send
         async def stamped(msg):
@@ -86,7 +87,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
                     if q["name"]==EFFECT_NAME:row["choice"]=self.effect
                     else:row["probability"]=self.whole_done if q["name"]=="step_done" else 0.
                     rows.append(row)
-                text=json.dumps({"answers":rows})
+                text=json.dumps({"answers":rows}) if self.verify_wire_override is None else self.verify_wire_override
             else:
                 self.lanes.append("unexpected continuation")
                 text="scroll 750 500 0 120\n"
@@ -331,11 +332,71 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
             self.states.clear()
             self.proposal=f"scroll 750 500 0 {dy}"
             h,tx=self.transaction(seq);_,r=await self.submit(h,tx)
+            content=self.posts[-1]["messages"][-1]["content"]
+            payload=json.loads(next(x["text"] for x in content if x["type"]=="text"))
+            if seq==1:self.assertNotIn("prior_verified_scroll",payload)
+            else:self.assertEqual(payload["prior_verified_scroll"],"down")
             self.assertEqual(r["route"],"C");await self.accept(h,tx,r);await self.finish()
             self.assertEqual(self.states,["running","verified"])
         self.assertEqual([c["line"] for c in self.physical()],
                          ["scroll 240 90 0 120","scroll 240 90 0 -120"])
         self.assertEqual(self.lanes,["first","verify","first","verify"])
+
+    async def test_ordinary_burst_during_strict_verify_keeps_original_action_and_readback(self):
+        # A 4fps real capture source may advance beyond the default 8
+        # slots while the one independent cloud verifier is still reading.
+        self.wait_verify=asyncio.Event()
+        h,tx=self.transaction();_,r=await self.submit(h,tx);await self.accept(h,tx,r)
+        await asyncio.wait_for(self.verify_started.wait(),1)
+        original=self.s._kouwen_active_c_seed._action.frame
+        readback=self.s._kouwen_active_c_seed._verify_frame
+        for _ in range(9):await self.frame("yellow",self.at+.15)
+        self.wait_verify.set();await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+        self.assertIs(self.s.ring,self.initial_ring)
+        self.assertEqual(self.s.ring._frames.maxlen,16)
+        self.assertEqual(self.config.ring_size,8)
+        self.assertTrue(any(f is original for f in self.s.ring.latest(16)))
+        self.assertTrue(any(f is readback for f in self.s.ring.latest(16)))
+        self.assertEqual(self.lanes,["first","verify"]);self.assertEqual(len(self.physical()),1)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]
+        self.assertEqual(counts["verify"]["counts"]["effectModelVerified"],1)
+        self.assertEqual(counts["native"]["counts"]["independentEffect"],1)
+
+    async def test_exhausted_retention_still_reports_unknown_and_fixed_source_evicted(self):
+        self.wait_verify=asyncio.Event()
+        h,tx=self.transaction();_,r=await self.submit(h,tx);await self.accept(h,tx,r)
+        await asyncio.wait_for(self.verify_started.wait(),1)
+        for _ in range(17):await self.frame("yellow",self.at+.15)
+        self.wait_verify.set();await self.finish()
+        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.lanes,["first","verify"]);self.assertEqual(len(self.physical()),1)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]
+        self.assertEqual(counts["verify"]["counts"]["strictVerified"],1)
+        self.assertEqual(counts["verify"]["counts"]["effectModelVerified"],1)
+        self.assertEqual(counts["verify"]["counts"]["effectPostRejected"],1)
+        self.assertEqual(counts["verify"]["counts"]["effectSourceEvicted"],1)
+        self.assertEqual(counts["native"]["counts"]["independentEffect"],0)
+
+    async def test_strict_sse_model_effect_unknown_has_separate_anonymous_reason(self):
+        self.effect=UNKNOWN
+        h,tx=self.transaction();_,r=await self.submit(h,tx);await self.accept(h,tx,r);await self.finish()
+        self.assertEqual(self.states,["running","unknown"])
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]
+        self.assertEqual(counts["verify"]["counts"]["strictVerified"],1)
+        self.assertEqual(counts["verify"]["counts"]["effectModelUnknown"],1)
+        self.assertNotIn("effectModelVerified",counts["verify"]["counts"])
+        self.assertEqual(counts["native"]["counts"]["independentEffect"],0)
+
+    async def test_strict_sse_malformed_effect_reply_not_confused_with_model_unknown(self):
+        self.verify_wire_override='{"answers":[]}'
+        h,tx=self.transaction();_,r=await self.submit(h,tx);await self.accept(h,tx,r);await self.finish()
+        self.assertEqual(self.states,["running","unknown"])
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]
+        self.assertEqual(counts["verify"]["counts"]["strictVerified"],1)
+        self.assertEqual(counts["verify"]["counts"]["effectReplyMalformed"],1)
+        self.assertNotIn("effectModelUnknown",counts["verify"]["counts"])
+        self.assertEqual(counts["native"]["counts"]["independentEffect"],0)
 
     async def test_exact_stop_after_input_during_independent_effect(self):
         self.wait_verify=asyncio.Event()

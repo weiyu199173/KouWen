@@ -46,4 +46,13 @@ class NativeEditorLifecycleTests(unittest.TestCase):
         self.assertIn('entry.connect("preedit-changed",preedit)',section)
         self.assertIn('and not composing[0]',section)
         self.assertIn('d.connect("focus-out-event",focus_out)',section)
+        # The original native Entry/IM context is cached, while each open
+        # creates a new ticket and a new one-shot draft lifecycle.
+        self.assertIn("if editor_cache[0] is None:",section)
+        self.assertIn("editor_cache[0]=(d,entry,send,composing,life_ref)",section)
+        self.assertIn("d,entry,send,composing,life_ref=editor_cache[0]",section)
+        self.assertIn("life_ref[0]=NativeEditorLifecycle(",section)
+        self.assertIn('entry.set_text("");send.set_sensitive(False);d.hide()',section)
+        self.assertIn("life_ref[0] is life",section)
+        self.assertNotIn('d.destroy()',section)
         self.assertIn('def context_menu(_view,_menu,event,_hit,qa_menu=False):\n        close_native_keyboard()',src)

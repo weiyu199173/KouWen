@@ -36,6 +36,11 @@ FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisual
 
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
+EFFECT_COUNTS=("effectPreRejected","effectPostRejected","effectActionMissing","effectScopeLost",
+    "effectSourceEvicted","effectReadbackEvicted","effectReadbackMismatch","effectAckMismatch","effectSourceMismatch",
+    "effectLedgerMismatch","effectReadbackExpired","effectDuplicateQuery","effectQuestionShape",
+    "effectReplyMalformed","effectTransportUnverified","effectModelUnknown","effectModelVerified",
+    "effectAttestationRejected","effectException","effectProofRejected","effectLedgerRejected")
 FRAME_COUNTS=("prePostFrameMiss","prePostFrameRenewed","firstTerminalQueued","firstNonterminalQueued",
               "firstAuthorityLost","firstReceiptError","firstReplyQueueFull","firstReplySent","firstReplySendError","firstDeltaCoalesced")
 ACTION_SPANS=("reserveFrameAge","reserveToFirstInputIntent","inputIntentToAck","ackToNextInputIntent","ackToIndependentEffect","reserveToVerifiedTask")
@@ -65,7 +70,7 @@ class DirectTiming:
                 scale=1 if name=="jpegBytes" else 1e6
                 def q(f):return round(nums[ceil(len(nums)*f)-1]/scale,3)
                 durations[name]={"n":len(nums),"p50":q(.5),"p95":q(.95)}
-            optional=FRAME_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else ())
+            optional=FRAME_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else EFFECT_COUNTS if lane=="verify" else ())
             cn=(*cn,*(n for n in optional if (lane,n) in counts))
             out[lane]={"counts":{n:counts.get((lane,n),0) for n in cn},"samples":durations}
         return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out}
@@ -93,7 +98,7 @@ def checked_summary(raw):
         for lane,node in out["lanes"].items():
             cn=ACTION_COUNTS if lane=="native" else COUNTS
             sn=ACTION_SPANS if lane=="native" else SPANS
-            optional=FRAME_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else ())
+            optional=FRAME_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else EFFECT_COUNTS if lane=="verify" else ())
             if (set(node)!={"counts","samples"} or not set(cn)<=set(node["counts"])<=set(cn+optional) or not set(node["samples"])<=set(sn)
                     or any(type(v) is not int or not 0<=v<2**53 for v in node["counts"].values())):return None
             for v in node["samples"].values():

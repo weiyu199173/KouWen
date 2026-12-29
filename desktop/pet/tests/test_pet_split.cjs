@@ -2201,3 +2201,27 @@ test('C/D summary opens unified reader only when exact receipt is still present'
   assert.equal(f.commands.length,0);
  }
 });
+
+test('C readback uncertainty removes existing bubble, leaves truthful conversation and native Stop',()=>{
+ const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0');
+ const scope=id(99),running={requestId:id(1),taskId:id(101),revision:1,status:'computer_running',route:'C',text:''};
+ const show=(r,stop)=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,
+   nativeFirstControls:{text:true,stop},nativeFirstDecision:{scope,records:[r]},
+   nativeConversation:{scope,records:[r.status==='computer_unknown'?{...r,elapsedMs:2150}:r]}});
+ show(running,true);
+ assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+ assert.equal($('task-briefs').children.length,1);
+ const unknown={...running,status:'computer_unknown'};
+ // Visibility of the genuine native Stop is supplied independently by
+ // Host; suppressing a verification detail must never hide/claim Stop.
+ show(unknown,true);
+ assert.equal($('task-briefs').children.length,0);
+ assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+ show(unknown,false);assert.equal($('stop').hidden,true);
+ f.step(10000);show(unknown,false);
+ assert.equal($('task-briefs').children.length,0);
+ f.api.openConversation();
+ assert.equal($('native-conversation-list').children.length,1);
+ assert.match($('native-conversation-list').children[0].children[0].textContent,/操作结果待核对.*用时 2\.1 秒/);
+ assert.equal(f.commands.length,0);
+});

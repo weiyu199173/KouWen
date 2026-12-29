@@ -20,7 +20,7 @@ class ComputerSession(TargetedStopMixin,Session):
         self._direct_no_screen=False
         self.voice_input=VoiceRuntime(self,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=cut_off_open)
     async def create(self,data):
-        from .direct_owner_bootstrap import selection_from_environment,configure_direct_owner,DirectOwnerBootstrap
+        from .direct_owner_bootstrap import selection_from_environment,configure_direct_owner,DirectOwnerBootstrap,KEYBOARD_SCROLL_ONCE
         selection=selection_from_environment()
         if selection is not None:
             if self.owner is not True or self.local or self.ws is None:
@@ -28,6 +28,29 @@ class ComputerSession(TargetedStopMixin,Session):
             configure_direct_owner(self.cfg,selection)
             self._direct_selection=selection
             caps=data.get("capabilities")
+            if selection.c_trial==KEYBOARD_SCROLL_ONCE:
+                from .native_frame_factory import CAPABILITY,DISPLAY_WITNESS_CAPABILITY
+                from .verified_readback import COMMAND_CLOCK_CAPABILITY
+                if (data.get("platform")=="linux" and data.get("mode")=="drive"
+                        and data.get("capture")=="screen" and data.get("drive_consent") is True
+                        and isinstance(caps,list) and all(c in caps for c in
+                            (CAPABILITY,DISPLAY_WITNESS_CAPABILITY,COMMAND_CLOCK_CAPABILITY))):
+                    # The sole authenticated C1 owner uses the existing
+                    # factory's bounded 16-receipt history. The upstream
+                    # default 8-slot JPEG ring otherwise evicts the actual
+                    # pre-action frame during a normal independent readback.
+                    # Resize only its still-empty original ring under its
+                    # own lock; no second active capture, no global config
+                    # mutation, and no change to proposal age/permission.
+                    from collections import deque
+                    from freefall.capture.ring import FrameRing
+                    ring=self.ring
+                    if type(ring) is not FrameRing:raise ValueError("original trial frame ring required")
+                    with ring._lock:
+                        if (ring._frames or ring._seq!=0 or ring._waiters or ring._saw_meta
+                                or ring.changes or ring.last_changed_t is not None):
+                            raise ValueError("trial frame ring must be empty before owner capture")
+                        ring._frames=deque(maxlen=16)
             if isinstance(caps,list) and "kouwen.no-screen.v1" in caps:
                 # Same authenticated native Client, actual no-device
                 # backend. No image or simulated display. The original

@@ -312,6 +312,104 @@ class SessionSeed:
         except Exception:
             return None
 
+    async def _scroll_readback_frame(self, action, timeout, required):
+        """C1 post-ACK selection only: prefer latest actual changed target view.
+
+        The immutable pre-input point is an observation anchor, not proof
+        that scrolling worked. Keep original signed frames and ACK; never
+        relabel a frame, crop the model payload, recapture or post again.
+        """
+        from .verified_readback import matches_frame,retained,readback_after_ack
+        if (not required or not self.lease.scroll_target_bound or action.verb!="scroll"
+                or action.frame is not self.frame or action.identity!=self.binding.frame_identity
+                or action.line!=self.command.as_written
+                or not self.lease.scroll_target_matches(action.frame,self.command)):
+            return None
+        s=self._owner;base=action.identity;mapping=base.mapping
+        w,h=mapping.frame_width,mapping.frame_height
+        x,y=self.command.args["x"],self.command.args["y"]
+        # Same bounded neighborhood as the original scroll-point witness.
+        # Clipping at the physical edge is only for candidate selection:
+        # it neither extends the pre-action witness nor grants input.
+        rx=max(48,min(96,w//10));ry=max(36,min(96,h//6))
+        box=(max(0,x-rx),max(0,y-ry),min(w,x+rx+1),min(h,y+ry+1))
+        cache={}
+        def digest(f,i):
+            if i.content_sha256 in cache:return cache[i.content_sha256]
+            value=None
+            try:
+                if (len(cache)<17 and 0<w*h<=4*1024*1024
+                        and 0<len(f.jpeg)<=3*1024*1024):
+                    from io import BytesIO
+                    from hashlib import sha256
+                    from PIL import Image
+                    with Image.open(BytesIO(f.jpeg)) as im:
+                        if im.format=="JPEG" and im.size==(w,h):
+                            value=sha256(im.crop(box).convert("RGB").tobytes()).digest()
+            except (OSError,ValueError,TypeError):pass
+            if len(cache)<17:cache[i.content_sha256]=value
+            return value
+
+        if not matches_frame(action.frame,base) or not retained(s.ring,action.frame):return None
+        original=digest(action.frame,base)
+        loop=asyncio.get_running_loop();deadline=loop.time()+timeout
+        cursor=action.frame.seq;change_due=None;unchanged_due=None
+        while self._task_current() and retained(s.ring,action.frame):
+            rows=s.ring.latest(16)
+            # Poll the existing ring outside its nonrecursive waiter lock.
+            # Only completed post-ACK observations of the SAME mapping.
+            # Ignore unrelated display/geometry changes, late old metadata
+            # and any frame lacking native timestamp/receipt/authority.
+            observations=[]
+            for f in reversed(rows):
+                if f.seq<=base.frame_seq:break
+                if f.meta.get("meta_received") is True:cursor=max(cursor,f.seq)
+                i=self._identity(f)
+                if (i is None or i.mapping!=mapping
+                        or not 0<=self.lease._now()-i.captured_ns<=self.lease._age
+                        or not readback_after_ack(base,i,f,self._ack,required=True)):
+                    continue
+                observations.append((f,i,digest(f,i)))
+                if len(observations)>=2:break
+            now=loop.time()
+            if observations:
+                f,i,value=observations[0]
+                # The ROI is only a local readiness cue. If it cannot be
+                # decoded, the original independent full-image verifier
+                # may still establish the effect from this valid readback.
+                choose=original is None or value is None
+                if not choose and value!=original:
+                    unchanged_due=None
+                    if change_due is None:change_due=min(deadline,now+.28)
+                    choose=(len(observations)>1 and observations[1][2]==value
+                            or now>=change_due)
+                else:
+                    change_due=None
+                    # A scroll over blank content can move other visible
+                    # page features without changing this ROI. Once an actual
+                    # post-ACK frame exists, allow a short additional grace;
+                    # do not exhaust the full readback budget before the
+                    # independent model sees the latest real observation.
+                    if unchanged_due is None:unchanged_due=min(deadline,now+.65)
+                    choose=choose or now>=unchanged_due
+                if choose or now>=deadline:
+                    # Never cherry-pick an earlier changed frame after the
+                    # newest valid target returned to its original state.
+                    # ACK alone/changed pixels are NOT the effect verdict.
+                    return f if (self._task_current() and self._identity(f)==i
+                                 and 0<=self.lease._now()-i.captured_ns<=self.lease._age
+                                 and retained(s.ring,action.frame)) else None
+            else:change_due=unchanged_due=None
+            if now>=deadline:return None
+            left=min(deadline,change_due if change_due is not None else deadline,
+                     unchanged_due if unchanged_due is not None else deadline)-now
+            # Existing event-driven stream, bounded 50ms Stop recheck,
+            # not another grab. A slow animation cannot extend the budget.
+            if left>0:
+                await s.ring.wait_next_after(cursor,self._ack_t,min(.05,left),self._ack["at"])
+            else:await asyncio.sleep(0)
+        return None
+
     async def get_readback_frame(self):
         if self._action is None or self._ack is None or not self._task_current():
             return None
@@ -322,6 +420,14 @@ class SessionSeed:
             ok,stamp=command_clock(self._ack,base,required=required)
             if not ok:return None
             timeout=min(2.0,b.cfg.app_response_timeout_s)
+            if self.lease.scroll_target_bound:
+                # C1 always requires the native absolute command clock;
+                # leave every other C/legacy readback path untouched.
+                if stamp is None:return None
+                f=await self._scroll_readback_frame(action,timeout,required)
+                if f is None:return None
+                self._verify_frame=f
+                return f
             def proved(f):
                 i=self._identity(f)
                 return i is not None and readback_after_ack(base,i,f,self._ack,required=required)
@@ -363,12 +469,16 @@ class SessionSeed:
 
     def note_verified(self, frame, p):
         from .verified_readback import VerifiedReadback,native_clock_required
+        def reject(reason):
+            timing=getattr(self.provider,"_kouwen_timing",None)
+            if timing is not None:timing.count("verify",reason)
+            return False
         if (frame is not self._verify_frame or self._ack is None or self._action is None
                 or type(p) not in (float,int) or not 0<=p<=1 or not self._task_current()):
-            return False
+            return reject("effectProofRejected")
         identity=self._identity(frame)
         if identity is None:
-            return False
+            return reject("effectProofRejected")
         proof=VerifiedReadback.attest(self.binding,ring=self._owner.ring,
             command_id=self._ack["cmd_id"],native_reply=self._ack,observed_frame=frame,
             observed_identity=identity,
@@ -376,8 +486,10 @@ class SessionSeed:
             authority_current=lambda b,f,i:self._identity(f)==i,
             require_native_clock=native_clock_required(self._owner),
             source_identity=self._action.identity,source_frame=self._action.frame)
-        if proof is None or not self._task_current() or not self.action_ledger.verified(proof):
-            return False
+        if proof is None or not self._task_current():
+            return reject("effectProofRejected")
+        if not self.action_ledger.verified(proof):
+            return reject("effectLedgerRejected")
         self._proof=proof
         return True
 

@@ -635,6 +635,10 @@
     unknown:['结果待核对','未取得可核对的完整结果，请勿自动重试。',true],
     withdrawn_unknown:['已撤回','本机已撤回；已送达内容仍需核对。',true]
   });
+  // These exact C states are task/conversation details, not a separate
+  // desktop notification to dismiss. Preserve terminal uncertainty as
+  // uncertainty; never imply success or remove a real failure/Stop.
+  const cVerificationDetails=new Set(['computer_deferred','computer_reobserved','computer_unknown']);
   function firstFacts(s){
     const v=s?.nativeFirstDecision;
     if(!v||typeof v!=='object'||Object.keys(v).length!==2||!isId(v.scope,ID32)||
@@ -654,12 +658,13 @@
          r.status.startsWith('dsh_')&&r.route!=='D')return null;
       seen.add(r.requestId);
       const [title,label,fixed]=firstLabels[r.status];
+      const detailOnly=r.route==='C'&&cVerificationDetails.has(r.status);
       const body=r.status==='answer'||r.status==='provisional'||r.status==='dsh_completed'?r.text:'';
       const summary=body&&r.status!=='dsh_completed'?boundedReplyPreview(body,false)||label:label;
       // The local display id is the immutable input request, not a task
       // control ID. No action/permission or DSH Session reference is exposed.
-      out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed&&r.status!=='answer']),
-        firstInput:true,firstRoute:r.route||null,ordinaryReadable:r.status==='answer',
+      out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed&&r.status!=='answer'&&!detailOnly]),
+        firstInput:true,firstRoute:r.route||null,firstDetailOnly:detailOnly,ordinaryReadable:r.status==='answer',
         firstQuestion:r.inputText||'',firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
         boundTaskId:r.taskId,boundRevision:r.revision,
         // Internal display latch only. The original Host's actual
@@ -772,7 +777,10 @@
     const groupOf=f=>f.eventSeq===undefined?null:JSON.stringify([identityOf(f),f.turn]);
     const keyOf=f=>f.eventSeq===undefined?identityOf(f):JSON.stringify([groupOf(f),f.eventSeq]);
     const isCurrent=r=>r&&(firstKeys.has(r.key)||r.key===currentKey||currentGroup!==null&&groupOf(r)===currentGroup);
-    const active=r=>r&&!r.closed;
+    // Detail-only records still participate in exact scope, revision,
+    // terminal latching and the task list. They consume no flow slot,
+    // require no dismissal and never compete with A/D or real C results.
+    const active=r=>r&&!r.closed&&!r.firstDetailOnly;
     const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
     const nextWaiting=()=>{
       const q=waiting(), fixed=q.find(r=>r.fixed);
