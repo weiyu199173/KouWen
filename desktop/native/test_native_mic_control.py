@@ -130,6 +130,12 @@ class NativeMicProjection(unittest.TestCase):
             notice=project_native_mic(consent,controller)
             self.assertIn(word,notice.notice);self.assertIn("仍在聆听",notice.notice)
             self.assertEqual(notice.key,original_key);self.assertTrue(notice.active)
+        for issue,status in (("asr_http401","401"),("asr_http402","402"),("asr_http403","403"),
+                             ("asr_http429","429"),("asr_http503","503"),("asr_http5xx","5xx")):
+            source._stream_issue=issue
+            notice=project_native_mic(consent,controller)
+            self.assertIn("HTTP "+status,notice.notice)
+            self.assertEqual(notice.key,original_key);self.assertTrue(notice.active)
         source._stream_issue="unexpected raw private text"
         self.assertIsNone(project_native_mic(consent,controller).notice)
         source._stream_issue="host_unaccepted"

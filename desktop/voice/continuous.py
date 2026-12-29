@@ -1045,11 +1045,18 @@ class ContinuousSpeechSource:
             asr_start=time.monotonic_ns() if job.sealed_ns is not None else None
             text=self._stream_transcribe(segment,current)
             asr_end=time.monotonic_ns() if asr_start is not None else None
-            segment=None
             if (type(text) is not str or not text.strip() or len(text)>MAX_TEXT_CHARS
                     or any(unicodedata.category(c).startswith("C") for c in text)):
-                with self._cond:self._stream_issue="asr_unconfirmed"
+                issue="asr_unconfirmed"
+                # Only the exact original direct adapter's fixed status for
+                # this sealed segment may explain failure. No provider text.
+                from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess,ASR_SAFE_ISSUES
+                if type(self._stream_transcribe) is DirectListeningAsrAccess:
+                    observed=self._stream_transcribe.failure_issue(segment)
+                    if observed in ASR_SAFE_ISSUES:issue=observed
+                with self._cond:self._stream_issue=issue
                 return
+            segment=None
             with self._cond:
                 if not self._listening_job_current_locked(job):return
                 r=ListeningFinal(self,self._token,self._listening.generation,

@@ -107,6 +107,8 @@ class Schema(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("openssl"), "owned TLS fixture requires openssl")
 class ActualDirectListening(unittest.TestCase):
+    c_trial=None
+
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         cert, key = root / "cert", root / "tls-key"
@@ -138,7 +140,13 @@ class ActualDirectListening(unittest.TestCase):
         self.enterContext(patch.object(direct.socket, "getaddrinfo", side_effect=resolve))
         self.enterContext(patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:1", "ALL_PROXY": "http://127.0.0.1:1"}))
         self.owner = object()
-        self.scope = replace(scope_for(), audio_receiver=direct.direct_recipient())
+        if self.c_trial is None:
+            self.scope = replace(scope_for(), audio_receiver=direct.direct_recipient())
+        else:
+            # Actual desktop guide/launcher direct receiver construction
+            # and exact C1 schema5; only the local OS/Gate is a fixture.
+            from .direct_native_launcher import direct_voice_scope
+            self.scope = direct_voice_scope("selected-display","c"*64,"Synthetic selected display",c_trial=self.c_trial)
         app = Assistant(root / "profile.sqlite3")
         activated = []
         def retire(a):
@@ -154,7 +162,14 @@ class ActualDirectListening(unittest.TestCase):
         self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope", return_value=True))
         self.assertTrue(self.c.enable(self.owner))
         self.activation = activated[-1]
-        self.approval = activated_listening_direct(self.owner, self.activation)
+        self.approval = activated_listening_direct(self.owner, self.activation,c_trial=self.c_trial)
+        if self.c_trial is not None:
+            self.assertEqual(self.scope.c_trial,self.c_trial)
+            self.assertEqual(self.scope.input,"selected-display")
+            self.assertEqual(json.loads(self.scope.canonical())["schema"],5)
+            self.assertTrue(self.c.store.matches(self.c.store.observe(),self.scope))
+            self.assertTrue(self.activation.authority_current())
+            with self.assertRaises(ValueError):activated_listening_direct(self.owner,self.activation)
         self.asr = direct.DirectListeningAsrAccess(self.approval, self.owner, KEY)
         self.assertTrue(self.asr.provider_ready())
         self.addCleanup(self.asr.retire)
@@ -215,6 +230,41 @@ class ActualDirectListening(unittest.TestCase):
         self.assertEqual([r.ordinal for r in self.finals], [s.ordinal for s in self.segments])
         self.assertTrue(all(r.source is self.source and r.generation==self.activation.generation for r in self.finals))
         self.assertIsNone(self.source._listening._transport)
+        counts=self.asr.diagnostic_snapshot()
+        self.assertEqual((counts["postAttempt"],counts["postWritten"],counts["http200"],counts["responseAccepted"]),(2,2,2,2))
+
+    def test_safe_http_failure_categories_and_recovery_without_retries(self):
+        from .continuous_listening import _activation_observation
+        # Response bodies deliberately contain fake private content. Failure
+        # info must never carry it into the source, screen or diagnostic.
+        statuses=(401,402,403,429,503,500,200)
+        self.server.respond=lambda n,_:(statuses[n-1],
+            b'{"text":"valid final"}' if statuses[n-1]==200 else b'{"error":"PRIVATE ERROR TEXT"}',False,[])
+        self.open()
+        for index,status in enumerate(statuses,1):
+            self.say(3500+index*90)
+            self.assertTrue(wait(lambda:len(self.replays)==index,3))
+            expected="asr_http5xx" if status==500 else "asr_http"+str(status)
+            if status!=200:
+                self.assertTrue(wait(lambda:self.source._stream_issue==expected,3))
+                self.assertEqual(self.finals,[])
+                self.assertIsNone(self.asr.failure_issue(replace(self.segments[-1])))
+            else:
+                self.assertTrue(wait(lambda:len(self.finals)==1,3))
+                self.assertIsNone(self.source._stream_issue)
+            self.assertEqual(len(self.server.posts),index)  # never automatic retry
+            self.assertTrue(self.source.current(self.source._token))
+        row=_activation_observation(self.source)
+        counts=row["directAsr"]
+        for k in ("dnsResolved","tcpConnected","tlsConnected","postAttempt","postWritten","responseHeaders"):
+            self.assertEqual(counts[k],len(statuses),k)
+        for k in ("http401","http402","http403","http429","http503","httpOther5xx","http200","responseAccepted"):
+            self.assertEqual(counts[k],1,k)
+        self.assertEqual(row["accepted"],1)
+        self.assertEqual(row["lastIssue"],{})
+        self.assertNotIn("PRIVATE",json.dumps(row))
+        self.assertNotIn(KEY,json.dumps(row))
+        self.assertEqual(self.server.invalid,0)
 
     def test_no_follow_redirect_or_retry_or_malformed_as_transcript(self):
         replies = [(302,b'{}',False,[("Location","https://example.invalid/asr")]),
@@ -259,3 +309,7 @@ class ActualDirectListening(unittest.TestCase):
         self.assertEqual(self.server.posts,[])
         self.assertEqual(self.finals,[])
         release.set()
+
+
+class ActualC1DirectListening(ActualDirectListening):
+    from .native_c_trial import C_TRIAL_KEYBOARD_SCROLL as c_trial

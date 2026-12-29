@@ -11,12 +11,13 @@ from collections import Counter,deque
 from desktop.voice.continuous import ContinuousSpeechSource,_REASONS
 from desktop.voice.mic import Capture,CAPTURE_FAILURE_KINDS
 from .ordinary_audio_consent import ListeningFixtureApproval
+from .direct_listening_asr import DirectListeningAsrAccess,ASR_DIAGNOSTICS,ASR_SAFE_ISSUES
 
 
 # Exit-only, opt-in aggregates. Keep fixed vocabulary as dictionary keys and
 # numeric values only, never arbitrary strings, source IDs or timestamps.
 ACTIVATION_WINDOW=16
-_ISSUES=frozenset(("decoder_backlog","segment_unconfirmed","asr_unconfirmed","host_unaccepted"))
+_ISSUES=frozenset(("decoder_backlog","segment_unconfirmed","asr_unconfirmed","host_unaccepted"))|ASR_SAFE_ISSUES
 _INCOMPLETE=frozenset(("short","too_long","no_wake","invalid_text","empty","decode_failed"))
 _COUNT_LIMIT=(1<<53)-1
 
@@ -64,6 +65,11 @@ def _activation_observation(source):
     failed=(_one(raw.get("captureFailureKind"),CAPTURE_FAILURE_KINDS,unknown=True)
             if reason=="capture_failed" else {})
     joined=source.join(0) if reason is not None else False
+    adapter=getattr(source,"_stream_transcribe",None)
+    direct_asr=None
+    if type(adapter) is DirectListeningAsrAccess:
+        data=adapter.diagnostic_snapshot()
+        direct_asr={k:_count(data.get(k)) for k in sorted(ASR_DIAGNOSTICS)}
     return {
         "jobStarted":_count(raw.get("decodeStarted")),"accepted":_count(raw.get("decodeAccepted")),
         "onsets":_count(raw.get("onsets")),"segments":_count(raw.get("segments")),
@@ -72,6 +78,7 @@ def _activation_observation(source):
         "releaseKnown":_flag(release),"joined":_flag(joined),
         "retiredBy":retired,"captureFailureBy":failed,"lastIssue":_one(issue,_ISSUES),
         "lastIncompleteBy":_one(raw.get("incompleteReason"),_INCOMPLETE),
+        "directAsr":direct_asr,  # local opt-in exit report only
         "latency":_series(raw.get("listeningLatency"),("sampleCount","completedCount"),
                           ("queue","asr","host","sealedToAccepted")),
         "endpoint":_series(raw.get("listeningEndpoint"),("sampleCount","sealedCount"),
