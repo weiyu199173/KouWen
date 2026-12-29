@@ -635,10 +635,10 @@
     unknown:['结果待核对','未取得可核对的完整结果，请勿自动重试。',true],
     withdrawn_unknown:['已撤回','本机已撤回；已送达内容仍需核对。',true]
   });
-  // These exact C states are task/conversation details, not a separate
-  // desktop notification to dismiss. Preserve terminal uncertainty as
-  // uncertainty; never imply success or remove a real failure/Stop.
-  const cVerificationDetails=new Set(['computer_deferred','computer_reobserved','computer_unknown']);
+  // Verification and the actual verified C result belong in the task/
+  // conversation detail, not a separate desktop notification to dismiss.
+  // Uncertainty remains uncertainty; real failures and Stop still notify.
+  const cVerificationDetails=new Set(['computer_deferred','computer_reobserved','computer_unknown','computer_verified']);
   function firstFacts(s){
     const v=s?.nativeFirstDecision;
     if(!v||typeof v!=='object'||Object.keys(v).length!==2||!isId(v.scope,ID32)||
