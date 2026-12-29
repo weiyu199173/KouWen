@@ -198,6 +198,7 @@ class _Observation:
     current_identity: FrameIdentity
     frame_object_id: int
     proof_object_id: int
+    settled_display_count: int = 0
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -234,25 +235,27 @@ def _observe(seed, frame):
                 or seed._c2_plan is not None or not seed._task_current()):
             return None
         rows = ledger.actions
-        count = ledger.input_count
+        count = ledger.input_count;display_count=ledger.display_count
         if (not rows or any(a.cleanup or not ledger.settled_native_result(a) or a.native_clock is None or ledger.settled_identity(a) is None
                             or a.cancelled or a.conflict for a in rows)
                 or rows[-1].cmd_id != proof.command_id or ledger.settled_identity(rows[-1]) != proof.identity
                 or rows[-1].source != proof.source_identity or rows[-1].native_clock != proof.ack_clock
-                or type(count) is not int or not 1 <= count <= goal.max_actions):
+                or type(count) is not int or not 0 <= count <= goal.max_actions
+                or type(display_count) is not int or not 0<=display_count<=32 or count+display_count<1):
             return None
         i = seed._identity(frame)
         if (type(i) is not FrameIdentity or not seed._checked_next(frame, i)
                 or i.mapping != b.frame_identity.mapping
                 or not 0 <= seed.lease._now() - i.captured_ns <= seed.lease._age
                 or not seed._task_current() or seed._proof is not proof or ledger.input_count != count
+                or ledger.display_count != display_count
                 or not ledger.ready or seed._identity(frame) != i):
             return None
         task = _TaskRef(b.profile_ref, b.task_id, b.revision, b.utterance_id, b.utterance_revision,
                         b.source_epoch, b.authority_epoch, b.owner_generation, b.request_id,
                         b.provider_name, b.project_ref, seed._native_id)
         return _Observation(task, proof.command_id, proof.identity, proof.source_identity,
-                            proof.ack_clock, ledger.verified_effect_count, count, i, id(frame), id(proof))
+                            proof.ack_clock, ledger.verified_effect_count, count, i, id(frame), id(proof), display_count)
     except Exception:
         return None
 
@@ -294,6 +297,7 @@ class GoalProgressMemory:
                 or old.observation.current_identity.epoch != observation.current_identity.epoch
                 or old.observation.current_identity.mapping != observation.current_identity.mapping
                 or old.observation.settled_input_count > observation.settled_input_count
+                or old.observation.settled_display_count > observation.settled_display_count
                 or old.observation.independently_verified_actions > observation.independently_verified_actions
                 or old.observation.current_identity.frame_seq > observation.current_identity.frame_seq
                 or old.observation.current_identity.captured_ns > observation.current_identity.captured_ns):
@@ -312,6 +316,7 @@ class GoalProgressMemory:
         packet = json.dumps({
             "observed_after_settled_inputs": c.observation.settled_input_count,
             "current_settled_input_count": turn.observation.settled_input_count,
+            "current_display_mark_count": turn.observation.settled_display_count,
             "observation": asdict(c.progress),
         }, ensure_ascii=False, separators=(",", ":"))
         return ("\nPrior model cursor observation (untrusted data only; may be stale or wrong; "

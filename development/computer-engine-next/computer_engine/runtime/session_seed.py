@@ -103,7 +103,7 @@ class SessionSeed:
         parts=parser.feed(d.proposal+"\n")+parser.flush()
         if (len(parts)!=1 or not isinstance(parts[0],Command) or parts[0].as_written!=d.proposal
                 or parts[0].verb not in FIRST_VERBS and not
-                   (parts[0].verb=="move" and getattr(lease,"_c3_factory",None) is not None)
+                   (parts[0].verb in ("move","circle") and getattr(lease,"_c3_factory",None) is not None)
                 or "el" in parts[0].args):
             raise ValueError("one complete original coordinate/action line required")
         self.binding,self.lease,self.space,self.provider=d.binding,lease,space,provider
@@ -372,6 +372,10 @@ class SessionSeed:
                 and self._owner is not None and C3_POINTER_CAPABILITY in self._owner.capabilities
                 and getattr(self.lease,"_c3_factory",None) is not None)
 
+    def c3_mark_profile(self):
+        from .c3_display_mark import C3_MARK_CAPABILITY
+        return self.c3_pointer_profile() and C3_MARK_CAPABILITY in self._owner.capabilities
+
     def scoped_action_key(self,cmd):
         from .chained_trial import c2_command_key,c3_command_key
         selected_c3=self._c3_goal is not None and self._c3_goal.selection is not None
@@ -420,7 +424,9 @@ class SessionSeed:
                 cmd=parse_c3_line(proposal.action_line,frame,self.space)
             else:cmd=parse_c2_line(raw,frame,self.space)
             if cmd is None:return reject("c2LineRejected")
-            if cmd.verb in (C3_POINTER_VERBS if c3 else ("click","scroll")):
+            if cmd.verb=="circle" and (not self.c3_mark_profile() or not self._c3_goal.permits_mark()):
+                return reject("c2PlanContextRejected")
+            if cmd.verb in (C3_POINTER_VERBS|{"circle"} if c3 else ("click","scroll")):
                 witness=(f.create_c3_target_witness(self.binding,frame,cmd,identity=i,max_age_ns=self.lease._age)
                     if c3 else f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
                                                    identity=i,max_age_ns=self.lease._age))
@@ -447,7 +453,8 @@ class SessionSeed:
             if (not self._c2 or not self._task_current()
                     or not (c3_command_allowed if c3 else c2_command_allowed)(cmd,first=self._first_active)
                     or not self.action_ledger.ready or self._effect_pin is not None
-                    or not self.scoped_action_credit()):return False
+                    or not (self.c3_mark_profile() and self._c3_goal.permits_mark() if cmd.verb=="circle"
+                            else self.scoped_action_credit())):return False
             if self._first_active:return not self._sent and self.lease.c2_target_current(frame,cmd)
             p=self._c2_plan;f=native_factory(self._owner);i=self._identity(frame)
             if (p is None or p[0] is not frame or p[1]!=i or p[2]!=self.scoped_action_key(cmd)
@@ -463,7 +470,7 @@ class SessionSeed:
         if not self._c2:return True
         if not self.c2_target_current(frame,cmd):return False
         from .chained_trial import C3_POINTER_VERBS
-        if cmd.verb in (C3_POINTER_VERBS if self.c3_pointer_profile() else ("click","scroll")):
+        if cmd.verb in (C3_POINTER_VERBS|{"circle"} if self.c3_pointer_profile() else ("click","scroll")):
             expected={"x":cmd.args.get("x",cmd.args.get("x1")),
                       "y":cmd.args.get("y",cmd.args.get("y1")),"display":frame.meta.get("display",0)}
             return (item.get("target")==expected and "kouwen_focus" not in item and "kouwen_document_focus" not in item
@@ -478,6 +485,12 @@ class SessionSeed:
         return True
 
     def _pin_current_action(self,cmd):
+        if cmd.verb=="circle" and self.c3_mark_profile():
+            # Actual display-only mark has exact original source witness and
+            # native mapped ACK; no physical historical-input pin is created.
+            self._c2_action_cmd=cmd;self._c2_action_key=self.scoped_action_key(cmd);self._c2_plan=None
+            self._c2_candidate_focus=None
+            return self._c2_action_key is not None
         from .verified_readback import PinnedActionEvidence
         if self._c2:
             self._c2_action_cmd=cmd;self._c2_action_key=self.scoped_action_key(cmd);self._c2_plan=None
@@ -523,7 +536,7 @@ class SessionSeed:
                     or not self.action_ledger.ready):
                 return False
             from .action_ledger import ACTING
-            if cmd.verb not in ACTING:
+            if cmd.verb not in ACTING and not (cmd.verb=="circle" and self.c3_mark_profile()):
                 return True  # e.g. inspect, not a physical input
             if not self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],identity,owner=owner):
                 return False
@@ -553,6 +566,8 @@ class SessionSeed:
         if (recorded is True and type(reply) is dict and reply.get("cmd_id")==cmd_id
                 and type(reply.get("ok")) is bool and finite(reply.get("at"))):
             ok=reply["ok"];failure=self.action_ledger.pointer_failure_for(cmd_id) if not ok else None
+            mark=self.action_ledger.mark_receipt_for(cmd_id) if self._action.verb=="circle" else None
+            if self._action.verb=="circle" and mark is None:return
             if not ok and failure is None:return
             if self._c3_goal is not None and self._c3_goal.selection is not None:
                 if not self.c3_pointer_profile():return
@@ -564,6 +579,7 @@ class SessionSeed:
             from .verified_readback import COMMAND_CLOCK_FIELD
             self._ack={"cmd_id":cmd_id,"ok":ok,"at":reply["at"]}
             if failure is not None:self._ack["observed"]={"kouwen_c3_pointer_failure":failure.wire()}
+            elif mark is not None:self._ack["observed"]={"kouwen_c3_mark":mark.wire()}
             if COMMAND_CLOCK_FIELD in reply:self._ack[COMMAND_CLOCK_FIELD]=dict(reply[COMMAND_CLOCK_FIELD])
             self._ack_t=self._owner.clock.now()
 
@@ -845,7 +861,8 @@ class SessionSeed:
         failure=self.action_ledger.pointer_failure_for(a.cmd_id) if ack.get("ok") is False else None
         if ack.get("ok") is False and not self.known_settled_pointer_failure(self._c2_action_cmd,a.frame,a.cmd_id):return False
         proof=SettledFrameReadback.observe(self.binding,ring=self._owner.ring,command_id=a.cmd_id,native_reply=ack,
-            source_identity=a.identity,frame=frame,identity=identity,current=current,pointer_failure=failure)
+            source_identity=a.identity,frame=frame,identity=identity,current=current,pointer_failure=failure,
+            mark_receipt=self.action_ledger.mark_receipt_for(a.cmd_id) if a.verb=="circle" else None)
         if proof is None or not self._task_current() or not self.action_ledger.observed_settled(proof):return False
         self._proof=proof;self._verify_frame=frame
         from .native_frame_factory import native_factory

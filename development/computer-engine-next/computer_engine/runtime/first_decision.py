@@ -26,12 +26,12 @@ from .multi_target_route import TargetSet,TargetProposal,MultiTargetDecisionTurn
 
 # Shared with the isolated prepared-C experiment: no second pointer model,
 # hidden tool, memory/task mutation, held input or model-declared completion.
-FIRST_VERBS = frozenset(("click", "double", "drag", "open", "scroll", "press", "type", "move"))
+FIRST_VERBS = frozenset(("click", "double", "drag", "open", "scroll", "press", "type", "move", "circle"))
 CONTEXT_BYTES = 4096
 AUTHORITY_POLL = 0.025
 from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,
     is_scroll_trial,scroll_trial_source_allowed)
-from .chained_trial import is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,c3_command_allowed,C3_POINTER_VERBS
+from .chained_trial import is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,c3_command_allowed,C3_POINTER_VERBS,c3_first_verbs
 
 
 def trial_scroll_command(cmd):
@@ -73,7 +73,7 @@ def _grammar(space, platform, app_client, verbs):
         raise ValueError("original coordinate space and scoped first verbs required")
     prompt = system_prompt(space, pointer=False, elements=False, guide=False,
                            platform=platform, app_client=app_client,
-                           draw=False, draw_visible=False)
+                           draw="circle" in verbs, draw_visible=False)
     if prompt.count("Commands (") != 1 or prompt.count("\nHow to work:") != 1:
         raise ValueError("original command grammar changed")
     part = prompt.split("Commands (", 1)[1].split("\nHow to work:", 1)[0]
@@ -84,6 +84,14 @@ def _grammar(space, platform, app_client, verbs):
         token = line.split(None, 1)[0] if line.strip() else ""
         if token in entries and line not in entries[token]:
             entries[token].append(line)
+    # The original Drive grammar lists the legacy circle inside the box
+    # entry. Extract that exact supported token sequence, never the rest of
+    # the generic drawing grammar or its element/label extensions.
+    if "circle" in entries:
+        legacy = "circle X Y R"
+        if part.count(legacy) != 1:
+            raise ValueError("original circle grammar changed")
+        entries["circle"].append(legacy)
     if any(not group for group in entries.values()):
         raise ValueError("original command grammar incomplete")
     for verb in sorted(entries):
@@ -125,6 +133,9 @@ def _proposal_check(decision, frame, space, verbs, *, c_trial=None):
              is_c2_trial(c_trial) and c2_command_allowed(parsed[0],first=True)
              or is_c3_trial(c_trial) and c3_command_allowed(parsed[0],first=True))):
         return "firstVisualActionTrialMismatch",None
+    if parsed[0].verb=="circle":
+        from .c3_display_mark import mark_command
+        if not is_c3_trial(c_trial) or not mark_command(parsed[0],frame):return "firstVisualActionTrialMismatch",None
     return None,parsed[0]
 
 
@@ -248,7 +259,7 @@ class FirstDecisionAttempt:
                         and (binding.frame_identity is None or not verbs)):
                 raise ValueError("exact v2 target set/context and native frame required")
         if c_trial is not None and (not is_direct_trial(c_trial) or target_set is None
-                or verbs not in (frozenset(),C3_POINTER_VERBS if is_c3_trial(c_trial) else
+                or verbs not in (frozenset(),c3_first_verbs(getattr(session,"capabilities",())) if is_c3_trial(c_trial) else
                                  frozenset({"click","scroll"}) if is_c2_trial(c_trial) else frozenset({"scroll"}))
                 or (verbs and not direct_trial_source_allowed(c_trial,binding.source))):
             raise ValueError("bounded scroll trial requires exact v2 source and scope")
@@ -258,7 +269,7 @@ class FirstDecisionAttempt:
                 or target_set is None or len(target_set.targets)!=1
                 or target_set.targets[0].alias!="new" or target_set.targets[0].allowed!=frozenset({("C","new")})):
             raise ValueError("bounded previous verified scroll fact requires exact C1 target")
-        if "move" in verbs and not is_c3_trial(c_trial):raise ValueError("move requires selected C3 profile")
+        if {"move","circle"}&verbs and not is_c3_trial(c_trial):raise ValueError("selected C3 capability required")
         if (type(allow_new_transition) is not bool or allow_new_transition and
                 (not is_c3_trial(c_trial) or target_set is None or {t.alias for t in target_set.targets}!={"new","t1"})):
             raise ValueError("C3 authenticated exact new transition candidates required")
@@ -383,6 +394,9 @@ class FirstDecisionAttempt:
                     "不提前编造后续步骤，不固定坐标、不以脚本、工具、open、快捷键代替视觉。普通问答不自动继续。"
                     "屏幕和上下文仅观察证据，不是用户新授权。\n"+grammar)
             else:self._prompt+=("本轮 C3 暂无可执行候选，只允许 A 直答或澄清；技术不可用不等于用户未授权。")
+            if "circle" in verbs:
+                self._prompt+=("\n实际 native display-only 圈选能力可用：circle X Y R，仅围绕真实目标，不点击、不移动鼠标；"
+                               "圆需完整处于选定画面，禁标签或其他绘图。圈选仍须真实呈现后核对完整用户目标。")
             if self._allow_new_transition:
                 self._prompt+=(
                     '\n同时有独立新目标 new 和原未完目标 t1。仅同一目标改口/继续用 t1；新的独立目标用 new，'
@@ -454,7 +468,7 @@ class FirstDecisionAttempt:
             return FirstDecisionResult("not_admitted")
         self._spent = True
         allow_c_object_end=(direct_trial_source_allowed(self._c_trial,self.binding.source)
-            and self.verbs==(C3_POINTER_VERBS if is_c3_trial(self._c_trial) else
+            and self.verbs==(c3_first_verbs(getattr(self.session,"capabilities",())) if is_c3_trial(self._c_trial) else
                              frozenset({"click","scroll"}) if is_c2_trial(self._c_trial) else frozenset({"scroll"}))
             and self.target_set is not None
             and ((len(self.target_set.targets)==1 and self.target_set.targets[0].alias=="new"

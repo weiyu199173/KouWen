@@ -494,8 +494,14 @@ class NativeFrameFactory:
     def create_c3_target_witness(self,binding,frame,cmd,*,identity=None,max_age_ns=3_000_000_000):
         from .chained_trial import c3_command_allowed,C3_POINTER_VERBS
         try:
-            if (not self._c3_source_allowed(binding) or not c3_command_allowed(cmd,first=True)
-                    or cmd.verb not in C3_POINTER_VERBS):return None
+            if not self._c3_source_allowed(binding) or not c3_command_allowed(cmd,first=True):return None
+            if cmd.verb=="circle":
+                from .c3_display_mark import C3_MARK_CAPABILITY,mark_command
+                if C3_MARK_CAPABILITY not in self.owner.capabilities or not mark_command(cmd,frame):return None
+                a=cmd.args;x,y,r=a["x"],a["y"],a["r"]
+                return self._create_point_witness(binding,frame,(x-r,y-r),c2=True,
+                    source_identity=identity,max_age_ns=max_age_ns,extra_point=(x+r,y+r),clip_c3=True)
+            if cmd.verb not in C3_POINTER_VERBS:return None
             if cmd.verb!="drag":
                 return self._create_point_witness(binding,frame,(cmd.args["x"],cmd.args["y"]),
                     c2=True,source_identity=identity,max_age_ns=max_age_ns,clip_c3=True)

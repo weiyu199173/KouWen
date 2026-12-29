@@ -405,9 +405,10 @@ class SettledFrameReadback(VerifiedReadback):
     """
     native_ok:bool=True
     pointer_failure:object|None=field(default=None,repr=False)
+    mark_receipt:object|None=field(default=None,repr=False)
 
     @classmethod
-    def observe(cls,binding,*,ring,command_id,native_reply,source_identity,frame,identity,current,pointer_failure=None):
+    def observe(cls,binding,*,ring,command_id,native_reply,source_identity,frame,identity,current,pointer_failure=None,mark_receipt=None):
         # The actual source was validated before post and is retained as an
         # immutable identity in the original action ledger. No two-frame
         # semantic comparison is requested, so old image retention is not a
@@ -426,8 +427,12 @@ class SettledFrameReadback(VerifiedReadback):
                 if pointer_failure is not None:return None
             elif type(pointer_failure) is not NativeSettledPointerFailure or parse_failure(native_reply)!=pointer_failure:
                 return None
+            if mark_receipt is not None:
+                from .c3_display_mark import NativeMappedMark,parse_mark_receipt
+                if not native_ok or type(mark_receipt) is not NativeMappedMark or parse_mark_receipt(native_reply,source_identity.frame_seq)!=mark_receipt:
+                    return None
             ok,stamp=command_clock(native_reply,source_identity,required=True)
             if not ok or stamp is None or not readback_after_ack(source_identity,identity,frame,native_reply,required=True):return None
             if current(binding,command_id,frame,identity) is not True or not retained(ring,frame) or not matches_frame(frame,identity):return None
-            return cls(binding,command_id,identity,frame,ring,stamp,source_identity,None,native_ok,pointer_failure)
+            return cls(binding,command_id,identity,frame,ring,stamp,source_identity,None,native_ok,pointer_failure,mark_receipt)
         except Exception:return None

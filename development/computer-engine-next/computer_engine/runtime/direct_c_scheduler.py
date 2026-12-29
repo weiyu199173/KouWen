@@ -15,7 +15,7 @@ from freefall.decide.structured import StructuredDecider
 from .c_scheduler import CDispatchReceipt, CExecutionBarrier, NativeCTaskRef
 from .first_decision import FirstDecisionResult,trial_scroll_command,_proposal_valid
 from .scroll_trial import is_scroll_trial,scroll_trial_source_allowed
-from .chained_trial import is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,c3_command_allowed,C2_MAX_ACTIONS,C3_POINTER_CAPABILITY,C3_POINTER_VERBS
+from .chained_trial import is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,c3_command_allowed,C2_MAX_ACTIONS,C3_POINTER_CAPABILITY,C3_POINTER_VERBS,c3_first_verbs
 from .first_decision_ipc import FIELDS, digest, text_hash, valid_header, valid_direct_grant, valid_direct_accept
 from .native_frame_factory import NativeFrameFactory, native_factory
 from .unified_route import Binding, ClaimedDecision
@@ -24,7 +24,7 @@ from .direct_action_effect import ActionEffectWitness
 
 COORD = {"click":("x","y"),"double":("x","y"),"move":("x","y"),
          "drag":("x1","y1","x2","y2"),"scroll":("x","y"),
-         "inspect":("x","y")}
+         "inspect":("x","y"),"circle":("x","y")}
 SINGLE_DISPLAY = frozenset(("press","type","open","hold","release"))
 NONACTING = frozenset(("say","done","note","task","wait"))
 POINTER_FIRST = frozenset(("click","double","drag","scroll"))
@@ -67,7 +67,7 @@ class DirectCScheduler:
                         or receipt.target_signature!=g.get("target_signature") or not native_clock_required(o)):
                     return frozenset()
                 if is_c3_trial(permit.runtime.selection.c_trial):
-                    return C3_POINTER_VERBS if C3_POINTER_CAPABILITY in o.capabilities else frozenset()
+                    return c3_first_verbs(o.capabilities) if C3_POINTER_CAPABILITY in o.capabilities else frozenset()
                 return frozenset({"click","scroll"}) if is_c2_trial(permit.runtime.selection.c_trial) else frozenset({"scroll"})
             verbs=POINTER_FIRST
             if set(o.displays)=={o.display}:
@@ -139,7 +139,7 @@ class DirectCScheduler:
                     or not c3 and (d.relation!="new" or result.target_proposal.alias!="new" or "prior_c" in g)
                     or c3 and (d.relation not in ("new","continue","revise")
                               or result.target_proposal.alias!=("new" if d.relation=="new" else "t1"))
-                    or result.verbs!=(C3_POINTER_VERBS if c3 else frozenset({"click","scroll"})) or not result.lease.c2_target_bound
+                    or result.verbs!=(c3_first_verbs(o.capabilities) if c3 else frozenset({"click","scroll"})) or not result.lease.c2_target_bound
                     or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
                                            c_trial=permit.runtime.selection.c_trial)):
                 return reject("bounded C2 first pointer proposal unavailable")
@@ -375,6 +375,11 @@ class DirectCScheduler:
                     fields=COORD[cmd.verb]
                     for x,y in zip(fields[::2],fields[1::2]):
                         ident.mapping.to_region(cmd.args[x],cmd.args[y])
+                    if cmd.verb=="circle":
+                        from .c3_display_mark import mark_command,C3_MARK_CAPABILITY
+                        if (not c3 or C3_MARK_CAPABILITY not in o.capabilities or not mark_command(cmd,frame)):return False
+                        x0,y0,r=cmd.args["x"],cmd.args["y"],cmd.args["r"]
+                        ident.mapping.to_region(x0-r,y0-r);ident.mapping.to_region(x0+r,y0+r)
                     if cmd.verb=="inspect":
                         w,h=cmd.args["w"],cmd.args["h"]
                         if type(w) is not int or type(h) is not int or w<1 or h<1:return False
@@ -467,6 +472,11 @@ class DirectCScheduler:
                     from .chained_trial import C3_CONTINUE_PROMPT
                     from .c3_goal_progress import C3_CONTINUATION_PROMPT
                     permit.provider._kouwen_c3_prompt=C3_CONTINUE_PROMPT+C3_CONTINUATION_PROMPT
+                    from .c3_display_mark import C3_MARK_CAPABILITY
+                    if C3_MARK_CAPABILITY in o.capabilities:
+                        permit.provider._kouwen_c3_prompt+=(
+                            "\nDisplay-only mark available in action field: circle X Y R, actual target only, full ring within frame. "
+                            "No pointer move/click, labels or arbitrary draw. Observe actual presentation and whole goal.")
                     permit.provider._kouwen_c3_open_progress=seed.open_c3_progress
                     permit.provider._kouwen_c3_discard_progress=seed.discard_c3_progress
                 permit.provider._kouwen_c2_continuation=seed.prepare_c2_continuation

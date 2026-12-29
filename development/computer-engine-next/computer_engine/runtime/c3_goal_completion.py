@@ -80,7 +80,7 @@ class GoalCompletionWitness:
             s=self.seed
             return (self._same_goal() and s._proof is previous and previous.binding is s.binding
                     and type(previous) is SettledFrameReadback and s.action_ledger.ready
-                    and count==s.action_ledger.input_count and previous.ring is s._owner.ring)
+                    and count==s.action_ledger.native_step_count and previous.ring is s._owner.ring)
         except Exception:return False
 
     def confirmed_feedback(self):
@@ -97,13 +97,13 @@ async def check_observed_goal(seed,brain,frame,result_text=None):
     the last action. False explicitly incomplete; None uncertain/unavailable.
     """
     try:
-        goal=seed._c3_goal;prior=seed._proof;count=seed.action_ledger.input_count
+        goal=seed._c3_goal;prior=seed._proof;count=seed.action_ledger.native_step_count
         effect=seed._direct_effect;ring=seed._owner.ring;i=seed._identity(frame)
         if (goal is None or goal.selection is None or type(prior) is not SettledFrameReadback
                 or prior.binding is not seed.binding or i is None or brain is not seed._brain):return None
         def current():
             return (seed._task_current() and seed._proof is prior and seed.action_ledger.ready
-                    and seed.action_ledger.input_count==count and retained(ring,frame)
+                    and seed.action_ledger.native_step_count==count and retained(ring,frame)
                     and seed._identity(frame)==i and seed._checked_next(frame,i)
                     and 0<=seed.lease._now()-i.captured_ns<=seed.lease._age)
         if not current():return None

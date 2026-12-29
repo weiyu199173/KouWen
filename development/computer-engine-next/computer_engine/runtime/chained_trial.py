@@ -81,10 +81,17 @@ C3_POINTER_CAPABILITY="kouwen.c3.pointer.v1"
 C3_POINTER_PROFILE="c3-goal-v1"
 C3_POINTER_VERBS=frozenset(("move","click","double","drag","scroll"))
 
+def c3_first_verbs(capabilities):
+    from .c3_display_mark import C3_MARK_CAPABILITY
+    return C3_POINTER_VERBS|({"circle"} if C3_MARK_CAPABILITY in capabilities else set())
+
 def c3_command_allowed(cmd,*,first=False):
     from freefall.commands import Command
     if type(cmd) is not Command:return False
     a=cmd.args
+    if cmd.verb=="circle":
+        from .c3_display_mark import mark_command
+        return mark_command(cmd)
     if cmd.verb in ("move","double"):
         return set(a)=={"x","y"} and all(type(v) is int for v in a.values())
     if cmd.verb=="click":
@@ -109,11 +116,14 @@ def parse_c3_line(raw,frame,space,*,first=False):
     if type(raw) is not str or not 0<len(raw.encode("utf-8"))<=2048:return None
     line=raw[:-1] if raw.endswith("\n") else raw
     if not line or line.strip()!=line or any(ord(c)<32 or c in "\u2028\u2029" for c in line):return None
-    if line.split(" ",1)[0] not in C3_POINTER_VERBS|{"type","press"}:return None
+    if line.split(" ",1)[0] not in C3_POINTER_VERBS|{"type","press","circle"}:return None
     p=LineParser(width=frame.width,height=frame.height,space=space,elements=None)
     parsed=p.feed(line+"\n")
     if (len(parsed)!=1 or type(parsed[0]) is not Command or parsed[0].as_written!=line
             or p.prose or p.buffer or not c3_command_allowed(parsed[0],first=first)):return None
+    if parsed[0].verb=="circle":
+        from .c3_display_mark import mark_command
+        if not mark_command(parsed[0],frame):return None
     return parsed[0]
 
 def c3_pointer_receipt_matches(cmd,reply):

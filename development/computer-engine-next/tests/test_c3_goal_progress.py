@@ -117,7 +117,7 @@ class Memory(unittest.TestCase):
         s._brain=NS(cfg=NS(max_seconds=90))
         s._c3_goal=GoalSliceLifecycle(s,s._brain,20,90,self.selection)
         s._proof=self.proof(self.first,self.after,1)
-        self.ledger=s.action_ledger=NS(ready=True,actions=(self.row(s._proof),),input_count=1,settled_identity=lambda a:a.observed_state,verified_effect_count=0,seed=s,
+        self.ledger=s.action_ledger=NS(ready=True,actions=(self.row(s._proof),),input_count=1,settled_identity=lambda a:a.observed_state,verified_effect_count=0,display_count=0,seed=s,
             settled_native_result=lambda a:ActionLedger.settled_native_result(self.ledger,a))
         self.live=True;self.now=40;s.lease=NS(_now=lambda:self.now,_age=30)
         s._task_current=lambda:self.live

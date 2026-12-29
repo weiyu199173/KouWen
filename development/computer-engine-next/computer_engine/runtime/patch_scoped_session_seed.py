@@ -372,6 +372,18 @@ EDITS += [('freefall/server/dispatch.py',
   '        # A release counts too:')]
 
 
+# C3 mark consumes logical display turn, never physical input credit.
+EDITS += [('freefall/brain/loop.py',
+  '                if not settled or not seed._c3_goal.after_verified_turn(turn):\n'
+  '                    result.status,result.summary="goal_paused","goal retained; actual state/budget '
+  'unavailable"',
+  '                is_display_mark=seed._action is not None and seed._action.verb=="circle"\n'
+  '                advanced=(seed._c3_goal.after_display_mark(turn) if is_display_mark\n'
+  '                          else seed._c3_goal.after_verified_turn(turn)) if settled else False\n'
+  '                if not advanced:\n'
+  '                    result.status,result.summary="goal_paused","goal retained; actual state/budget '
+  'unavailable"')]
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name

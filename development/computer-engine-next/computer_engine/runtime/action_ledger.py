@@ -30,6 +30,8 @@ class SentAction:
     effect:FrameIdentity|None=field(default=None,repr=False)
     observed_state:FrameIdentity|None=field(default=None,repr=False)
     pointer_failure:object|None=field(default=None,repr=False) # typed actual false-ACK evidence
+    display_only:bool=False
+    mark_receipt:object|None=field(default=None,repr=False)
     # Optional owner-local observation marks; never exported, not native ACK
     # timestamps and not used in permission/readback decisions.
     post_intent_ns:int|None=field(default=None,repr=False,compare=False)
@@ -44,6 +46,8 @@ class _GoalCheckpointAck:
     outcome:str="verified"
     native_ok:bool=True
     pointer_failure:object|None=field(default=None,repr=False)
+    display_only:bool=False
+    mark_receipt:object|None=field(default=None,repr=False)
 
 class ActionLedger:
     def __init__(self,seed):
@@ -65,7 +69,14 @@ class ActionLedger:
     def actions(self):return tuple(self._entries.values())
     @property
     def input_count(self):
-        return len(self._goal_checkpointed)+sum(not a.cleanup for a in self._entries.values())
+        return (sum(not a.display_only for a in self._goal_checkpointed.values())
+                +sum(not a.cleanup and not a.display_only for a in self._entries.values()))
+    @property
+    def display_count(self):
+        return (sum(a.display_only for a in self._goal_checkpointed.values())
+                +sum(a.display_only for a in self._entries.values()))
+    @property
+    def native_step_count(self):return self.input_count+self.display_count
     @property
     def checkpointed_count(self):return len(self._goal_checkpointed)
     @property
@@ -79,6 +90,9 @@ class ActionLedger:
     def settled_native_result(self,a):
         # Native success and checked failure remain distinct factual outcomes.
         # Only selected C3 may use a positively known released failure ACK.
+        if a.display_only:
+            from .c3_display_mark import NativeMappedMark
+            return a.native_ok is True and type(a.mark_receipt) is NativeMappedMark and not a.conflict and not a.cancelled
         if a.native_ok is True:return True
         from .c3_pointer_failure import NativeSettledPointerFailure
         goal=getattr(self.seed,"_c3_goal",None)
@@ -89,6 +103,10 @@ class ActionLedger:
     def pointer_failure_for(self,cmd_id):
         a=self._entries.get(cmd_id)
         return a.pointer_failure if a is not None and a.native_ok is False and self.settled_native_result(a) else None
+
+    def mark_receipt_for(self,cmd_id):
+        a=self._entries.get(cmd_id)
+        return a.mark_receipt if a is not None and a.display_only and self.settled_native_result(a) else None
 
     def checkpoint_goal_prefix(self,goal):
         """Only exact fully verified action facts; retain latest full proof.
@@ -110,8 +128,9 @@ class ActionLedger:
                     or self.settled_identity(rows[-1])!=s._proof.identity):return False
             for a in rows[:-1]:
                 self._goal_checkpointed[a.cmd_id]=_GoalCheckpointAck(a.cmd_id,a.native_at,a.native_clock,
-                    "verified" if a.effect is not None else "settled_failure" if a.native_ok is False else "observed_state",
-                    a.native_ok,a.pointer_failure)
+                    "verified" if a.effect is not None else "settled_failure" if a.native_ok is False else
+                    "display_observed" if a.display_only else "observed_state",
+                    a.native_ok,a.pointer_failure,a.display_only,a.mark_receipt)
                 self._entries.pop(a.cmd_id)
             return True
         except Exception:
@@ -124,8 +143,11 @@ class ActionLedger:
     @property
     def ready(self):return not self.incomplete and not self.unresolved
     def record(self,cmd_id,verb,line,identity,*,owner,cleanup=False):
-        if verb not in ACTING:return True
+        display_only=verb=="circle"
+        if not display_only and verb not in ACTING:return True
         try:
+            if display_only and (cleanup or not self.seed.c3_mark_profile() or not self.seed._c3_goal.permits_mark()):
+                return False
             if (owner is not self._owner() or type(cmd_id) is not str or CMD_ID.fullmatch(cmd_id) is None
                     or type(line) is not str or not line or type(identity) is not FrameIdentity
                     or identity.epoch!=self.seed.binding.frame_identity.epoch
@@ -138,16 +160,17 @@ class ActionLedger:
             m,start=self._metric() if not cleanup else (None,None)
             at=None
             if m is not None:
-                at=time.monotonic_ns();m.count("native","inputIntent")
-                if getattr(self.seed,"_c2",False):
+                at=time.monotonic_ns();m.count("native","displayMarkIntent" if display_only else "inputIntent")
+                if not display_only and getattr(self.seed,"_c2",False):
                     label={"click":"c2ClickIntent","scroll":"c2ScrollIntent","type":"c2TypeIntent","press":"c2ReturnIntent"}.get(verb)
                     if label is not None:m.count("native",label)
-                if not self._observed_input and start is not None:m.sample("native","reserveToFirstInputIntent",at-start)
-                if self._last_ack_observation is not None:
-                    m.sample("native","ackToNextInputIntent",at-self._last_ack_observation)
-                    self._last_ack_observation=None
-                self._observed_input=True
-            self._entries[cmd_id]=SentAction(cmd_id,verb,digest,identity,cleanup,post_intent_ns=at)
+                if not display_only:
+                    if not self._observed_input and start is not None:m.sample("native","reserveToFirstInputIntent",at-start)
+                    if self._last_ack_observation is not None:
+                        m.sample("native","ackToNextInputIntent",at-self._last_ack_observation)
+                        self._last_ack_observation=None
+                    self._observed_input=True
+            self._entries[cmd_id]=SentAction(cmd_id,verb,digest,identity,cleanup,display_only=display_only,post_intent_ns=at)
             index[cmd_id]=self
             return True
         except Exception:return False
@@ -165,7 +188,11 @@ class ActionLedger:
             # A late duplicate cannot bind to another action; a conflict
             # invalidates the goal ledger rather than evading its old id.
             raw=reply.get(COMMAND_CLOCK_FIELD) if type(reply) is dict else None
-            good=(type(reply) is dict and reply.get("cmd_id")==cmd_id and reply.get("ok") is old.native_ok and failure==old.pointer_failure
+            from .c3_display_mark import parse_mark_receipt
+            mark=(parse_mark_receipt(reply,old.mark_receipt.frame_seq)
+                  if old.display_only and old.mark_receipt is not None and self.seed.c3_mark_profile() else None)
+            good=(type(reply) is dict and reply.get("cmd_id")==cmd_id and reply.get("ok") is old.native_ok
+                  and failure==old.pointer_failure and mark==old.mark_receipt
                   and finite_time(reply.get("at")) and float(reply["at"])==old.native_at
                   and type(raw) is dict and set(raw)=={"clock_ref","mono_ns"}
                   and raw["clock_ref"]==old.native_clock.clock_ref
@@ -177,6 +204,9 @@ class ActionLedger:
                 or type(reply.get("ok")) is not bool or not finite_time(reply.get("at"))):
             return False
         ok=reply["ok"];at=float(reply["at"])
+        from .c3_display_mark import parse_mark_receipt
+        mark=parse_mark_receipt(reply,a.source.frame_seq) if a.display_only and self.seed.c3_mark_profile() else None
+        if a.display_only:failure=None
         if failure is not None and a.native_ok is None:
             posted=getattr(self.seed,"_action",None);command=getattr(self.seed,"_c2_action_cmd",None)
             if (a.cleanup or posted is None or posted.cmd_id!=cmd_id or posted.identity!=a.source
@@ -185,17 +215,20 @@ class ActionLedger:
         valid,stamp=command_clock(reply,a.source,required=native_clock_required(self._owner()) and (ok or failure is not None))
         if not valid:
             self._entries[cmd_id]=replace(a,conflict=True,effect=None,observed_state=None);return False
-        if (a.native_ok is not None and (a.native_ok is not ok or a.native_at!=at or a.native_clock!=stamp or a.pointer_failure!=failure)
+        if (a.native_ok is not None and (a.native_ok is not ok or a.native_at!=at or a.native_clock!=stamp or a.pointer_failure!=failure or a.mark_receipt!=mark)
                 or a.cancelled and ok):
             self._entries[cmd_id]=replace(a,conflict=True,effect=None,observed_state=None);return False
         if a.native_ok is None:
             m,_=self._metric() if a.post_intent_ns is not None else (None,None)
             received=None
             if m is not None:
-                received=time.monotonic_ns();m.count("native","ackTrue" if ok else "ackFalse")
-                m.sample("native","inputIntentToAck",received-a.post_intent_ns)
-                self._last_ack_observation=received
-            self._entries[cmd_id]=replace(a,native_ok=ok,native_at=at,native_clock=stamp,ack_observed_ns=received,pointer_failure=failure)
+                received=time.monotonic_ns()
+                if a.display_only:m.count("native","displayMarkAckTrue" if ok else "displayMarkAckFalse")
+                else:
+                    m.count("native","ackTrue" if ok else "ackFalse")
+                    m.sample("native","inputIntentToAck",received-a.post_intent_ns)
+                    self._last_ack_observation=received
+            self._entries[cmd_id]=replace(a,native_ok=ok,native_at=at,native_clock=stamp,ack_observed_ns=received,pointer_failure=failure,mark_receipt=mark)
         return True
     def native_cancelled(self,cmd_ids):
         """Only matched exact checked native release receipt/NACK queue IDs.
@@ -222,7 +255,8 @@ class ActionLedger:
             return False # historical evidence cannot reconcile or grant a later action
         return (a is not None
                 and (self.settled_native_result(a) and proof.native_ok is a.native_ok
-                     and proof.pointer_failure==a.pointer_failure if observed else a.native_ok is True)
+                     and proof.pointer_failure==a.pointer_failure and proof.mark_receipt==a.mark_receipt
+                     if observed else a.native_ok is True and not a.display_only)
                 and a.native_at is not None and not a.conflict and not a.cancelled
                 and proof.binding==self.seed.binding and proof.command_id==a.cmd_id
                 and (proof.source_identity or proof.binding.frame_identity)==a.source
@@ -262,7 +296,7 @@ class ActionLedger:
             self._entries[a.cmd_id]=replace(a,observed_state=proof.identity)
             m,_=self._metric()
             if m is not None:
-                m.count("native","c3SettledObservation")
+                m.count("native","c3SettledDisplayMark" if a.display_only else "c3SettledObservation")
                 if a.native_ok is False:m.count("native","c3SettledPointerFailure")
             return True
         except Exception:return False

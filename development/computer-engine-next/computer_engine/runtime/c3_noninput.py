@@ -27,7 +27,7 @@ class NonInputProposal:
         try:
             if (type(proposal) is not C3Continuation or proposal.kind not in ("observe","wait","goal_check")
                     or not seed.c3_pointer_profile() or seed._c3_noninput is not None
-                                        or seed._c3_noninput_turn_count>=2*seed._c3_goal.max_actions+8
+                                        or seed._c3_noninput_turn_count-seed.action_ledger.display_count>=2*seed._c3_goal.max_actions+8
                     or not (seed.scoped_action_credit() or seed._c3_goal.permits_final_read())
                     or not seed.action_ledger.ready
                     or seed._identity(frame)!=identity or not seed._checked_next(frame,identity)):
