@@ -276,6 +276,8 @@ def present_native_interaction_scope(scope):
     from gi.repository import Gtk,Pango
     if type(scope) is not InteractionScope:return False
     dialog=Gtk.Dialog(title="叩问 · 持续交互授权",flags=Gtk.DialogFlags.MODAL)
+    from desktop.native.vis_theme import skin_dialog
+    skin_dialog(Gtk,dialog)
     dialog.add_button("取消",Gtk.ResponseType.CANCEL);dialog.add_button("同意所列范围",Gtk.ResponseType.OK)
     text=native_interaction_review_text(scope)
     label=Gtk.Label(label=text);label.set_line_wrap(True);label.set_max_width_chars(62);label.set_xalign(0)

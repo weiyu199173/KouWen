@@ -156,8 +156,8 @@ def preview_html():
     model,marker,_=source.partition("// Only the existing receipt-based visual projection drives actual status.")
     if not marker or "</script" in model.lower():raise ValueError("canonical visual")
     return """<!doctype html><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';">
-<style>*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 46%,var(--surface,#f5f1ed) 0,var(--window,#fcfbf9) 83%);color:var(--ink,#282421);font:14px system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;position:relative;overflow:hidden}body[data-panel=light]{color:var(--ink,#282421)}
-.field{position:relative;display:grid;place-items:center;width:100%;max-width:340px;min-height:170px;isolation:isolate}.field::before{content:'';position:absolute;z-index:-1;width:77%;height:66%;border:1px solid var(--line,#e5dfd8);border-radius:50%;transform:rotate(-16deg);opacity:.65}.field::after{content:'';position:absolute;z-index:-1;height:1px;width:90%;background:linear-gradient(90deg,transparent,var(--line,#e5dfd8),transparent);transform:rotate(-16deg)}canvas{width:var(--orb-width,248px);max-width:100%;height:auto;margin:0;position:relative}.stage-index{position:absolute;top:17px;left:18px;right:18px;font-size:10px;letter-spacing:.13em;opacity:.62;display:flex;align-items:center;gap:7px}.stage-index::before{content:'';display:block;width:5px;height:5px;border-radius:50%;background:var(--accent,#865736)}.stage-footer{position:absolute;bottom:17px;left:18px;right:18px;border-top:1px solid var(--line,#e5dfd8);padding-top:8px;font-size:10px;letter-spacing:.1em;opacity:.62}body[data-detail=on] .stage-footer{display:none}.sample{background:#22252d;color:#f4f3f7;border:1px solid #55555e;box-shadow:0 6px 20px #0002;padding:10px 14px;border-radius:15px;max-width:92%;font-size:13px}body[data-detail=off] .sample,body[data-detail=off] #name{display:none}body[data-panel=light] .sample{background:#f8f7f5;color:#29262b;border-color:#ded7d0}.input{width:85%;display:flex;justify-content:space-between}.send{color:var(--accent,#865736)}.sub{font-size:11px;opacity:.7}</style>
+<style>*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 46%,var(--surface,#f5f1ed) 0,var(--window,#fcfbf9) 83%);color:var(--ink,#282421);font:14px "Noto Sans CJK SC",system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;position:relative;overflow:hidden}body[data-panel=light]{color:var(--ink,#282421)}
+.field{position:relative;display:grid;place-items:center;width:100%;max-width:340px;min-height:170px;isolation:isolate}.field::before{content:'';position:absolute;z-index:-1;width:77%;height:66%;border:1px solid var(--line,#e5dfd8);border-radius:50%;transform:rotate(-16deg);opacity:.65}.field::after{content:'';position:absolute;z-index:-1;height:1px;width:90%;background:linear-gradient(90deg,transparent,var(--line,#e5dfd8),transparent);transform:rotate(-16deg)}canvas{width:var(--orb-width,248px);max-width:100%;height:auto;margin:0;position:relative}.stage-index{font-family:"DejaVu Sans Mono",monospace;position:absolute;top:17px;left:18px;right:18px;font-size:10px;letter-spacing:.13em;opacity:.62;display:flex;align-items:center;gap:7px}.stage-index::before{content:'';display:block;width:5px;height:5px;border-radius:50%;background:var(--accent,#865736)}.stage-footer{font-family:"DejaVu Sans Mono","Noto Sans CJK SC",monospace;position:absolute;bottom:17px;left:18px;right:18px;border-top:1px solid var(--line,#e5dfd8);padding-top:8px;font-size:10px;letter-spacing:.1em;opacity:.62}body[data-detail=on] .stage-footer{display:none}.sample{background:#22252d;color:#f4f3f7;border:1px solid #55555e;box-shadow:0 6px 20px #0002;padding:10px 14px;border-radius:15px;max-width:92%;font-size:13px}body[data-detail=off] .sample,body[data-detail=off] #name{display:none}body[data-panel=light] .sample{background:#f8f7f5;color:#29262b;border-color:#ded7d0}.input{width:85%;display:flex;justify-content:space-between}.send{color:var(--accent,#865736)}.sub{font-family:"Noto Serif CJK SC",serif;font-size:19px;font-weight:700;opacity:1}</style>
 <body data-panel="light"><div class="stage-index">THE EVENT HORIZON</div><div class="field"><canvas id="orb" width="200" height="160"></canvas></div><div class="stage-footer">虚空  /  视界</div><div id="name" class="sub">熔金视界</div><div class="sample">你好，我是虚空叩问。</div><div class="sample input"><span>想让我帮你做什么？</span><span class="send">↑</span></div><script>"""+model+"""</script><script>
 const {Rig,render}=KWLight,rig=new Rig('idle'),canvas=document.getElementById('orb'),ctx=canvas.getContext('2d',{alpha:true}),frame=ctx.createImageData(200,160);
 let mode='black',rate=1,last=0,active=true;const names={black:'熔金视界',white:'冰蓝脉冲',silver:'银蓝时痕',inferno:'永恒炼狱'};
@@ -206,11 +206,12 @@ class RadioTiles:
             button=Gtk.RadioButton.new_from_widget(first) if first is not None else Gtk.RadioButton.new(None)
             if first is None:first=button
             button.set_mode(False);button.set_hexpand(True);button.get_style_context().add_class("choice-tile")
+            button.get_style_context().add_class("palette-choice" if len(items)==4 else "tone-choice")
             button.get_accessible().set_name(title)
             content=Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,spacing=8)
             dot=Gtk.Label(label=" ");dot.get_style_context().add_class("choice-swatch")
             dot.get_style_context().add_class(swatches[key]);content.pack_start(dot,False,False,0)
-            text=Gtk.Label(label=title);text.set_xalign(0);content.pack_start(text,True,True,0)
+            text=Gtk.Label(label=title);text.set_xalign(0);text.get_style_context().add_class("palette-name" if len(items)==4 else "tone-name");content.pack_start(text,True,True,0)
             check=Gtk.Label(label="✓");check.get_style_context().add_class("choice-check")
             content.pack_end(check,False,False,0);button.add(content)
             self.buttons[key]=button;self.indicators[key]=check
@@ -317,8 +318,9 @@ window#setup.background.csd,#kw-wizard-content,#setup viewport,#setup stack{{bac
 #kw-wizard-header button:disabled,#kw-wizard-header button:disabled label{{background-image:none;background-color:{t['disabledFill']};color:{t['disabledInk']};opacity:1;}}
 #setup .secondary{{color:{t['muted']};font-size:{f['secondary']}px}}
 #setup .heading{{font-size:22px;font-weight:bold}}
-#setup .title{{font-size:{f['title']}px;font-weight:400}} #setup .hero-title{{font-size:{f['hero']}px;font-weight:400}}
-#setup .section-title{{color:{t['accent']};font-weight:bold;font-size:{f['secondary']}px}}
+#setup .title{{font-family:"{f['displayFamily']}",serif;font-size:{f['title']}px;font-weight:{f['displayWeight']}}} #setup .hero-title{{font-family:"{f['displayFamily']}",serif;font-size:{f['hero']}px;font-weight:{f['displayWeight']}}}
+#setup .section-title{{color:{t['accent']};font-weight:500;font-size:{f['secondary']}px}}
+#setup .mono{{font-family:"{f['monoFamily']}",monospace;font-size:12px;}}
 #setup .card{{background-image:none;background-color:{t['surface']};border:1px solid {t['border']};border-radius:{r['card']}px;padding:12px;}}
 #setup .art-stage{{background-image:none;background-color:{t['stage']};border:1px solid {t['border']};border-radius:{r['window']}px;padding:1px;}}
 #setup .list-row{{border-bottom:1px solid {t['border']};padding:5px 2px;}}
@@ -327,18 +329,24 @@ window#setup.background.csd,#kw-wizard-content,#setup viewport,#setup stack{{bac
 #setup .step-active{{font-weight:bold;}}
 #setup .done{{color:{t['success']};}} #setup .error{{color:{t['danger']};}}
 #setup button,#setup button:not(.titlebutton){{padding:9px 12px;}}
-#setup button.suggested-action{{padding:12px 20px;font-weight:bold;}}
+#setup button.suggested-action{{padding:11px 20px;font-weight:500;border-radius:{r['action']}px;}}
+#setup button.suggested-action.nav-action:not(:disabled){{background-image:none;background-color:{t['selected']};color:{t['accent']};border:1px solid {t['accent']};box-shadow:none;}}
+#setup button.suggested-action.nav-action:not(:disabled) label{{color:{t['accent']};font-weight:500;}}
+#setup button.suggested-action.nav-action:not(:disabled):hover{{background-color:{t['hover']};}}
 #setup button.quiet{{background-image:none;background-color:{t['window']};border-color:transparent;}}
 #setup button.quiet:hover{{background-image:none;background-color:{t['hover']};border-color:{t['border']};}}
 #setup button.quiet:disabled{{background-color:{t['disabledFill']};color:{t['disabledInk']};}}
 #setup button.choice-tile{{min-height:32px;padding:8px 10px;border-radius:{r['control']}px;border:1px solid {t['border']};background-image:none;background-color:{t['control']};color:{t['ink']};box-shadow:none;}}
 #setup button.choice-tile:hover{{background-color:{t['hover']};border-color:{t['accent']};}}
-#setup button.choice-selected,#setup button.choice-selected:checked{{background-image:none;background-color:{t['selected']};border:1px solid {t['accent']};color:{t['ink']};box-shadow:inset 0 0 0 1px {t['accent']};}}
-#setup button.choice-tile label,#setup button.choice-selected label{{color:{t['ink']};}}
+#setup button.choice-selected,#setup button.choice-selected:checked{{background-image:none;background-color:{t['selected']};border:1px solid {t['accent']};color:{t['ink']};box-shadow:none;}}
+#setup button.choice-tile label,#setup button.choice-selected label{{color:{t['ink']};font-weight:400;}}
+#setup button.palette-choice{{border-radius:{r['card']}px;}}
+#setup button.palette-choice .palette-name{{font-family:"{f['displayFamily']}",serif;font-size:16px;font-weight:{f['displayWeight']};}}
+#setup button.tone-choice{{border-radius:{r['action']}px;}}
 #setup .choice-check,#setup button .choice-check{{color:{t['accent']};font-weight:bold;}}
 #setup .choice-swatch{{min-width:11px;min-height:11px;border-radius:8px;border:1px solid {t['border']};padding:1px;}}
-#setup .swatch-black{{background-color:#b37c45;}} #setup .swatch-white{{background-color:#4a9bd8;}}
-#setup .swatch-silver{{background-color:#a9c3d7;}} #setup .swatch-inferno{{background-color:#cc4934;}}
+#setup .swatch-black{{background-color:{interface_theme("black",panel)["accent"]};}} #setup .swatch-white{{background-color:{interface_theme("white",panel)["accent"]};}}
+#setup .swatch-silver{{background-color:{interface_theme("silver",panel)["accent"]};}} #setup .swatch-inferno{{background-color:{interface_theme("inferno",panel)["accent"]};}}
 #setup .tone-light{{background-color:#f8f7f5;border-color:#928e87;border-radius:4px;}}
 #setup .tone-dark{{background-color:#22252d;border-color:#777b87;border-radius:4px;}}
 #setup separator{{background-color:{t['border']};}}
@@ -462,7 +470,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     consent=Gtk.CheckButton(label="同意使用已校验环境及上述范围");add(permission,consent)
     timings=Gtk.CheckButton(label="记录匿名耗时（不含内容）");timings.set_active(True);add(permission,timings)
     foot=box(Gtk.Orientation.HORIZONTAL,9);add(outer,foot)
-    status=label("01 / 06","secondary",True);add(foot,status,True)
+    status=label("01 / 06","secondary",True);status.get_style_context().add_class("mono");add(foot,status,True)
     back=Gtk.Button(label="上一步");back.get_style_context().add_class("quiet");add(foot,back)
     skipstep=Gtk.Button(label="跳过");skipstep.get_style_context().add_class("quiet");add(foot,skipstep)
     nextbtn=Gtk.Button(label="开始 →");nextbtn.get_style_context().add_class("suggested-action");add(foot,nextbtn)
@@ -480,6 +488,9 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         i=state["step"];g=gates()
         back.set_sensitive(g["back"]);nextbtn.set_sensitive(g["next"])
         skipstep.set_sensitive(g["skip"]);skipall.set_sensitive(g["skip_all"])
+        ctx=nextbtn.get_style_context()
+        if i==5 and not design_preview:ctx.remove_class("nav-action")
+        else:ctx.add_class("nav-action")
         nextbtn.set_label("检查中…" if state["detecting"] or state["checking_update"] else
                           "开始 →" if i==0 else ("结束预览" if design_preview else "启动叩问 →") if i==5 else "继续 →")
         skipstep.set_label("必须检查" if i==2 else ("关闭预览" if design_preview else "离线待命") if i==5 else "跳过")

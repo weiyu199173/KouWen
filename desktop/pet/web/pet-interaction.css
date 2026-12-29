@@ -367,14 +367,8 @@ body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
 /* User-confirmed readability modes, not desktop sampling. The native carrier
    and optical canvas remain transparent; only bubble and input surfaces
    become opaque, with independent light/dark ink. */
-body[data-renderer=horizon][data-kw-panel-theme=light]{
- --kw-readable-fill:#f8f7f5;--kw-readable-ink:#29262b;
- --kw-readable-muted:#57545a;--kw-readable-edge:#cdc9ce;--kw-readable-accent:#75531d;
-}
-body[data-renderer=horizon][data-kw-panel-theme=dark]{
- --kw-readable-fill:#22252d;--kw-readable-ink:#f4f3f7;
- --kw-readable-muted:#cacbd2;--kw-readable-edge:#555b68;--kw-readable-accent:#b8d6ff;
-}
+/* Token values are generated from docs/echo/tokens.json in vis-interface.css.
+   Apply only to visible UI materials; #dock and optical carrier stay clear. */
 body[data-renderer=horizon][data-kw-panel-theme] :is(#task-briefs .pet-brief,#voice-card,#panel[data-pet-view=keyboard] #composer .input-line){
  background:var(--kw-readable-fill)!important;color:var(--kw-readable-ink)!important;
  border:1px solid var(--kw-readable-edge)!important;box-shadow:0 2px 8px #15182133!important;
@@ -395,9 +389,82 @@ body[data-renderer=horizon][data-kw-panel-theme] :is(#task-briefs .pet-brief-x,#
 body[data-renderer=horizon][data-kw-panel-theme] #panel[data-pet-view=keyboard] #send:disabled{
  color:var(--kw-readable-muted)!important;
 }
-@media(forced-colors:active){
- body[data-renderer=horizon][data-kw-panel-theme]{
-  --kw-readable-fill:Canvas;--kw-readable-ink:CanvasText;
-  --kw-readable-muted:GrayText;--kw-readable-edge:CanvasText;--kw-readable-accent:CanvasText;
- }
+/* The single VIS interface material reaches all genuine local readable
+   surfaces and controls, without altering hit regions, commands or layout. */
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel,#reminder){
+ --glass-ink:var(--kw-readable-ink)!important;
+ --glass-secondary:var(--kw-readable-muted)!important;
+ --inner-glass:var(--kw-readable-control)!important;
 }
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel:not([data-pet-view=keyboard]),#reminder){
+ background:var(--kw-readable-fill)!important;color:var(--kw-readable-ink)!important;
+ border:1px solid var(--kw-readable-edge)!important;border-radius:var(--kw-vis-window)!important;
+ box-shadow:0 3px 12px #15182125!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel,#reminder)::before,
+body[data-renderer=horizon][data-kw-panel-theme] #reminder::after{opacity:0!important}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#task-briefs .pet-brief,#voice-card){
+ border-radius:var(--kw-vis-card)!important;
+ background-image:none!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] #panel[data-pet-view=keyboard] #composer .input-line{
+ border-radius:var(--kw-vis-compactInput)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] #panel:not([data-pet-view=keyboard]) :is(.appearance-card,.appearance-rail,.motion-plot,#detail,.input-line,#phase-line,#speech-toggle){
+ background:var(--kw-readable-control)!important;color:var(--kw-readable-ink)!important;
+ border-color:var(--kw-readable-edge)!important;border-radius:var(--kw-vis-card)!important;
+ box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel button,#reminder button,#pet-shortcuts button,#pet-tasks,#stop){
+ background:var(--kw-readable-control)!important;color:var(--kw-readable-ink)!important;
+ border-color:var(--kw-readable-edge)!important;border-radius:var(--kw-vis-control)!important;
+ box-shadow:none!important;text-shadow:none!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel button,#reminder button,#pet-shortcuts button,#pet-tasks,#stop):not(:disabled):hover{
+ background:var(--kw-readable-hover)!important;color:var(--kw-readable-ink)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel button,#reminder button,#pet-shortcuts button,#pet-tasks):not(:disabled):active{
+ background:var(--kw-readable-pressed)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel button,#reminder button,#pet-shortcuts button,#pet-tasks,#stop):disabled{
+ background:var(--kw-readable-disabled-fill)!important;color:var(--kw-readable-disabled-ink)!important;
+ opacity:1!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel button,#reminder button,#pet-shortcuts button,#pet-tasks,#stop):focus-visible{
+ outline:2px solid var(--kw-readable-accent)!important;outline-offset:1px;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel #approve,#panel #send):not(:disabled){
+ background:var(--kw-readable-primary)!important;color:var(--kw-readable-primary-ink)!important;
+ border-color:var(--kw-readable-primary)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel #approve,#panel #send):not(:disabled):hover{
+ background:var(--kw-readable-primary-hover)!important;color:var(--kw-readable-primary-ink)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#stop,#panel #deny):not(:disabled){
+ background:var(--kw-readable-danger-fill)!important;color:var(--kw-readable-danger)!important;
+ border-color:var(--kw-readable-danger)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] #pet-shortcuts #voice[data-mic-state=on]{
+ background:var(--kw-readable-selected)!important;color:var(--kw-readable-accent)!important;border-color:var(--kw-readable-accent)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#task-briefs .pet-brief-x,#keyboard-close){
+ color:var(--kw-readable-ink)!important;border-radius:var(--kw-vis-control)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] #small-label{
+ background:var(--kw-readable-fill)!important;color:var(--kw-readable-ink)!important;
+ border:1px solid var(--kw-readable-edge)!important;box-shadow:none!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] #panel #detail[data-verified-result=true]{
+ border-color:var(--kw-readable-success)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme][data-phase=awaiting_approval] #panel #detail{
+ background:var(--kw-readable-selected)!important;border-color:var(--kw-readable-accent)!important;
+}
+
+/* Typography distilled from the approved four-palette VIS film: editorial
+   serif headings, clear sans reading text, and mono numeric metadata only. */
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel,#task-briefs,#voice-card,#reminder,#pet-quickbar,#small-label){font-family:var(--kw-vis-body-font)!important;}
+body[data-renderer=horizon][data-kw-panel-theme] #panel :is(h1,h2,#appearance-title){font-family:var(--kw-vis-display-font)!important;font-weight:var(--kw-vis-display-weight)!important;}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel button,#reminder button,#pet-shortcuts button){font-family:var(--kw-vis-body-font)!important;font-weight:500!important;}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#panel #approve,#panel #send){border-radius:var(--kw-vis-action)!important;}
+body[data-renderer=horizon][data-kw-panel-theme] #panel output{font-family:var(--kw-vis-mono-font)!important;}

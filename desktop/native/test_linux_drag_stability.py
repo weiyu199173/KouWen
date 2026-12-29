@@ -68,7 +68,7 @@ class Runner:
         self.check=None
         gdk=NS(WindowTypeHint=NS(UTILITY=1),RGBA=_Stub,WindowState=NS(ABOVE=1))
         gtk=NS(Window=lambda **kw:self.window,WindowType=NS(TOPLEVEL=1),
-            CssProvider=_Stub,StyleContext=_Stub(),STYLE_PROVIDER_PRIORITY_APPLICATION=1,
+            CssProvider=_Stub,StyleContext=_Stub(),STYLE_PROVIDER_PRIORITY_APPLICATION=600,STYLE_PROVIDER_PRIORITY_USER=800,
             GestureMultiPress=NS(new=lambda *args:_Stub()),PropagationPhase=NS(CAPTURE=1),
             main=lambda:scenario(self),main_level=lambda:0,main_quit=lambda:None)
         def timeout_add(_ms,fn):self.check=fn;return 1

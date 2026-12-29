@@ -9,7 +9,7 @@ class VisThemeTests(unittest.TestCase):
             return sum(w*(v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4) for w,v in zip((.2126,.7152,.0722),rgb))
         def contrast(a,b):
             x,y=sorted((lum(a),lum(b)));return (y+.05)/(x+.05)
-        self.assertEqual(interface_geometry()["radius"],{"control":12,"card":16,"window":24,"compactInput":18})
+        self.assertEqual(interface_geometry()["radius"],{"control":12,"card":16,"window":24,"compactInput":18,"action":20})
         for orb in ("black","white","silver","inferno"):
             for panel in ("light","dark"):
                 with self.subTest(orb=orb,panel=panel):
@@ -28,6 +28,16 @@ class VisThemeTests(unittest.TestCase):
         from desktop.native.vis_theme import SOURCE
         p=SOURCE.parents[2]/"desktop/pet/web/vis-interface.css"
         self.assertEqual(p.read_text(),web_tokens_css())
+    def test_film_typography_is_shared_not_another_skin(self):
+        from desktop.native.vis_theme import interface_geometry
+        from desktop.qa.native_startup_guide import wizard_css
+        f=interface_geometry()["font"]
+        self.assertEqual((f["displayFamily"],f["bodyFamily"],f["monoFamily"]),("Noto Serif CJK SC","Noto Sans CJK SC","DejaVu Sans Mono"))
+        css=wizard_css("inferno","dark").decode()
+        self.assertIn('font-family:"Noto Serif CJK SC",serif',css)
+        self.assertIn('font-family:"Noto Sans CJK SC",sans-serif',css)
+        self.assertIn('border-radius:20px',css)
+        self.assertIn('--kw-vis-display-font:"Noto Serif CJK SC",serif',web_tokens_css())
     def test_real_gtk_user_theme_cannot_override_opaque_wizard(self):
         try:
             import gi
@@ -36,7 +46,7 @@ class VisThemeTests(unittest.TestCase):
             init=Gtk.init_check(None)
             if not (init[0] if isinstance(init,tuple) else init):self.skipTest("No GTK display")
         except (ImportError,ValueError):self.skipTest("GTK unavailable")
-        from desktop.qa.native_startup_guide import wizard_css
+        from desktop.qa.native_startup_guide import wizard_css,RadioTiles,PALETTES
         self.assertGreater(gtk_priority(Gtk),Gtk.STYLE_PROVIDER_PRIORITY_USER)
         p=Gtk.CssProvider();p.load_from_data(wizard_css("inferno","dark"))
         screen=Gdk.Screen.get_default();Gtk.StyleContext.add_provider_for_screen(screen,p,gtk_priority(Gtk))
@@ -44,12 +54,14 @@ class VisThemeTests(unittest.TestCase):
         header=Gtk.HeaderBar();header.set_name("kw-wizard-header");win.set_titlebar(header)
         box=Gtk.Box();win.add(box);normal=Gtk.Button(label="选择");primary=Gtk.Button(label="继续")
         primary.get_style_context().add_class("suggested-action");box.pack_start(normal,True,True,0);box.pack_start(primary,True,True,0)
+        choices=RadioTiles(Gtk,PALETTES,"inferno",swatches={k:"swatch-"+k for k,_ in PALETTES})
+        box.pack_start(choices.widget,True,True,0)
         def hx(c):return "#"+"".join(f"{round(v*255):02x}" for v in (c.red,c.green,c.blue))
         try:
-            win.realize();normal.realize();primary.realize()
+            win.realize();normal.realize();primary.realize();selected=choices.buttons["inferno"];selected.realize()
             for panel in ("dark","light"):
                 t=interface_theme("inferno",panel);p.load_from_data(wizard_css("inferno",panel))
-                for w in (win,header,normal,primary):w.get_style_context().invalidate()
+                for w in (win,header,normal,primary,selected):w.get_style_context().invalidate()
                 while Gtk.events_pending():Gtk.main_iteration_do(False)
                 for w,expected in ((win,t["window"]),(header,t["window"]),(normal,t["control"]),(primary,t["primary"])):
                     c=w.get_style_context().get_background_color(Gtk.StateFlags.NORMAL)
@@ -57,4 +69,38 @@ class VisThemeTests(unittest.TestCase):
                 c=header.get_style_context().get_background_color(Gtk.StateFlags.BACKDROP)
                 self.assertEqual(hx(c),t["window"]);self.assertAlmostEqual(c.alpha,1,places=3)
                 self.assertEqual(hx(primary.get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["primaryInk"])
+                self.assertEqual(hx(primary.get_child().get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["primaryInk"])
+                c=selected.get_style_context().get_background_color(Gtk.StateFlags.CHECKED)
+                self.assertEqual(hx(c),t["selected"]);self.assertAlmostEqual(c.alpha,1,places=3)
         finally:win.destroy();Gtk.StyleContext.remove_provider_for_screen(screen,p)
+
+    def test_real_native_editor_and_menu_match_same_opaque_material(self):
+        try:
+            import gi
+            gi.require_version("Gtk","3.0");gi.require_version("Gdk","3.0")
+            from gi.repository import Gtk,Gdk
+            init=Gtk.init_check(None)
+            if not (init[0] if isinstance(init,tuple) else init):self.skipTest("No GTK display")
+        except (ImportError,ValueError):self.skipTest("GTK unavailable")
+        p=Gtk.CssProvider()
+        screen=Gdk.Screen.get_default();Gtk.StyleContext.add_provider_for_screen(screen,p,gtk_priority(Gtk))
+        dialog=Gtk.Dialog();dialog.set_name("kw-native-editor")
+        row=Gtk.Box();row.set_name("kw-native-input-line")
+        entry=Gtk.Entry();entry.set_name("kw-native-text")
+        send=Gtk.Button(label="↑");send.set_name("kw-native-send")
+        row.pack_start(entry,True,True,0);row.pack_end(send,False,False,0);dialog.get_content_area().add(row)
+        menu=Gtk.Menu();menu.set_name("kw-vis-menu");item=Gtk.MenuItem(label="启动设置");menu.append(item)
+        def hx(c):return "#"+"".join(f"{round(v*255):02x}" for v in (c.red,c.green,c.blue))
+        try:
+            for panel in ("light","dark"):
+                t=interface_theme("inferno",panel)
+                p.load_from_data(native_editor_css("inferno",panel)+native_menu_css("inferno",panel))
+                for w in (dialog,row,entry,send,menu,item):w.get_style_context().invalidate()
+                while Gtk.events_pending():Gtk.main_iteration_do(False)
+                for w,want in ((dialog,t["surface"]),(row,t["surface"]),(entry,t["surface"]),(send,t["primary"]),(menu,t["surface"]),(item,t["surface"])):
+                    c=w.get_style_context().get_background_color(Gtk.StateFlags.NORMAL)
+                    self.assertEqual(hx(c),want);self.assertAlmostEqual(c.alpha,1,places=3)
+                self.assertEqual(hx(send.get_child().get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["primaryInk"])
+                self.assertEqual(hx(entry.get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["ink"])
+        finally:
+            menu.destroy();dialog.destroy();Gtk.StyleContext.remove_provider_for_screen(screen,p)
