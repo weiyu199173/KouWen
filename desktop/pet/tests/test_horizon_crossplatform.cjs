@@ -114,3 +114,51 @@ test('edge-on cool palettes retain a legible projected disc on light backgrounds
  assert.ok(projectedContrast(white)>80);
  assert.ok(projectedContrast(silver)>72);
 });
+
+
+test('Eternal Inferno has an obsidian core and crimson lava disc with unchanged geometry and alpha',()=>{
+ const {Rig,render}=require('../web/horizon.js').KWLight;
+ const p=new Rig('idle').step(.2),w=96,h=77,black=render(w,h,p),fire=render(w,h,p,undefined,'inferno');
+ let reds=0,hot=0,n=0;
+ for(let i=0;i<black.length;i+=4){
+   assert.equal(fire[i+3],black[i+3]);
+   if(!fire[i+3])continue;
+   n++;if(fire[i]>95&&fire[i]-fire[i+1]>60)reds++;
+   if(fire[i]>240&&fire[i+1]>150)hot++;
+ }
+ const center=(Math.floor(h/2)*w+Math.floor(w/2))*4;
+ assert.ok(n>500&&reds>100&&hot>50);
+ assert.ok(fire[center]<35&&fire[center+1]<15&&fire[center+2]<15);
+});
+
+test('all three alternate palettes preserve visible foreground disc crossings within the projected horizon',()=>{
+ const {Rig,render}=require('../web/horizon.js').KWLight;
+ const w=160,h=128;
+ const smooth=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);};
+ for(const inc of [-.2,.2]){
+   const p={...new Rig('idle').step(.2),inc,roll:0,y:0};
+   const vertical=Math.sqrt(1-Math.cos(p.inc)**2);
+   const scale=38/(w*Math.min(p.size,1.048-.227*smooth((vertical-.42)/.55)));
+   const black=render(w,h,p),alternates=['white','silver','inferno'].map(x=>render(w,h,p,undefined,x));
+   let discPixels=0,darkPixels=0;const readable=[0,0,0],uncovered=[0,0,0];
+   for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+     const k=(j*w+i)*4;
+     for(const a of alternates)assert.equal(a[k+3],black[k+3]);
+     const b=Math.hypot((i+.5-w/2)*scale,(j+.5-h/2)*scale);
+     if(b>4.45)continue;
+     const brightness=(black[k]+black[k+1]+black[k+2])/3;
+     if(brightness>70&&brightness<170){
+       discPixels++;
+       alternates.forEach((a,z)=>{
+         if(z<2?a[k]<205&&a[k+2]>a[k]+15:a[k]>105&&a[k]-a[k+1]>50)readable[z]++;
+       });
+     }
+     if(brightness<10){
+       darkPixels++;
+       alternates.forEach((a,z)=>{if(z<2?a[k]>205:a[k]<35)uncovered[z]++;});
+     }
+   }
+   assert.ok(discPixels>60&&darkPixels>200);
+   for(let z=0;z<3;z++){assert.ok(readable[z]/discPixels>.9);assert.ok(uncovered[z]/darkPixels>.9);}
+ }
+});

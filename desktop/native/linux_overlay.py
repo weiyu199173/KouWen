@@ -1204,7 +1204,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             head.set_submenu(sub);parent.append(head)
         look=Gtk.MenuItem(label="外观设置");settings=Gtk.Menu()
         colors=Gtk.MenuItem(label="配色");color_menu=Gtk.Menu()
-        group(color_menu,"浮球主体","orb",(("熔金视界","black"),("冰蓝脉冲","white"),("银蓝时痕","silver")))
+        group(color_menu,"浮球主体","orb",(("熔金视界","black"),("冰蓝脉冲","white"),("银蓝时痕","silver"),("永恒炼狱","inferno")))
         group(color_menu,"气泡 / 输入底色","panel",(("浅色","light"),("深色","dark")))
         colors.set_submenu(color_menu);settings.append(colors)
         group(settings,"主体大小","size",(("跟随 DSH",None),("小",80),("默认",100),("大",120)))

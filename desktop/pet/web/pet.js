@@ -2009,7 +2009,7 @@
   let quickAppearance={panel:'light',orb:'black',size:null,rate:null};
   function applyQuickAppearance(value){
     if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==4||
-       !['light','dark'].includes(value.panel)||!['black','white','silver'].includes(value.orb)||
+       !['light','dark'].includes(value.panel)||!['black','white','silver','inferno'].includes(value.orb)||
        !(value.size===null||Number.isSafeInteger(value.size)&&value.size>=65&&value.size<=135)||
        !(value.rate===null||Number.isSafeInteger(value.rate)&&value.rate>=50&&value.rate<=150))return false;
     quickAppearance={panel:value.panel,orb:value.orb,size:value.size,rate:value.rate};

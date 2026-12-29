@@ -11,7 +11,7 @@ DEFAULT = {"panel": "light", "orb": "black", "size": None, "rate": None}
 def normalize(value):
     if type(value) is not dict or set(value) != set(DEFAULT):
         return None
-    if value["panel"] not in ("light", "dark") or value["orb"] not in ("black", "white", "silver"):
+    if value["panel"] not in ("light", "dark") or value["orb"] not in ("black", "white", "silver", "inferno"):
         return None
     for key, lo, hi in (("size", 65, 135), ("rate", 50, 150)):
         n = value[key]

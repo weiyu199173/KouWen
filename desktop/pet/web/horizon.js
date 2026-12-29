@@ -162,6 +162,11 @@ function render(w,h,p,out=new Uint8ClampedArray(w*h*4),palette="black"){
   out[id+1]=gain*(1-exp(-light*(1.15-.23*f-.23*p.tint)*1.48));
   out[id+2]=gain*(1-exp(-light*(1.14-.53*f-.29*p.tint)*1.48));
   const rawBrightness=coolGrade?(out[id]+out[id+1]+out[id+2])/765:0;
+  // The original ray trace has already selected the visible foreground
+  // disc (including rays crossing the projected horizon). Only tint the
+  // uncovered interior; radial colour must never overpaint its radiance.
+  // Weak glancing samples blend smoothly instead of cutting a hard edge.
+  const interiorVisibility=palette==="black"?1:1-smooth(sum/.08);
   // Ice-blue white hole: re-grade the same optical samples, never invert
   // highlights into black. The horizon stays luminous pearl; deep blue
   // shadows, cobalt midtones and ice-blue/white highlights define the disc.
@@ -177,7 +182,7 @@ function render(w,h,p,out=new Uint8ClampedArray(w*h*4),palette="black"){
     }
     // Across the luminous interior let pearl shade toward silver-blue
     // near its rim, with the unchanged disc resolving the dark contour.
-    const core=1-smooth((b-4.55)/.85),shade=smooth(b/5.2);
+    const core=(1-smooth((b-4.55)/.85))*interiorVisibility,shade=smooth(b/5.2);
     out[id]=R*(1-core)+(249-28*shade)*core;
     out[id+1]=G*(1-core)+(252-16*shade)*core;
     out[id+2]=B*(1-core)+(255-5*shade)*core;
@@ -194,10 +199,30 @@ function render(w,h,p,out=new Uint8ClampedArray(w*h*4),palette="black"){
     }else{
       t=smooth((lv-.64)/.36);R=184+64*t;G=208+43*t;B=225+30*t;
     }
-    const core=1-smooth((b-4.55)/.85),shade=smooth(b/5.2);
+    const core=(1-smooth((b-4.55)/.85))*interiorVisibility,shade=smooth(b/5.2);
     out[id]=R*(1-core)+(246-30*shade)*core;
     out[id+1]=G*(1-core)+(248-20*shade)*core;
     out[id+2]=B*(1-core)+(251-10*shade)*core;
+  }
+  // Eternal Inferno: the same optical intensity drives obsidian shadows,
+  // crimson plasma, molten red-orange and sparse white-hot highlights.
+  // It is a distinct colour grade, not another geometry or a colour filter.
+  if(palette==="inferno"){
+    const lv=(out[id]*.2126+out[id+1]*.7152+out[id+2]*.0722)/255;
+    let R,G,B,t;
+    if(lv<.22){
+      t=smooth(lv/.22);R=17+109*t;G=2+6*t;B=6+18*t;
+    }else if(lv<.58){
+      t=smooth((lv-.22)/.36);R=126+104*t;G=8+22*t;B=24-17*t;
+    }else if(lv<.84){
+      t=smooth((lv-.58)/.26);R=230+25*t;G=30+88*t;B=7+20*t;
+    }else{
+      t=smooth((lv-.84)/.16);R=255;G=118+110*t;B=27+141*t;
+    }
+    const core=(1-smooth((b-4.48)/.77))*interiorVisibility,shade=smooth(b/5.2);
+    out[id]=R*(1-core)+(6+20*shade)*core;
+    out[id+1]=G*(1-core)+(2+shade)*core;
+    out[id+2]=B*(1-core)+(4+5*shade)*core;
   }
   // At grazing incidence the real projected disc gets very thin. Preserve
   // its optical energy and the transparent carrier; only deepen the cool
@@ -295,7 +320,7 @@ root.KWLight={Rig,clips,render,selectNativeMotion,applyNativeMotion};
    rig.input.flow=scalar('appearanceFlow',0,350);rig.input.range=scalar('appearanceRange',0,180);
    const pose=rig.step(dt*scalar('appearanceRate',50,150),still),w=orb.clientWidth>140?240:orb.clientWidth>72?160:110;
    if(!frame||frame.width!==w){canvas.width=w;canvas.height=Math.round(w*.8);frame=ctx.createImageData(canvas.width,canvas.height);}
-   render(w,frame.height,pose,frame.data,['white','silver'].includes(body.dataset.kwOrbPalette)?body.dataset.kwOrbPalette:'black');ctx.putImageData(frame,0,0);
+   render(w,frame.height,pose,frame.data,['white','silver','inferno'].includes(body.dataset.kwOrbPalette)?body.dataset.kwOrbPalette:'black');ctx.putImageData(frame,0,0);
    if(graph&&graph.getClientRects().length){history.push((39-Math.min(1,Math.abs(Math.sin(pose.inc)))*34).toFixed(1));if(history.length>31)history.shift();graph.setAttribute('points',history.map((y,i)=>(190-(history.length-i-1)*6)+','+y).join(' '));}
    canvas.hidden=false;orb.dataset.referencePose=rig.key;orb.dataset.visualPose=rig.key;
    if(still||(['rest','hold','stop'].includes(src)&&rig.age>.8))return;
