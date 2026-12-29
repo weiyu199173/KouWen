@@ -80,7 +80,7 @@ pub trait NativeEffects {
         if self.poll_user()?!=Decision::Ignore||self.stopped||self.input_blocked(){return Err(err())}
         let receipt=self.native_effects.as_mut().filter(|e|e.c3_mark_available()).ok_or_else(err)?.c3_circle(seq,center,radius)?;
         if receipt.v!=1||receipt.kind!="circle"||!receipt.mapped||!receipt.input_passthrough
-            ||receipt.frame_seq!=seq||receipt.ttl_ms!=2500{
+            ||receipt.frame_seq!=seq||receipt.ttl_ms!=10000{
             if let Some(e)=self.native_effects.as_mut(){e.clear();}
             return Err(err())
         }

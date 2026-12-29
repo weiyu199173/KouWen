@@ -40,12 +40,12 @@ impl Input for Native{
  fn let_go(&mut self)->Result<Vec<String>,String>{self.inner.let_go()}
 }
 type MarkCalls=Rc<RefCell<Vec<(u32,[i64;2],i64)>>>;
-struct Mark{available:bool,calls:MarkCalls,clears:Rc<Cell<u32>>,bad:Rc<Cell<bool>>}
+struct Mark{available:bool,calls:MarkCalls,clears:Rc<Cell<u32>>,bad:Rc<Cell<u8>>}
 impl NativeEffects for Mark{
  fn c3_mark_available(&self)->bool{self.available}
  fn c3_circle(&mut self,seq:u32,center:[i64;2],radius:i64)->Result<C3MarkReceipt,String>{
     self.calls.borrow_mut().push((seq,center,radius));
-    Ok(C3MarkReceipt{v:1,kind:"circle",mapped:!self.bad.get(),input_passthrough:true,frame_seq:seq,ttl_ms:2500})
+    Ok(C3MarkReceipt{v:1,kind:"circle",mapped:self.bad.get()!=1,input_passthrough:true,frame_seq:seq,ttl_ms:if self.bad.get()==2{2500}else{10000}})
  }
  fn frame(&mut self,_:u32,_:&CapturePlan,_:[u32;2]){}
  fn frame_lost(&mut self){self.clear()}
@@ -60,11 +60,11 @@ fn recv(t:&mut MemTransport)->Value{loop{match t.recv(T).unwrap().unwrap(){
 fn send(t:&mut MemTransport,kind:&str,data:Value){
  t.send_text(json!({"type":kind,"id":"evt","session":"mark-fixture","ts":1.0,"data":data}).to_string()).unwrap()
 }
-struct Fixture{c:Client<MemTransport>,b:MemTransport,h:FakeHandles,calls:MarkCalls,screen:Rc<Cell<bool>>,clears:Rc<Cell<u32>>,bad:Rc<Cell<bool>>}
+struct Fixture{c:Client<MemTransport>,b:MemTransport,h:FakeHandles,calls:MarkCalls,screen:Rc<Cell<bool>>,clears:Rc<Cell<u32>>,bad:Rc<Cell<u8>>}
 impl Fixture{
  fn new(c3:bool,available:bool)->Self{
     let(a,mut b)=mem_pair();let(mut backs,h)=fakes::backends(None);let stamp=Rc::new(Cell::new(1000));let screen=Rc::new(Cell::new(true));
-    let calls=Rc::new(RefCell::new(vec![]));let clears=Rc::new(Cell::new(0));let bad=Rc::new(Cell::new(false));
+    let calls=Rc::new(RefCell::new(vec![]));let clears=Rc::new(Cell::new(0));let bad=Rc::new(Cell::new(0));
     backs.capture=Box::new(Screen{inner:backs.capture,meta:None,clock:stamp,screen:screen.clone()});
     backs.input=Box::new(Native{inner:backs.input});
     let mut cfg=ClientConfig::new("freefall-linux/fixture");cfg.platform=Some("linux".into());cfg.mode=Mode::Drive;
@@ -92,7 +92,7 @@ impl Fixture{
 #[test]fn actual_renderer_receipt_marks_visual_not_pointer_and_stop_clears(){
  let mut f=Fixture::new(true,true);let r=f.run("circle 100 100 15");
  assert_eq!(r["ok"],true,"{r:?}");assert_eq!(r["observed"]["kouwen_c3_mark"],json!({
-   "v":1,"kind":"circle","mapped":true,"input_passthrough":true,"frame_seq":1,"ttl_ms":2500}));
+   "v":1,"kind":"circle","mapped":true,"input_passthrough":true,"frame_seq":1,"ttl_ms":10000}));
  assert!(r["observed"].get("kouwen_c3_pointer").is_none());assert!(f.h.posted.borrow().is_empty());
  assert_eq!(f.calls.borrow().as_slice(),&[(1,[100,100],15)]);assert!(f.c.take_owner_visual_mutation());
  f.c.interrupt_owner_actions().unwrap();assert!(f.clears.get()>0);
@@ -107,7 +107,9 @@ impl Fixture{
  let mut legacy=Fixture::new(false,true);legacy.denied("circle 100 100 15")
 }
 #[test]fn unproved_renderer_receipt_is_not_success_and_clears(){
- let mut f=Fixture::new(true,true);f.bad.set(true);let r=f.run("circle 100 100 15");
- assert_eq!(r["ok"],false);assert!(r["observed"].is_null());assert_eq!(f.calls.borrow().len(),1);
- assert!(f.clears.get()>0);assert!(!f.c.take_owner_visual_mutation());assert!(f.h.posted.borrow().is_empty())
+ for bad in [1,2]{ // missing map proof OR old 2.5s receipt
+    let mut f=Fixture::new(true,true);f.bad.set(bad);let r=f.run("circle 100 100 15");
+    assert_eq!(r["ok"],false);assert!(r["observed"].is_null());assert_eq!(f.calls.borrow().len(),1);
+    assert!(f.clears.get()>0);assert!(!f.c.take_owner_visual_mutation());assert!(f.h.posted.borrow().is_empty())
+ }
 }

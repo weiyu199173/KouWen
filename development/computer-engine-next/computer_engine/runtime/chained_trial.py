@@ -154,6 +154,7 @@ C3_CONTINUE_PROMPT=(
     "All use current visible coordinates. No held input, hotkeys, open, clipboard, element IDs, scripts, "
     "or batches. A short printable type line or press return is allowed only with current positively "
     "attested native same safe editable focus (Return requires native navigation or positive multiline document proof). Every action requires actual "
-    "native acknowledgement and independently verified visual effect before the next. Never assert "
-    "whole goal completion merely because a planning slice ended."
+    "native acknowledgement, settled input and a fresh actual observation before the next. "
+    "Settlement is not semantic effect success. Only the independent whole-goal check establishes completion; "
+    "a planning resource slice or one action never establishes it."
 )

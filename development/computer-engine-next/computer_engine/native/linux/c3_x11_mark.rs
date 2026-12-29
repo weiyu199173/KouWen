@@ -9,7 +9,7 @@ use x11rb::{connection::Connection,protocol::{shape::{self,ConnectionExt as _},
     xproto::{self,AtomEnum,ClipOrdering,ConnectionExt as _,CreateGCAux,CreateWindowAux,MapState,Rectangle,Window,WindowClass}},
     rust_connection::RustConnection,wrapper::ConnectionExt as _};
 
-const TTL_MS:u64=2500;
+const TTL_MS:u64=10_000;
 fn err(e:impl std::fmt::Display)->String{format!("C3 native display mark: {e}")}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 struct Rect{x:i16,y:i16,w:u16,h:u16}

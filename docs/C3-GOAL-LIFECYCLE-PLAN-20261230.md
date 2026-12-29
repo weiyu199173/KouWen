@@ -68,3 +68,5 @@ D-only完整官方RC1源代码候选：沿ec71136必要工作区资源适配及�
 07:48 完整原生clean pin配方已从原始9c899c04通过；15个关键生成Rust/Cargo文件与独立测试stage逐字节一致。累计原native core 27/27通过（含X11圈选3、已结算失败3、文档4、新TaskID handoff6、C3 pointer5、旧C2 focus6）。独立仅展示圈选adapter原生源码已准备：单独exact circle、选定屏幕内、有界半径、XShape空输入形状并真实map/query、限时清理、不提交物理鼠标键盘、不借用任何通用绘图或应用启动。Linux adapter实际编译及engine display-only计划/回执/新画面通路仍在开发，不宣称实际X11圈选可用，不启动应用。完整Python canonical wheel独立构建通过（仍是未包含后续圈选/D路的源码快照），旧安装未改变。
 
 07:51 C3 display-only 圈选原完整调度器首次源码回归4/4：独立圈选目标首决策1、后续1、整体独立核验1、实际合成 mapped receipt/settled display1、物理inputIntent/ackTrue/逐步独立效果均0；click→circle→click连续目标物理2+展示1，不借用物理输入额度。错误收据、越界、label、通用draw不发新物理动作。原native完整core27/27与下层Linux软件11/11已通过，实际完整recipe独立release正在编译，旧二进制不修改。原生圈选实际可见仍待真机验证；初始TTL短，另做展示时长与核验适配，不能将映射回执冒充用户已看见。新完整Python prepare已通过；旧C3无圈选的独立wheel安装运行在Python -I，实际123项合成回归仅6项旧进度fixture漏新settled-native-result字段，精确补齐后进度所有15项通过，待最后新的全套安装回归。
+
+07:54 当前完整圈选canonical Python及C3目标/观察/异常/文档相关合并回归64/64；原生展示2.5s可能在真实模型后续判断前消失，已将窄边框、空输入Shape的临时圈选唯一固定显示时长调整为10s，原Stop、撤权、handoff、选屏变化及TTL自动清除完全不变。原生、engine exact receipt、反例同步，旧2.5s回执不可当作新正证，定向24/24软件通过。待新的独立release构建与最后安装回归。之前版本/历史提交/候选均保留。

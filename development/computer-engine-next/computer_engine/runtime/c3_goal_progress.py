@@ -316,6 +316,7 @@ class GoalProgressMemory:
         packet = json.dumps({
             "observed_after_settled_inputs": c.observation.settled_input_count,
             "current_settled_input_count": turn.observation.settled_input_count,
+            "observed_after_settled_display_marks": c.observation.settled_display_count,
             "current_display_mark_count": turn.observation.settled_display_count,
             "observation": asdict(c.progress),
         }, ensure_ascii=False, separators=(",", ":"))

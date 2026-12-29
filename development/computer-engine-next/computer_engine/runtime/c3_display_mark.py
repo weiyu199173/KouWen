@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 C3_MARK_CAPABILITY="kouwen.c3.mark.v1"
 MAX_GOAL_MARKS=32
+C3_MARK_TTL_MS=10000
 
 def mark_command(cmd,frame=None):
     from freefall.commands import Command
@@ -32,6 +33,6 @@ def parse_mark_receipt(reply,frame_seq):
                 or type(r["v"]) is not int or r["v"]!=1 or r["kind"]!="circle"
                 or r["mapped"] is not True or r["input_passthrough"] is not True
                 or type(r["frame_seq"]) is not int or r["frame_seq"]!=frame_seq
-                or type(r["ttl_ms"]) is not int or r["ttl_ms"]!=2500):return None
+                or type(r["ttl_ms"]) is not int or r["ttl_ms"]!=C3_MARK_TTL_MS):return None
         return NativeMappedMark(r["frame_seq"],r["ttl_ms"])
     except (TypeError,KeyError,ValueError):return None

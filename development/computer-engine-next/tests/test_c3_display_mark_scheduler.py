@@ -3,6 +3,7 @@ import json
 from io import BytesIO
 from PIL import Image,ImageDraw
 from unittest.mock import patch
+import unittest
 from tests.test_c3_selected_goal import SelectedGoal
 from computer_engine.runtime.session import ComputerSession
 from computer_engine.runtime.c3_display_mark import C3_MARK_CAPABILITY
@@ -17,10 +18,15 @@ class MarkGoal(SelectedGoal):
     async def asyncSetUp(self):
         create=ComputerSession.create
         async def selected_create(owner,data):
-            return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),C3_MARK_CAPABILITY]))
+            return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),C3_MARK_CAPABILITY] if getattr(self,"fixture_mark_capability",True) else data.get("capabilities",[])))
         with patch.object(ComputerSession,"create",selected_create):
             await super().asyncSetUp()
-        self.omit_mark_receipt=False;self.mark_rows=[]
+        self.omit_mark_receipt=False;self.mark_rows=[];self.mark_image=None
+        frame=self.frame
+        async def frame_with_mark(jpeg,at):
+            if jpeg=="blue" and self.mark_image is not None and not self.physical():jpeg=self.mark_image
+            return await frame(jpeg,at)
+        self.frame=frame_with_mark
         receive=self.s.receive;send=self.ws.send
         async def mark_receipt(msg):
             if not isinstance(msg,bytes):
@@ -30,7 +36,7 @@ class MarkGoal(SelectedGoal):
                         wire=next((c for c in self.commands if c["cmd_id"]==row["cmd_id"]),None)
                         if wire and wire["line"].startswith("circle") and not self.omit_mark_receipt:
                             receipt=dict(v=1,kind="circle",mapped=True,input_passthrough=True,
-                                frame_seq=wire["frame_seq"],ttl_ms=2500)
+                                frame_seq=wire["frame_seq"],ttl_ms=10000)
                             row["observed"]={"kouwen_c3_mark":receipt};self.mark_rows.append(receipt)
                     msg=json.dumps(m)
             return await receive(msg)
@@ -44,7 +50,8 @@ class MarkGoal(SelectedGoal):
                         im=Image.new("RGB",(320,180),"green");d=ImageDraw.Draw(im)
                         d.ellipse((x-radius,y-radius,x+radius,y+radius),outline="orange",width=2)
                         f=BytesIO();im.save(f,format="JPEG")
-                        await self.frame(f.getvalue(),self.at+.15)
+                        self.mark_image=f.getvalue()
+                        await self.frame(self.mark_image,self.at+.15)
         self.s.receive=mark_receipt;self.ws.send=mark_wire
 
     async def test_circle_first_goal_has_no_physical_input_budget(self):
@@ -84,3 +91,30 @@ class MarkGoal(SelectedGoal):
             h,tx=self.transaction(seq=n);_,r=await self.submit(h,tx)
             self.assertNotEqual(r["status"],"completed")
         self.assertFalse(self.commands);self.assertEqual(len(self.s.tasks.list()),0)
+
+class NoMarkCapability(MarkGoal):
+    fixture_mark_capability=False
+    test_circle_first_goal_has_no_physical_input_budget=None
+    test_circle_between_two_physical_actions=None
+    test_mark_success_ack_without_mapped_receipt_never_goal_verified=None
+    test_no_arbitrary_draw_or_outside_circle=None
+    test_c3_feedback_only_after_whole_goal_proof=None
+
+    async def test_missing_native_mark_capability_not_advertised_or_admitted(self):
+        self.proposal="circle 500 500 100"
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        self.assertNotEqual(r["status"],"completed")
+        self.assertFalse(self.commands)
+        prompt=self.posts[0]["messages"][0]["content"]
+        self.assertNotIn("circle X Y R",prompt)
+
+class ExactMarkReceipt(unittest.TestCase):
+    def test_only_fixed_reviewed_ttl_and_actual_positive_native_receipt(self):
+        from computer_engine.runtime.c3_display_mark import parse_mark_receipt
+        mark=dict(v=1,kind="circle",mapped=True,input_passthrough=True,frame_seq=13,ttl_ms=10000)
+        def parse(row):
+            return parse_mark_receipt(dict(ok=True,observed={"kouwen_c3_mark":row}),13)
+        self.assertIsNotNone(parse(mark))
+        for extra in (dict(ttl_ms=2500),dict(ttl_ms=10001),dict(ttl_ms=10000.0),
+                      dict(frame_seq=14),dict(mapped=False),dict(input_passthrough=1),dict(label="not allowed")):
+            self.assertIsNone(parse(dict(mark,**extra)))

@@ -140,6 +140,22 @@ class Memory(unittest.TestCase):
         turn=self.m.open_turn(self.frame)
         self.assertIsNotNone(turn);self.assertTrue(self.m.accept(turn,self.frame,self.progress));return turn
 
+    def test_actual_mapped_mark_context_is_observation_without_physical_input(self):
+        from computer_engine.runtime.c3_display_mark import NativeMappedMark
+        s=self.s;mark=NativeMappedMark(self.first.frame_seq,10000)
+        s._proof=replace(s._proof,mark_receipt=mark)
+        self.ledger.actions=(replace(self.row(s._proof),verb="circle",display_only=True,mark_receipt=mark),)
+        self.ledger.input_count=0;self.ledger.display_count=1
+        turn=self.checkpoint()
+        self.assertEqual(turn.observation.settled_input_count,0)
+        self.assertEqual(turn.observation.settled_display_count,1)
+        self.assertEqual(turn.observation.independently_verified_actions,0)
+        newer=self.m.open_turn(self.frame)
+        self.assertIn('"observed_after_settled_display_marks":1',self.m.prompt_context(newer,self.frame))
+        self.m.discard(newer)
+        self.ledger.actions=(replace(self.ledger.actions[0],mark_receipt=None),)
+        self.assertIsNone(self.m.open_turn(self.frame))
+
     def test_single_checkpoint_missing_and_latest_supersedes(self):
         old=self.checkpoint();turn=self.m.open_turn(self.frame)
         self.assertIsNotNone(turn);self.assertIsNone(self.m.open_turn(self.frame))
