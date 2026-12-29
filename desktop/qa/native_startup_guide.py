@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 from desktop.assistant import quick_appearance
-from desktop.assistant.native_c_trial import C_TRIAL_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIALS,valid_c_trial,direct_input_matches
+from desktop.assistant.native_c_trial import C_TRIAL_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,C_TRIALS,valid_c_trial,direct_input_matches
 from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
 from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,round_native_surface
 
@@ -248,7 +248,12 @@ def guide_scope_text(scope):
     else:
         lines.append("仅键盘诊断：禁用麦克风与 ASR。请先正常退出已打开的 DSH。")
     lines.append("显示器："+str(scope.target_label))
-    if scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and scope.input=="selected-display":
+    if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and scope.input=="selected-display":
+        lines.extend(("开麦至关麦为同一语音控制会话；明确指令可发起、继续或改口同一目标。键盘独立，不需逐动作授权。",
+                      "当前实际可用：普通左键、滚轮、真实非安全焦点短文本、核实导航回车。每步实际核验；未知不重发。",
+                      f"运行资源：{scope.c3_max_actions} 动作 / {scope.c3_max_seconds//60} 分钟；资源用尽暂停保留目标，绝不是任务完成。",
+                      "系统许可、Stop、撤权始终有效。旧C2范围不继承；本原生候选不启用DSH，不允许后台输入、密码或任意命令。"))
+    elif scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and scope.input=="selected-display":
         lines.extend(("C2 可逆网页连续操作是新授权，旧C1不继承。键盘或完整语音终稿可发起新任务，每项最多四个原生动作：普通左键、单刻度滚轮、最多128字符/512 UTF-8字节的短文本和回车。",
                       "真实同屏非安全输入焦点、每步实际效果须核实。不能输入密码或系统命令、任意快捷键、后台输入、旧任务改口或 DSH；位置/焦点变化或未知结果不重试。停止、静音与撤权有效。完整能力仍需另行验收。"))
     elif scope.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL and scope.input=="selected-display":
@@ -668,7 +673,8 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     add(permission,label("准备启动","title"))
     text(permission,"选择显示器","键盘与语音并行可用，不需要切换模式。" if installed.audio_transport=="direct" else "键盘诊断入口。")
     selected=combo([]);add(permission,selected)
-    trial_title=("本轮 · 问答与声键连续网页操作联调" if installed.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+    trial_title=("持续目标 · 声音与键盘统一入口" if installed.c_trial==C_TRIAL_GOAL_CONTINUOUS
+                 else "本轮 · 问答与声键连续网页操作联调" if installed.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION
                  else "本轮 · 问答与键盘、语音单步滚动联调" if installed.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL
                  else "本轮 · 问答与键盘单步滚动联调" if installed.c_trial==C_TRIAL_KEYBOARD_SCROLL else "本轮 · 问答")
     add(permission,label(trial_title,"section-title"))
@@ -963,7 +969,7 @@ def main():
     p.add_argument("--appimage",type=Path,help="可选 DSH 安装检测；仅旧键盘诊断入口必须提供");p.add_argument("--port",type=int,default=18765)
     p.add_argument("--design-preview",action="store_true",help="只查看同一向导的设计，不启动或修改设置")
     p.add_argument("--native-keyboard-only",action="store_true",help="仅供键盘故障诊断，不开麦；正常默认入口同时支持键盘和语音")
-    p.add_argument("--native-c-trial",choices=C_TRIALS,help="仅明确的 C1/C2 实际联调；须审核选定的单屏输入范围")
+    p.add_argument("--native-c-trial",choices=C_TRIALS,help="明确的独立目标/旧试验范围；须审核选定的单屏输入范围")
     a=p.parse_args()
     try:
         installed=Installed(a.runtime_root,a.native_root,a.appimage,a.port,

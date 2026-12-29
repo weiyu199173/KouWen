@@ -10,10 +10,10 @@ import re
 from .vis_theme import gtk_common,gtk_priority,interface_theme,interface_geometry,round_native_surface
 
 _ID=re.compile(r"[a-f0-9]{32}")
-_C_TIMED=frozenset(("computer_verified","computer_unknown","computer_stopped","computer_handoff"))
+_C_TIMED=frozenset(("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused"))
 _C_STATES=frozenset(("computer_admitted","computer_deferred","computer_update_unverified",
     "computer_update_expired","computer_update_stopped","computer_reobserved","computer_scheduled",
-    "computer_running","computer_verified","computer_unknown","computer_stopped","computer_handoff"))
+    "computer_running","computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused"))
 _D_STATES=frozenset(("dsh_admitted","dsh_submitted","dsh_queued","dsh_running","dsh_completed","dsh_failed",
     "dsh_stopped","dsh_superseded","dsh_result_unknown","dsh_stopping","dsh_stop_unknown","dsh_unknown","dsh_not_admitted"))
 

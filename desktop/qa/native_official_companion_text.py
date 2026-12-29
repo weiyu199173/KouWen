@@ -682,8 +682,8 @@ class CompanionHost(Host):
             if c is not None and c._approval.activation is activation:c.revoke()
             # C2 voice control is bounded by this exact mic activation.
             # Other routes/keyboard retain their prior independent behavior.
-            from desktop.assistant.native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION
-            if activation.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and not activation.text_only:
+            from desktop.assistant.native_c_trial import voice_control_trial
+            if voice_control_trial(activation.scope.c_trial) and not activation.text_only:
                 app=self._native_first_application
                 if app is not None:app.retire_voice_activation(activation)
             # Only pending startup resources belong to this activation.

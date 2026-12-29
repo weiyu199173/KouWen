@@ -51,7 +51,7 @@ def main():
     audio.add_argument("--native-keyboard-only",action="store_true",help="P0 键盘诊断：明确排除麦克风和 ASR，须同时禁 D 与电脑输入")
     audio.add_argument("--native-direct-asr",action="store_true",help="P0 统一键盘与语音：官方 DeepSeek 直连 ASR，无 DSH 依赖；默认禁 D 与电脑输入")
     p.add_argument("--native-disable-d",action="store_true",help="限权联调：Host 不提供 D 路、DSH 派发或会话续接；不改变官方工作台自己的工具权限")
-    p.add_argument("--native-c-trial",choices=C_TRIALS,help="显式 C1/C2 联调：各试验需独立实际范围授权，默认不操作电脑")
+    p.add_argument("--native-c-trial",choices=C_TRIALS,help="显式独立目标或旧试验范围：须一次实际范围确认，默认不操作电脑")
     args,rest=p.parse_known_args()
     if "--confirmed-native-continuous-preview" not in rest:
         p.error("explicit native continuous preview required")

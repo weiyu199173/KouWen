@@ -616,6 +616,7 @@
     computer_unknown:['操作结果待核对','本轮操作已结束，但结果证据不足，请勿直接重试。',true],
     computer_stopped:['电脑操作已停止','本轮执行已中止；已发出的操作可能仍需核对。',true],
     computer_handoff:['原操作已暂停','正在改口接续；原操作的结果并未因暂停而确认。',true],
+    computer_goal_paused:['目标暂停 · 保留进度','任务尚未完成；保留原目标和进度，等待可继续的观察或新指令。',false],
     dsh_submitted:['DSH 委托','已提交原 DSH 任务，结果待返回。',false],
     dsh_queued:['DSH 等待执行','原任务在官方等待队列。',false],
     dsh_running:['DSH 执行中','原 DSH 回合正在运行。',false],
@@ -639,7 +640,7 @@
   // Verification and the actual verified C result belong in the task/
   // conversation detail, not a separate desktop notification to dismiss.
   // Uncertainty remains uncertainty; real failures and Stop still notify.
-  const cVerificationDetails=new Set(['computer_deferred','computer_reobserved','computer_unknown','computer_verified']);
+  const cVerificationDetails=new Set(['computer_deferred','computer_reobserved','computer_unknown','computer_verified','computer_goal_paused']);
   function firstFacts(s){
     const v=s?.nativeFirstDecision;
     if(!v||typeof v!=='object'||Object.keys(v).length!==2||!isId(v.scope,ID32)||
@@ -696,7 +697,7 @@
          (r.text!==''||Boolean(r.inputText)||r.route==='C'&&!r.status.startsWith('computer_')||r.route==='D'&&!r.status.startsWith('dsh_')))return null;
       const timed=Object.hasOwn(r,'elapsedMs');
       if(timed&&(r.route!=='C'||!Number.isSafeInteger(r.elapsedMs)||r.elapsedMs<0||
-        !['computer_verified','computer_handoff','computer_stopped','computer_unknown'].includes(r.status)))return null;
+        !['computer_verified','computer_handoff','computer_stopped','computer_unknown','computer_goal_paused'].includes(r.status)))return null;
       seen.add(r.requestId);
       records.push(Object.freeze({requestId:r.requestId,route:r.route,status:r.status,question:r.inputText||'',
         reply:r.route==='A'?r.text:'',label:firstLabels[r.status][0],

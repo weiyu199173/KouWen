@@ -14,7 +14,7 @@ from .official_desktop_speech import OfficialListeningAsrAccess
 from .official_owner_access import OfficialOwnerAccess
 from .official_first_dsh import OfficialDshConfiguration
 from .native_first_application import NativeFirstApplication, NativeFirstCapability
-from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION,valid_c_trial,direct_input_matches
+from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS,native_focus_trial,valid_c_trial,direct_input_matches
 from computer_engine.runtime.direct_first_provider import DirectFirstReceiver, KEY_SLOT, NAME
 from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection
 from computer_engine.runtime.native_frame_factory import local_clock_ref
@@ -28,15 +28,17 @@ def direct_keyboard_scope(screen,signature=None,label=None):
                             target_signature=signature,target_label=label)
 
 
-def direct_voice_scope(screen,signature=None,label=None,*,c_trial=None):
+def direct_voice_scope(screen,signature=None,label=None,*,c_trial=None,c3_max_actions=None,c3_max_seconds=None):
     """Independent voice + text; C1 range requires a fresh exact scope."""
+    if c_trial==C_TRIAL_GOAL_CONTINUOUS and c3_max_actions is None and c3_max_seconds is None:
+        c3_max_actions,c3_max_seconds=C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS
     input_range="none" if c_trial is None else "selected-display"
     if not direct_input_matches(c_trial,screen,input_range,signature,label):
         raise ValueError("exact explicit direct interaction range required")
     from .direct_listening_asr import direct_recipient
     r=DirectFirstReceiver()
     return InteractionScope(direct_recipient(),InteractionReceiver(r.provider,r.endpoint,r.configuration),screen,input_range,
-                            target_signature=signature,target_label=label,c_trial=c_trial)
+                            target_signature=signature,target_label=label,c_trial=c_trial,c3_max_actions=c3_max_actions,c3_max_seconds=c3_max_seconds)
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -229,7 +231,7 @@ class DirectNativeLauncher:
         r=e["review"]
         if (r["scope_revision"]!=s.activation.revision or r["receiver"]["owner_generation"]!=s.generation
                 or r["screen"]!=s.scope.screen or r["input"]!=s.scope.input
-                or (r.get("c2_focus") is True)!=(s.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION)
+                or (r.get("c2_focus") is True)!=native_focus_trial(s.scope.c_trial)
                 or r["receiver"]["configuration"]!=s.scope.model_receiver.configuration
                 or r.get("target_signature")!=self.config.target_signature or e.get("target_signature")!=self.config.target_signature):return None
         return e
@@ -245,7 +247,7 @@ class DirectNativeLauncher:
             True,self.config.tokens,dsh_receiver=s.scope.dsh_receiver,
             target_signature=s.scope.target_signature,target_label=s.scope.target_label,
             context_allowed=True,multi_target=True,audio_enabled=self.config.audio_enabled,audio_transport=self.config.audio_transport,
-            c_trial=self.config.c_trial)
+            c_trial=self.config.c_trial, **({"c3_max_actions":s.scope.c3_max_actions,"c3_max_seconds":s.scope.c3_max_seconds} if s.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}))
     def _current_capability(self,s,value):
         return value is not None and self._capability(s)==value and value.selection is s.selection
     def _authorize(self,s,ticket,proposal,reserved,c_prior,d_prior):
@@ -327,12 +329,13 @@ class DirectNativeLauncher:
                 stage="selection"
                 clock=local_clock_ref()
                 selected=DirectOwnerSelection(s.generation,clock,self.config.tokens,
-                    **({"c_trial":self.config.c_trial} if self.config.c_trial is not None else {}))
+                    **({"c_trial":self.config.c_trial} if self.config.c_trial is not None else {}),
+                    **({"c3_max_actions":a.scope.c3_max_actions,"c3_max_seconds":a.scope.c3_max_seconds} if a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}))
                 receiver=DirectFirstReceiver()
                 review=dict(receiver=dict(provider=receiver.provider,provider_name=receiver.provider_name,
                     endpoint=receiver.endpoint,configuration=receiver.configuration,owner_generation=s.generation),
                     scope_revision=a.revision,screen=a.scope.screen,input=a.scope.input,target_signature=self.config.target_signature)
-                if a.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION:
+                if native_focus_trial(a.scope.c_trial):
                     review["c2_focus"]=True
                 if not a.starting_current() or s.retiring:return failed("ownerActivationRetired")
                 key=os.environ.get(KEY_SLOT)
@@ -346,7 +349,8 @@ class DirectNativeLauncher:
                             port=self.config.port,mode="dry-run" if a.scope.screen=="none" else ("drive" if a.scope.input=="selected-display" else "guide"),
                             drive_selected=a.scope.input=="selected-display",display=self.config.display,
                             direct_selection=selected,direct_review=review,direct_activation_current=a.starting_current,
-                            local_timing_sink=self.host.record_native_timing if getattr(self.host,"_measure_native_first",False) else None)
+                            local_timing_sink=self.host.record_native_timing if getattr(self.host,"_measure_native_first",False) else None,
+                            **({"c3_max_actions":a.scope.c3_max_actions,"c3_max_seconds":a.scope.c3_max_seconds} if a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}))
                     except BrainStartupExited:
                         failed("ownerLaunchBrainExited")
                         with self.lock:

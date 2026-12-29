@@ -332,6 +332,42 @@ class GuideTests(unittest.TestCase):
         for source in ("text","voice","partial",None):
             self.assertEqual(c_trial_source_allowed(C_TRIAL_VOICE_KEYBOARD_MULTIACTION,source),source in ("text","voice"))
 
+    def test_c3_goal_scope8_exact_review_budget_not_task_completion(self):
+        import hashlib
+        from dataclasses import replace
+        from desktop.assistant.session import Assistant
+        from desktop.assistant.native_c_trial import (C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,
+            C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS,c_trial_source_allowed)
+        from desktop.assistant.persistent_interaction_consent import InteractionScope,InteractionScopeStore,native_interaction_review_text
+        from desktop.qa.native_startup_guide import _NativeGuideReview
+        with TemporaryDirectory() as temp:
+            root=Path(temp);native=root/"native";(native/"venv/bin").mkdir(parents=True)
+            old=Installed(root,native,None,c_trial=C_TRIAL_VOICE_KEYBOARD_MULTIACTION)
+            new=replace(old,c_trial=C_TRIAL_GOAL_CONTINUOUS)
+            app=Assistant(old.profile);store=InteractionScopeStore(app)
+            new.python.write_bytes(b"synthetic python");new.owner.parent.mkdir(parents=True);new.owner.write_bytes(b"synthetic owner")
+            (native/"native-x11-verified.sha256").write_text(hashlib.sha256(new.owner.read_bytes()).hexdigest())
+            d=display_choices(json.dumps([self.row()]))[0]
+            prior=_NativeGuideReview(old,d);self.assertTrue(prior.commit(d,confirmed=True))
+            review=_NativeGuideReview(new,d);row=json.loads(review.scope.canonical())
+            self.assertEqual(row["schema"],8);self.assertEqual((row["c3_max_actions"],row["c3_max_seconds"]),(C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS))
+            self.assertFalse(store.matches(store.observe(),review.scope));self.assertFalse(review.commit(d,confirmed=False))
+            self.assertTrue(store.matches(store.observe(),prior.scope))
+            self.assertEqual(InteractionScope.parse(review.scope.canonical()),review.scope)
+            for changes in (dict(schema=7),dict(c_trial=C_TRIAL_VOICE_KEYBOARD_MULTIACTION),dict(c3_max_actions=1025),dict(c3_max_actions=True),dict(c3_max_seconds=0)):
+                bad=dict(row,**changes)
+                with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(bad,sort_keys=True,separators=(",",":")))
+            for key in ("c3_max_actions","c3_max_seconds"):
+                bad=dict(row);bad.pop(key)
+                with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(bad,sort_keys=True,separators=(",",":")))
+            for content in (guide_scope_text(review.scope),native_interaction_review_text(review.scope)):
+                for word in ("开麦","关麦","改口","暂停","完成","Stop","撤权"):
+                    self.assertIn(word,content)
+            self.assertTrue(review.commit(d,confirmed=True))
+            self.assertTrue(store.matches(store.observe(),review.scope));self.assertFalse(store.matches(store.observe(),prior.scope))
+            self.assertEqual(new.command(d,consent=True,timings=False)[new.command(d,consent=True,timings=False).index("--native-c-trial")+1],C_TRIAL_GOAL_CONTINUOUS)
+        for source in ("text","voice","partial",None):self.assertEqual(c_trial_source_allowed(C_TRIAL_GOAL_CONTINUOUS,source),source in ("text","voice"))
+
     def test_voice_c1_distinct_exact_scope_review_and_cli(self):
         import hashlib
         from dataclasses import replace

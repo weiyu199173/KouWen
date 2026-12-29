@@ -301,3 +301,9 @@ test("native owner technical unavailable is not an authorization prompt",()=>{
  assert.equal(h.view().visible[0].status,"first-blocked_owner_input");
  assert.equal(h.view().visible[0].fixed,false);
 });
+
+
+test("C3 goal pause stays in task detail and never claims completion",()=>{
+ const h=harness();h.feed(snapshot([record(8,"computer_goal_paused","C")]));
+ const v=h.view();assert.equal(v.visible.length,0);assert.equal(v.records[0].status,"first-computer_goal_paused");
+});
