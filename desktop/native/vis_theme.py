@@ -41,11 +41,101 @@ def set_native_theme(orb,panel):
     _NATIVE_CHOICE=(orb if orb in ("black","white","silver","inferno") else "black",
                     panel if panel in ("light","dark") else "light")
 
+def rounded_region(width,height,radius):
+    """Logical pixel clip shared by GTK paint and input, symmetric at any scale."""
+    import cairo
+    from math import ceil,sqrt
+    w,h=int(width),int(height)
+    r=max(0,min(int(radius),w//2,h//2))
+    out=cairo.Region()
+    if w<=0 or h<=0:return out
+    if h>2*r:out.union(cairo.RectangleInt(0,r,w,h-2*r))
+    for y in range(r):
+        inset=max(0,ceil(r-sqrt(r*r-(r-y-.5)**2)-.5))
+        for line in (y,h-1-y):
+            out.union(cairo.RectangleInt(inset,line,w-2*inset,1))
+    return out
+
+@lru_cache(maxsize=1)
+def _region_writer():
+    """Prefer GI; minimal Ubuntu GTK often omits the optional gi-cairo bridge."""
+    import gi
+    try:
+        gi.require_foreign("cairo")
+    except ImportError:
+        import ctypes as C
+        from .x11_pet_shape import bind
+        # Same GDK/Cairo ABI as the GI method. Only our own GdkWindow is
+        # accepted, never a foreign XID, screenshot, or input operation.
+        gdk=C.CDLL("libgdk-3.so.0");cairo=C.CDLL("libcairo.so.2");ptr=C.c_void_p
+        class Rectangle(C.Structure):
+            _fields_=[(n,C.c_int) for n in ("x","y","width","height")]
+        pointer=bind(C.pythonapi,"PyCapsule_GetPointer",ptr,[C.py_object,C.c_char_p])
+        create=bind(cairo,"cairo_region_create_rectangles",ptr,[C.POINTER(Rectangle),C.c_int])
+        destroy=bind(cairo,"cairo_region_destroy",None,[ptr])
+        bounding=bind(gdk,"gdk_window_shape_combine_region",None,[ptr,ptr,C.c_int,C.c_int])
+        hit=bind(gdk,"gdk_window_input_shape_combine_region",None,[ptr,ptr,C.c_int,C.c_int])
+        def write(surface,region):
+            native=pointer(surface.__gpointer__,None);raw=None
+            if region is not None:
+                rects=[region.get_rectangle(i) for i in range(region.num_rectangles())]
+                rows=(Rectangle*len(rects))(*(Rectangle(v.x,v.y,v.width,v.height) for v in rects))
+                raw=create(rows,len(rows))
+            try:
+                bounding(native,raw,0,0)
+                if surface.get_display().supports_input_shapes():hit(native,raw,0,0)
+            finally:
+                if raw:destroy(raw)
+    else:
+        def write(surface,region):
+            surface.shape_combine_region(region,0,0)
+            if surface.get_display().supports_input_shapes():surface.input_shape_combine_region(region,0,0)
+    return write
+
+def round_native_surface(window,token):
+    """A CSS radius alone doesn't clip a GTK3 X11 toplevel's painted pixels."""
+    if not all(callable(getattr(window,n,None)) for n in
+               ("get_realized","get_visual","set_visual","get_window","connect")):
+        return
+    from gi.repository import Gdk
+    radius=interface_geometry()["radius"][token]
+    if not window.get_realized():
+        visual=window.get_screen().get_rgba_visual()
+        if visual is not None:window.set_visual(visual)
+    last=None
+    def update(widget,*_):
+        nonlocal last
+        surface=widget.get_window()
+        if surface is None or not surface.get_display().supports_shapes():return
+        w,h=surface.get_width(),surface.get_height()
+        if min(w,h)<=1:return
+        square=bool(surface.get_state() & (Gdk.WindowState.MAXIMIZED|Gdk.WindowState.FULLSCREEN|Gdk.WindowState.TILED))
+        key=(surface,w,h,square)
+        if key==last:return
+        region=None if square else rounded_region(w,h,radius)
+        _region_writer()(surface,region)
+        last=key
+    window.connect_after("realize",update)
+    window.connect_after("size-allocate",update)
+    window.connect_after("configure-event",update)
+    window.connect_after("window-state-event",update)
+    if window.get_realized():update(window)
+
+def skin_menu_shell(Gtk,menu):
+    """GTK menus have a separate popup Gtk.Window, including each submenu."""
+    menu.set_name("kw-vis-menu")
+    top=menu.get_toplevel()
+    if isinstance(top,Gtk.Window):
+        top.set_name("kw-vis-menu-window")
+        round_native_surface(top,"card")
+    return menu
+
 def skin_dialog(Gtk,dialog):
     orb,panel=_NATIVE_CHOICE
     if not all(callable(getattr(dialog,n,None)) for n in ("set_name","set_opacity","get_screen","connect")):
         return dialog
     dialog.set_name("kw-vis-dialog");dialog.set_opacity(1.0)
+    round_native_surface(dialog,"window")
     provider=Gtk.CssProvider();provider.load_from_data(native_menu_css(orb,panel))
     screen=dialog.get_screen()
     Gtk.StyleContext.add_provider_for_screen(screen,provider,gtk_priority(Gtk))
@@ -88,12 +178,15 @@ def native_editor_css(orb,panel):
     t=interface_theme(orb,panel);r=interface_geometry()["radius"]
     return (gtk_common(orb,panel,"#kw-native-editor")+f"""
 #kw-native-editor,#kw-native-editor.background{{background-color:{t['surface']};border-radius:{r['compactInput']}px;border:0;}}
+#kw-native-editor decoration{{background-image:none;background-color:transparent;border-radius:{r['compactInput']}px;box-shadow:none;border:0;}}
 #kw-native-editor #kw-native-input-line{{background-image:none;background-color:{t['surface']};color:{t['ink']};border:1px solid {t['border']};border-radius:{r['compactInput']}px;padding:0 5px 0 0;min-height:34px;}}
 #kw-native-editor #kw-native-text,#kw-native-editor #kw-native-text:focus{{background-image:none;background-color:{t['surface']};color:{t['ink']};font-size:14px;border:0;outline:none;box-shadow:none;text-shadow:none;padding:0 13px;min-height:32px;}}
 #kw-native-editor #kw-native-text placeholder{{color:{t['muted']};}}
-#kw-native-editor #kw-native-send{{background-image:none;background-color:{t['primary']};color:{t['primaryInk']};border:0;box-shadow:none;text-shadow:none;font-size:18px;padding:0;margin:0;border-radius:{r['control']}px;min-width:26px;min-height:26px;}}
-#kw-native-editor #kw-native-send label{{color:{t['primaryInk']};}}
-#kw-native-editor #kw-native-send:hover{{background-image:none;background-color:{t['primaryHover']};color:{t['primaryInk']};}}
+#kw-native-editor #kw-native-send{{background-image:none;background-color:{t['selected']};color:{t['accent']};border:1px solid transparent;box-shadow:none;text-shadow:none;font-size:16px;padding:0;margin:0;border-radius:14px;min-width:24px;min-height:24px;}}
+#kw-native-editor #kw-native-send label{{color:{t['accent']};}}
+#kw-native-editor #kw-native-send:hover,#kw-native-editor #kw-native-send:focus{{background-image:none;background-color:{t['selected']};color:{t['accent']};border-color:{t['accent']};}}
+#kw-native-editor #kw-native-send:active{{background-color:{t['pressed']};color:{t['ink']};}}
+#kw-native-editor #kw-native-send:active label{{color:{t['ink']};}}
 #kw-native-editor #kw-native-send:disabled{{background-color:{t['disabledFill']};color:{t['disabledInk']};opacity:1;}}
 #kw-native-editor #kw-native-send:disabled label{{color:{t['disabledInk']};}}
 """).encode()
@@ -121,10 +214,14 @@ def native_menu_css(orb,panel):
     t=interface_theme(orb,panel);r=interface_geometry()["radius"]
     return (gtk_common(orb,panel,"#kw-vis-dialog")+f"""
 #kw-vis-dialog headerbar,#kw-vis-dialog .titlebar{{background-image:none;background-color:{t['window']};color:{t['ink']};box-shadow:none;text-shadow:none;}}
+window#kw-vis-menu-window.background.popup,window#kw-vis-menu-window.background.popup:backdrop{{background-image:none;background-color:{t['surface']};color:{t['ink']};opacity:1;border:0;border-radius:{r['card']}px;box-shadow:none;}}
+#kw-vis-menu-window decoration{{background-image:none;background-color:transparent;border:0;box-shadow:none;border-radius:{r['card']}px;}}
 #kw-vis-menu,menu#kw-vis-menu,menu#kw-vis-menu:backdrop{{background-image:none;background-color:{t['surface']};color:{t['ink']};border:1px solid {t['border']};border-radius:{r['card']}px;padding:5px;box-shadow:none;text-shadow:none;opacity:1;transition:none;}}
 #kw-vis-menu menuitem,#kw-vis-menu menuitem label{{background-image:none;background-color:{t['surface']};color:{t['ink']};border-radius:{r['control']}px;box-shadow:none;text-shadow:none;opacity:1;transition:none;}}
 #kw-vis-menu menuitem{{padding:7px 10px;}}
-#kw-vis-menu menuitem:hover,#kw-vis-menu menuitem:hover label{{background-color:{t['selected']};color:{t['ink']};}}
+#kw-vis-menu menuitem:backdrop,#kw-vis-menu menuitem:backdrop label,#kw-vis-menu menuitem arrow{{background-color:{t['surface']};color:{t['ink']};}}
+#kw-vis-menu menuitem:hover,#kw-vis-menu menuitem:hover label,#kw-vis-menu menuitem:hover arrow{{background-color:{t['hover']};color:{t['ink']};}}
+#kw-vis-menu menuitem.kw-choice-current,#kw-vis-menu menuitem.kw-choice-current label,#kw-vis-menu menuitem.kw-choice-current:hover,#kw-vis-menu menuitem.kw-choice-current:hover label{{background-color:{t['selected']};color:{t['accent']};}}
 #kw-vis-menu menuitem:disabled label{{color:{t['disabledInk']};}}
 #kw-vis-menu separator{{background-color:{t['border']};}}
 """).encode()

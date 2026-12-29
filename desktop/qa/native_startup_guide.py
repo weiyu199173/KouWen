@@ -17,7 +17,7 @@ import sys
 import tempfile
 import threading
 from desktop.assistant import quick_appearance
-from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common
+from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,round_native_surface
 
 REPO=Path(__file__).resolve().parents[2]
 KEY_ENV="KOUWEN_FIRST_DEEPSEEK_API_KEY"
@@ -395,6 +395,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     attrs={"profile":hashlib.sha256(str(installed.profile).encode()).hexdigest()}
     win=Gtk.Window(title="虚空叩问 · 向导预览" if design_preview else "虚空叩问 · 启动向导")
     win.set_default_size(860,580);win.set_position(Gtk.WindowPosition.CENTER);win.set_name("setup");win.set_opacity(1.0)
+    round_native_surface(win,"window")
     css=Gtk.CssProvider();css.load_from_data(wizard_css(current["orb"],"light"))
     theme_current=[(current["orb"],"light")]
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,gtk_priority(Gtk))

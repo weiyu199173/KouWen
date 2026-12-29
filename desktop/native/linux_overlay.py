@@ -649,7 +649,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     window.set_type_hint(Gdk.WindowTypeHint.UTILITY);window.set_skip_taskbar_hint(True)
     window.set_skip_pager_hint(True);window.set_focus_on_map(False)
     css=Gtk.CssProvider()
-    from desktop.native.vis_theme import gtk_priority,native_editor_css,native_menu_css,native_mic_css,set_native_theme,skin_dialog
+    from desktop.native.vis_theme import gtk_priority,native_editor_css,native_menu_css,native_mic_css,set_native_theme,skin_dialog,round_native_surface,skin_menu_shell
     css.load_from_data(b'#kouwen-pet-float, #kouwen-pet-float.background, #kouwen-pet-float decoration {background-color:transparent; background-image:none; box-shadow:none; border:none;}')
     Gtk.StyleContext.add_provider_for_screen(screen,css,gtk_priority(Gtk))
     monitor=initial_monitor(disp,screen)
@@ -699,7 +699,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     window.connect("destroy",lambda *_:Gtk.StyleContext.remove_provider_for_screen(screen,material))
     window.connect("destroy",lambda *_:Gtk.StyleContext.remove_provider_for_screen(screen,css))
     def vis_menu():
-        menu=Gtk.Menu();menu.set_name("kw-vis-menu");return menu
+        return skin_menu_shell(Gtk,Gtk.Menu())
     mute_voice=bind_voice_lifecycle(core,window,view,Web.LoadEvent.STARTED)
     selected=getattr(core,"native_interaction_actions",None)
     interaction_actions=selected(native_async=True) if callable(selected) else None
@@ -1122,12 +1122,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         d=Gtk.Dialog(title="叩问 · 键盘输入",transient_for=window,modal=True,destroy_with_parent=True)
         d.set_decorated(False);d.set_resizable(False);d.set_skip_taskbar_hint(True)
         d.set_name("kw-native-editor");d.set_opacity(1.0);d.set_default_size(280,36)
+        round_native_surface(d,"compactInput")
         box=d.get_content_area();box.set_border_width(0);box.set_spacing(0)
         row=Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,spacing=0);row.set_name("kw-native-input-line")
         entry=Gtk.Entry();entry.set_name("kw-native-text");entry.set_max_length(2000);entry.set_width_chars(25)
         entry.set_placeholder_text("输入内容")
         send=Gtk.Button(label="↑");send.set_name("kw-native-send");send.set_tooltip_text("发送 / Enter")
-        send.get_accessible().set_name("发送");send.set_sensitive(False)
+        send.set_valign(Gtk.Align.CENTER);send.get_accessible().set_name("发送");send.set_sensitive(False)
         row.pack_start(entry,True,True,0);row.pack_end(send,False,False,0);box.pack_start(row,True,True,0)
         # Real keyboard uses the shared material; the trusted ticket,
         # geometry, entry and submit handlers are unchanged.
@@ -1201,6 +1202,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             head=Gtk.MenuItem(label=label);sub=vis_menu()
             for caption,value in options:
                 item=Gtk.MenuItem(label=("✓ " if quick_preferences[key]==value else "")+caption)
+                if quick_preferences[key]==value:item.get_style_context().add_class("kw-choice-current")
                 item.connect('activate',lambda *_args,k=key,v=value:choose(k,v));sub.append(item)
             head.set_submenu(sub);parent.append(head)
         look=Gtk.MenuItem(label="外观设置");settings=vis_menu()

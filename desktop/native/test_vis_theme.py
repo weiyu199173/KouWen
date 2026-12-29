@@ -1,6 +1,6 @@
 """Shared interface semantics; actual GTK priority check on the target desktop."""
 import unittest
-from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,native_editor_css,native_menu_css,native_mic_css,web_tokens_css
+from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,native_editor_css,native_menu_css,native_mic_css,web_tokens_css,skin_menu_shell,round_native_surface,rounded_region
 
 class VisThemeTests(unittest.TestCase):
     def test_shared_state_colors_and_rounding(self):
@@ -89,21 +89,58 @@ class VisThemeTests(unittest.TestCase):
         entry=Gtk.Entry();entry.set_name("kw-native-text")
         send=Gtk.Button(label="↑");send.set_name("kw-native-send")
         row.pack_start(entry,True,True,0);row.pack_end(send,False,False,0);dialog.get_content_area().add(row)
-        menu=Gtk.Menu();menu.set_name("kw-vis-menu");item=Gtk.MenuItem(label="启动设置");menu.append(item)
+        menu=skin_menu_shell(Gtk,Gtk.Menu());item=Gtk.MenuItem(label="启动设置");menu.append(item)
+        other=Gtk.MenuItem(label="当前配色");other.get_style_context().add_class("kw-choice-current");menu.append(other)
+        popup=menu.get_toplevel()
+        self.assertEqual(popup.get_name(),"kw-vis-menu-window")
         def hx(c):return "#"+"".join(f"{round(v*255):02x}" for v in (c.red,c.green,c.blue))
         try:
             for panel in ("light","dark"):
                 t=interface_theme("inferno",panel)
                 p.load_from_data(native_editor_css("inferno",panel)+native_menu_css("inferno",panel))
-                for w in (dialog,row,entry,send,menu,item):w.get_style_context().invalidate()
+                for w in (dialog,row,entry,send,popup,menu,item,other):w.get_style_context().invalidate()
                 while Gtk.events_pending():Gtk.main_iteration_do(False)
-                for w,want in ((dialog,t["surface"]),(row,t["surface"]),(entry,t["surface"]),(send,t["primary"]),(menu,t["surface"]),(item,t["surface"])):
+                for w,want in ((dialog,t["surface"]),(row,t["surface"]),(entry,t["surface"]),(send,t["selected"]),(popup,t["surface"]),(menu,t["surface"]),(item,t["surface"]),(other,t["selected"])):
                     c=w.get_style_context().get_background_color(Gtk.StateFlags.NORMAL)
                     self.assertEqual(hx(c),want);self.assertAlmostEqual(c.alpha,1,places=3)
-                self.assertEqual(hx(send.get_child().get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["primaryInk"])
+                self.assertEqual(hx(send.get_child().get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["accent"])
+                for state,widget,paper in ((Gtk.StateFlags.PRELIGHT,item,"hover"),(Gtk.StateFlags.BACKDROP,item,"surface"),(Gtk.StateFlags.INSENSITIVE,send,"disabledFill")):
+                    self.assertEqual(hx(widget.get_style_context().get_background_color(state)),t[paper])
+                self.assertEqual(hx(other.get_child().get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["accent"])
                 self.assertEqual(hx(entry.get_style_context().get_color(Gtk.StateFlags.NORMAL)),t["ink"])
         finally:
             menu.destroy();dialog.destroy();Gtk.StyleContext.remove_provider_for_screen(screen,p)
+
+    def test_rounded_mask_corners_body_and_small_surfaces(self):
+        try:import cairo
+        except ImportError:self.skipTest("pycairo unavailable")
+        for w,h,r in ((280,36,18),(91,89,16),(129,150,24),(10,9,24),(501,257,24)):
+            mask=rounded_region(w,h,r)
+            for x,y in ((0,0),(w-1,0),(0,h-1),(w-1,h-1)):
+                self.assertFalse(mask.contains_point(x,y))
+            for x,y in ((w//2,0),(0,h//2),(w-1,h//2),(w//2,h-1),(w//2,h//2)):
+                self.assertTrue(mask.contains_point(x,y))
+            for y in range(h):
+                for x in range(min(r,w)):
+                    self.assertEqual(mask.contains_point(x,y),mask.contains_point(w-1-x,h-1-y))
+        self.assertTrue(rounded_region(1,1,18).contains_point(0,0))
+
+    def test_real_gtk_toplevel_shaped_before_first_map(self):
+        try:
+            import gi
+            gi.require_version("Gtk","3.0")
+            from gi.repository import Gtk
+            if not Gtk.init_check(None)[0]:self.skipTest("No GTK display")
+        except (ImportError,ValueError):self.skipTest("GTK unavailable")
+        win=Gtk.Window();win.set_decorated(False);win.set_default_size(280,36)
+        try:
+            round_native_surface(win,"compactInput")
+            win.realize()
+            surf=win.get_window()
+            if not surf.get_display().supports_shapes():self.skipTest("Display lacks native shape support")
+            self.assertFalse(win.get_mapped())
+            self.assertTrue(surf.is_shaped())
+        finally:win.destroy()
 
     def test_real_mic_uses_all_shared_palette_states(self):
         try:
