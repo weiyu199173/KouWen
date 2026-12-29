@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby)
+from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby,wizard_theme,wizard_css)
 
 class GuideTests(unittest.TestCase):
     def row(self):
@@ -63,13 +63,13 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(row["first"]["clock"],"host.monotonic")
 
     def test_wizard_progress_and_manual_skip_never_grant_online_authority(self):
-        self.assertEqual(STEPS,("认识叩问","环境检测","安装与版本","个性化","连接认知","系统授权"))
+        self.assertEqual(STEPS,("认识叩问","个性化","环境检测","安装与版本","连接认知","系统授权"))
         self.assertTrue(step_allowed(0))
-        self.assertFalse(step_allowed(1))
-        self.assertTrue(step_allowed(1,environment_ok=True))
-        self.assertFalse(step_allowed(2,environment_ok=True))
-        self.assertTrue(step_allowed(2,environment_ok=True,install_confirmed=True))
-        self.assertTrue(step_allowed(3))
+        self.assertTrue(step_allowed(1))
+        self.assertFalse(step_allowed(2))
+        self.assertTrue(step_allowed(2,environment_ok=True))
+        self.assertFalse(step_allowed(3,environment_ok=True))
+        self.assertTrue(step_allowed(3,environment_ok=True,install_confirmed=True))
         self.assertFalse(step_allowed(4,key=""))
         self.assertTrue(step_allowed(4,key="sk-test-placeholder"))
         # User may skip the separate install confirmation, but the final
@@ -98,5 +98,30 @@ class GuideTests(unittest.TestCase):
                 server._native_startup_settings()
             with patch("desktop.host._prepare_native",return_value=owned_runner):
                 self.assertTrue(offline_standby(i))
+
+    def test_wizard_all_eight_styles_share_palette_and_readable_contrast(self):
+        from desktop.assistant.quick_appearance import DEFAULT
+        self.assertEqual(DEFAULT["panel"],"light")
+        def luminance(color):
+            rgb=[int(color[i:i+2],16)/255 for i in (1,3,5)]
+            return sum(w*(v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4)
+                       for w,v in zip((.2126,.7152,.0722),rgb))
+        def contrast(a,b):
+            a,b=sorted((luminance(a),luminance(b)))
+            return (b+.05)/(a+.05)
+        accents=set()
+        for orb,_ in PALETTES:
+            for panel in ("light","dark"):
+                bg,surface,ink,muted,border,accent,button,button_ink=wizard_theme(orb,panel)
+                css=wizard_css(orb,panel).decode()
+                self.assertIn(bg,css);self.assertIn(accent,css);self.assertIn(button,css)
+                self.assertGreaterEqual(contrast(bg,ink),4.5)
+                self.assertGreaterEqual(contrast(bg,muted),4.5)
+                self.assertGreaterEqual(contrast(button,button_ink),4.5)
+                self.assertGreaterEqual(contrast(bg,accent),4.5)
+                self.assertGreater(luminance(bg),.85) if panel=="light" else self.assertLess(luminance(bg),.05)
+                accents.add(accent)
+        self.assertEqual(len(accents),8)
+        self.assertEqual(wizard_theme("unknown","bad"),wizard_theme("black","light"))
 
 if __name__=="__main__":unittest.main()

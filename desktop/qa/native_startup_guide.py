@@ -155,24 +155,25 @@ def preview_html():
     model,marker,_=source.partition("// Only the existing receipt-based visual projection drives actual status.")
     if not marker or "</script" in model.lower():raise ValueError("canonical visual")
     return """<!doctype html><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';">
-<style>*{box-sizing:border-box}body{margin:0;background:#171921;color:#ebebf1;font:14px system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px}body[data-panel=light]{background:#e9e7e4;color:#29262b}
-canvas{width:var(--orb-width,230px);max-width:100%;height:auto;margin:-8px 0}.tag{font-size:11px;letter-spacing:.24em;opacity:.8}.sample{background:#22252d;color:#f4f3f7;border:1px solid #55555e;box-shadow:0 6px 20px #0002;padding:10px 14px;border-radius:15px;max-width:92%;font-size:13px}body[data-detail=off] .sample{display:none}body[data-panel=light] .sample{background:#f8f7f5;color:#29262b;border-color:#ded7d0}.input{width:85%;display:flex;justify-content:space-between}.send{color:#bd925b}.sub{font-size:11px;opacity:.7}</style>
-<body data-panel="light"><div class="tag">HORIZON · 外观预览</div><canvas id="orb" width="176" height="141"></canvas><div id="name" class="sub">熔金视界</div><div class="sample">你好，我是虚空叩问。</div><div class="sample input"><span>想让我帮你做什么？</span><span class="send">↑</span></div><script>"""+model+"""</script><script>
+<style>*{box-sizing:border-box}body{margin:0;background:var(--surface,#f5f1ed);color:var(--ink,#282421);font:14px system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px}body[data-panel=light]{background:var(--surface,#f5f1ed);color:var(--ink,#282421)}
+canvas{width:var(--orb-width,230px);max-width:100%;height:auto;margin:-8px 0}.tag{font-size:11px;letter-spacing:.24em;opacity:.8}.sample{background:#22252d;color:#f4f3f7;border:1px solid #55555e;box-shadow:0 6px 20px #0002;padding:10px 14px;border-radius:15px;max-width:92%;font-size:13px}body[data-detail=off] .sample,body[data-detail=off] #name{display:none}body[data-panel=light] .sample{background:#f8f7f5;color:#29262b;border-color:#ded7d0}.input{width:85%;display:flex;justify-content:space-between}.send{color:var(--accent,#865736)}.sub{font-size:11px;opacity:.7}</style>
+<body data-panel="light"><canvas id="orb" width="176" height="141"></canvas><div id="name" class="sub">熔金视界</div><div class="sample">你好，我是虚空叩问。</div><div class="sample input"><span>想让我帮你做什么？</span><span class="send">↑</span></div><script>"""+model+"""</script><script>
 const {Rig,render}=KWLight,rig=new Rig('idle'),canvas=document.getElementById('orb'),ctx=canvas.getContext('2d',{alpha:true}),frame=ctx.createImageData(176,141);
 let mode='black',rate=1,last=0,active=true;const names={black:'熔金视界',white:'冰蓝脉冲',silver:'银蓝时痕',inferno:'永恒炼狱'};
-window.previewChoice=(palette,panel,size,speed)=>{mode=Object.hasOwn(names,palette)?palette:'black';document.body.dataset.panel=panel==='dark'?'dark':'light';document.getElementById('name').textContent=names[mode];document.body.style.setProperty('--orb-width',(230*size/100)+'px');rate=speed/100};
+window.previewChoice=(palette,panel,size,speed,surface,ink,accent)=>{mode=Object.hasOwn(names,palette)?palette:'black';document.body.dataset.panel=panel==='dark'?'dark':'light';document.getElementById('name').textContent=names[mode];document.body.style.setProperty('--orb-width',(210*size/100)+'px');document.body.style.setProperty('--surface',surface);document.body.style.setProperty('--ink',ink);document.body.style.setProperty('--accent',accent);rate=speed/100};
 window.previewActive=v=>{active=v;last=0};window.previewDetail=v=>{document.body.dataset.detail=v?"on":"off"};
 function tick(){if(!active||document.hidden)return;const now=performance.now(),dt=last?Math.min(.2,(now-last)/1000):.08;last=now;render(176,141,rig.step(dt*rate),frame.data,mode);ctx.putImageData(frame,0,0)}
 setInterval(tick,85);tick();</script></body>"""
 
-STEPS=("认识叩问","环境检测","安装与版本","个性化","连接认知","系统授权")
+STEPS=("认识叩问","个性化","环境检测","安装与版本","连接认知","系统授权")
+STEP_LABELS=("欢迎","外观","环境","安装","API","授权")
 PINNED_DSH_VERSION="0.4.0-rc.1"
 OFFICIAL_FEED="https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml"
 
 def step_allowed(step, *, environment_ok=False, install_confirmed=False, key="", permission=False):
-    if step in (0,3):return True
-    if step==1:return environment_ok is True
-    if step==2:return environment_ok is True and install_confirmed is True
+    if step in (0,1):return True
+    if step==2:return environment_ok is True
+    if step==3:return environment_ok is True and install_confirmed is True
     if step==4:return valid_key(key)
     if step==5:return (environment_ok is True and valid_key(key) and permission is True)
     return False
@@ -223,7 +224,44 @@ def detect_environment(installed):
     rows.append(("麦克风",mic,None))
     return rows,displays,runtime_ok and image_ok and bool(displays)
 
-def run_gui(installed, *, initial_step=0):
+# The final Horizon palettes drive the whole wizard, not a second artwork.
+# Each tuple is (window, surface, ink, muted, border, accent, button, button ink).
+WIZARD_THEMES={
+    ("black","light"):("#fcfbf9","#f5f1ed","#282421","#736d67","#e5dfd8","#865736","#93663d","#ffffff"),
+    ("white","light"):("#fbfdff","#edf5fb","#202e39","#647581","#dbe7ee","#17638d","#236d9d","#ffffff"),
+    ("silver","light"):("#fbfcfd","#eff3f6","#252e37","#65717b","#e0e5e9","#486276","#536e83","#ffffff"),
+    ("inferno","light"):("#fffaf9","#f9eeeb","#322422","#7b6661","#ecdcd7","#a23c36","#a74339","#ffffff"),
+    ("black","dark"):("#17181c","#222127","#f1eeea","#b2aca5","#38363c","#e1b685","#d6a773","#231a12"),
+    ("white","dark"):("#141b23","#1c2935","#edf7ff","#a6b7c7","#314351","#8dccff","#8fcaff","#142433"),
+    ("silver","dark"):("#171e24","#222c34","#f1f5f8","#aebac4","#35424b","#b6cde4","#adc5d8","#1a292f"),
+    ("inferno","dark"):("#211719","#322329","#fff0ed","#ccb0aa","#533b39","#ffb0a0","#ff8e7a","#321a17"),
+}
+
+def wizard_theme(orb,panel):
+    return WIZARD_THEMES.get((orb,panel),WIZARD_THEMES[("black","light")])
+
+def wizard_css(orb,panel):
+    bg,surface,ink,muted,border,accent,button,button_ink=wizard_theme(orb,panel)
+    ok,error=("#9dd3a4","#ffb0a0") if panel=="dark" else ("#39794e","#a83d36")
+    return f"""
+#setup {{background:{bg};color:{ink}}} #setup label{{color:{ink}}}
+#setup .secondary{{color:{muted};font-size:13px}} #setup .heading{{font-size:22px;font-weight:bold}}
+#setup .title{{font-size:27px;font-weight:bold}} #setup .section-title{{color:{accent};font-weight:bold;font-size:13px}}
+#setup .card{{background:{surface};border:1px solid {border};border-radius:16px;padding:12px}}
+#setup .list-row{{border-bottom:1px solid {border};padding:5px 2px}}
+#setup .step{{color:{muted};font-size:12px;padding:7px 4px;border-bottom:2px solid {border}}}
+#setup .step-active{{color:{accent};border-bottom:2px solid {accent};font-weight:bold}}
+#setup .step-done{{color:{accent};border-bottom:2px solid {accent}}}
+#setup .done{{color:{ok}}} #setup .error{{color:{error}}}
+#setup entry,#setup combobox button{{background-image:none;background:{surface};color:{ink};border:1px solid {border};border-radius:9px;box-shadow:none;min-height:30px}}
+#setup button{{background-image:none;background:{bg};color:{ink};border:1px solid {border};border-radius:9px;box-shadow:none;padding:8px 11px}}
+#setup button.quiet{{background:transparent;border-color:transparent;color:{muted};box-shadow:none}}
+#setup button.suggested-action{{background:{button};color:{button_ink};border-color:{button};font-weight:bold;padding:10px 18px}}
+#setup button:disabled{{opacity:.43}} #setup separator{{background:{border}}}
+#setup link, #setup .link{{color:{accent}}}
+""".encode("utf-8")
+
+def run_gui(installed, *, initial_step=0, design_preview=False):
     import gi
     for n,v in (("Gtk","3.0"),("Gdk","3.0"),("WebKit2","4.1")):gi.require_version(n,v)
     from gi.repository import Gtk,Gdk,GLib,WebKit2 as Web
@@ -238,23 +276,10 @@ def run_gui(installed, *, initial_step=0):
                                  {"profile":Secret.SchemaAttributeType.STRING})
     except (ImportError,ValueError,AttributeError):pass
     attrs={"profile":hashlib.sha256(str(installed.profile).encode()).hexdigest()}
-    win=Gtk.Window(title="虚空叩问 · 启动向导")
-    win.set_default_size(890,600);win.set_position(Gtk.WindowPosition.CENTER);win.set_name("setup")
-    css=Gtk.CssProvider()
-    css.load_from_data(b"""
-#setup{background:#15171d;color:#eeedf2} #setup label{color:#eeedf2}
-#setup .secondary{color:#aeb1bd;font-size:13px} #setup .heading{font-size:28px;font-weight:bold}
-#setup .title{font-size:22px;font-weight:bold} #setup .section-title{color:#e0b67b;font-weight:bold;font-size:13px}
-#setup .card{background:#20232b;border:1px solid #343743;border-radius:16px;padding:12px}
-#setup .step{color:#80838e;font-size:11px;padding:5px 6px;border-bottom:2px solid #383a44}
-#setup .step-active{color:#e6ba80;border-bottom:2px solid #d4a56c;font-weight:bold}
-#setup .step-done{color:#bab0a5;border-bottom:2px solid #9b794e}
-#setup .done{color:#afd0b3} #setup .error{color:#f3a797}
-#setup entry,#setup combobox button{background:#2b2d37;color:#f5f3f6;border:1px solid #484b59;border-radius:8px;min-height:30px}
-#setup button{background:#292c36;color:#f1eef4;border:1px solid #454953;border-radius:9px;padding:8px}
-#setup button.suggested-action{background:#d4a56c;color:#201a15;border-color:#d4a56c;font-weight:bold;padding:10px 18px}
-#setup button:disabled{opacity:.43} #setup separator{background:#3b3d48}
-""")
+    win=Gtk.Window(title="虚空叩问 · 向导预览" if design_preview else "虚空叩问 · 启动向导")
+    win.set_default_size(850,560);win.set_position(Gtk.WindowPosition.CENTER);win.set_name("setup")
+    css=Gtk.CssProvider();css.load_from_data(wizard_css(current["orb"],"light"))
+    theme_current=[(current["orb"],"light")]
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     def label(s,cls=None,wrap=False):
         w=Gtk.Label(label=s);w.set_xalign(0);w.set_line_wrap(wrap)
@@ -271,47 +296,49 @@ def run_gui(installed, *, initial_step=0):
         return w
     def text(p,title,desc):
         add(p,label(title,"section-title"));add(p,label(desc,"secondary",True))
-    outer=box(spacing=14);outer.set_border_width(22);win.add(outer)
+    outer=box(spacing=13);outer.set_border_width(24);win.add(outer)
     top=box(Gtk.Orientation.HORIZONTAL,12);add(outer,top)
-    add(top,label("虚空叩问","heading"),True);add(top,label("KOUWEN  ·  联调版","section-title"))
+    add(top,label("虚空叩问","heading"),True)
+    skipall=Gtk.Button(label="跳过向导");skipall.get_style_context().add_class("quiet");add(top,skipall)
     progress=box(Gtk.Orientation.HORIZONTAL,5);add(outer,progress)
     step_labels=[]
-    for i,name in enumerate(STEPS):
-        w=label(f"{i+1:02d}  {name}","step");add(progress,w,True);step_labels.append(w)
+    for i,name in enumerate(STEP_LABELS):
+        w=label(name,"step");add(progress,w,True);step_labels.append(w)
     body=box(Gtk.Orientation.HORIZONTAL,18);add(outer,body,True)
-    left=box(spacing=7);left.set_size_request(300,-1);left.get_style_context().add_class("card");add(body,left)
+    left=box(spacing=7);left.set_size_request(275,-1);left.get_style_context().add_class("card");add(body,left)
     preview=Web.WebView.new_with_context(Web.WebContext.new_ephemeral())
-    preview.set_size_request(280,315);preview.get_settings().set_enable_developer_extras(False)
+    preview.set_size_request(250,285);preview.get_settings().set_enable_developer_extras(False)
     preview.load_html(preview_html(),None);add(left,preview,True)
-    add(left,label("视界 · 27 种动作 / 4 套配色","section-title"))
-    add(left,label("仅外观预览，不开启模型或设备。","secondary",True))
     scroll=Gtk.ScrolledWindow();scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC);add(body,scroll,True)
     stack=Gtk.Stack();stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE);stack.set_transition_duration(120);scroll.add(stack)
     pages=[]
     for i,name in enumerate(STEPS):
-        page=box(spacing=12);page.set_border_width(6);stack.add_named(page,str(i));pages.append(page)
-    welcome,envpage,installpage,look,api,permission=pages
-    add(welcome,label("你好，我是虚空叩问。","title"))
-    add(welcome,label("一个与你的桌面一起工作的独立智能体。","secondary",True))
-    text(welcome,"看见 · 听见","在你的明确许可下理解屏幕、声音与当前任务。")
-    text(welcome,"理解 · 执行","叩问负责认知、任务与记忆；官方 DSH 专业执行，原生引擎操作电脑。")
-    text(welcome,"陪伴 · 掌控","小小视界、清晰反馈。你始终控制麦克风、屏幕与停止。")
-    add(welcome,label("联调期间每次启动会显示向导；正式版仅首次安装或重装时显示。","secondary",True))
-    add(envpage,label("确认你的电脑环境","title"))
-    add(envpage,label("检测仅使用系统及设备元数据，不录音、不抓屏、不调用模型。","secondary",True))
-    checkrows=box(spacing=9);add(envpage,checkrows)
-    checkstate=label("进入本步后自动检测…","secondary",True);add(envpage,checkstate)
+        page=box(spacing=15);page.set_border_width(10);stack.add_named(page,str(i));pages.append(page)
+    welcome,look,envpage,installpage,api,permission=pages
+    add(welcome,label("你好，我是叩问。","title"))
+    add(welcome,label("你的桌面智能体。","secondary",True))
+    text(welcome,"看见 · 听见","理解屏幕、声音与任务。")
+    text(welcome,"理解 · 执行","日常问答、电脑操作、专业协作。")
+    add(welcome,label("只在你的授权范围内工作。","secondary",True))
+    add(envpage,label("检查环境","title"))
+    add(envpage,label("只检查设备和软件，不采集内容。","secondary",True))
+    checkrows=box(spacing=1);add(envpage,checkrows)
+    checkstate=label("正在准备…","secondary",True);add(envpage,checkstate)
     retry=Gtk.Button(label="重新检测");add(envpage,retry)
-    add(installpage,label("确认安装与 DSH 版本","title"))
-    add(installpage,label("当前为已安装的本机联调环境；保留现有资料与回退版本。","secondary",True))
+    add(installpage,label("安装与版本","title"))
+    add(installpage,label("使用已有安装，保留资料。","secondary",True))
     install_card=box(spacing=6);install_card.get_style_context().add_class("card");add(installpage,install_card)
-    text(install_card,"叩问当前运行位置",str(installed.root))
+    add(install_card,label("安装位置","section-title"))
+    pathlabel=label(str(installed.root),"secondary",False)
+    from gi.repository import Pango
+    pathlabel.set_ellipsize(Pango.EllipsizeMode.MIDDLE);pathlabel.set_max_width_chars(36)
+    pathlabel.set_tooltip_text(str(installed.root));add(install_card,pathlabel)
     versionline=label("官方 DSH · 等待环境检测","section-title",True);add(install_card,versionline)
-    updateinfo=label("如需更新，可检查官方稳定通道；未适配的版本不会自动替换。","secondary",True);add(installpage,updateinfo)
+    updateinfo=label("可以检查官方更新。未适配版本不自动替换。","secondary",True);add(installpage,updateinfo)
     updatebutton=Gtk.Button(label="检查官方 DSH 更新");add(installpage,updatebutton)
-    installconfirm=Gtk.CheckButton(label="确认使用此安装环境及已校验 DSH 版本");add(installpage,installconfirm)
+    installconfirm=Gtk.CheckButton(label="使用当前已验证安装");add(installpage,installconfirm)
     add(look,label("选择你的视界","title"))
-    add(look,label("这一步可直接跳过，稍后也能在外观设置修改。","secondary",True))
+    add(look,label("选一个喜欢的配色，界面会随之改变。","secondary",True))
     orb=combo(PALETTES,current["orb"]);panel=combo((("light","浅色气泡与输入"),("dark","深色气泡与输入")),current["panel"])
     grid=Gtk.Grid(column_spacing=10,row_spacing=12);grid.set_hexpand(True)
     grid.attach(label("主体配色"),0,0,1,1);grid.attach(orb,1,0,2,1)
@@ -322,55 +349,56 @@ def run_gui(installed, *, initial_step=0):
     auto_rate=Gtk.CheckButton(label="跟随 DSH");auto_rate.set_active(current["rate"] is None)
     grid.attach(label("主体大小 %"),0,2,1,1);grid.attach(size,1,2,1,1);grid.attach(auto_size,2,2,1,1)
     grid.attach(label("动画速度 %"),0,3,1,1);grid.attach(rate,1,3,1,1);grid.attach(auto_rate,2,3,1,1);add(look,grid)
-    skip=Gtk.Button(label="跳过，保留当前外观");add(look,skip)
-    add(api,label("连接叩问的首脑","title"))
-    text(api,"DeepSeek API Key","叩问优先使用官方 DeepSeek 进行日常回答与视觉判断；专业任务仍由官方 DSH 执行。")
+    add(api,label("连接认知","title"))
+    text(api,"DeepSeek API Key","直接连接官方 DeepSeek。专业任务由 DSH 执行。")
     entry=Gtk.Entry();entry.set_placeholder_text("请输入 DeepSeek API Key");entry.set_visibility(False);entry.set_input_purpose(Gtk.InputPurpose.PASSWORD);add(api,entry)
     row=box(Gtk.Orientation.HORIZONTAL,6);add(api,row)
-    remember=Gtk.CheckButton(label="记住（系统密钥环）");remember.set_sensitive(schema is not None);add(row,remember)
-    load=Gtk.Button(label="使用已保存密钥");load.set_sensitive(schema is not None);add(row,load)
-    forget=Gtk.Button(label="清除已保存密钥");forget.set_sensitive(schema is not None);add(row,forget)
-    add(api,label("默认仅本次内存使用；不读取 DSH 登录凭据、不保存明文。实际 API 调用可能收费，按 DeepSeek 账户规则计费。","secondary",True))
-    add(api,Gtk.LinkButton.new_with_label("https://platform.deepseek.com/","前往 DeepSeek 官方开放平台"))
-    add(permission,label("确认权限，准备启动","title"))
-    text(permission,"选择用于联调的显示器","只向选定的官方 DeepSeek 接收方发送本轮必要文字、获准画面。正式权限仍以系统及叩问原生许可为准。")
+    remember=Gtk.CheckButton(label="记住密钥");remember.set_sensitive(schema is not None);add(row,remember)
+    load=Gtk.Button(label="使用已存密钥");load.set_sensitive(schema is not None);add(row,load)
+    forget=Gtk.Button(label="清除");forget.set_sensitive(schema is not None);add(row,forget)
+    add(api,label("密钥默认仅本次使用，不保存明文。模型调用可能计费。","secondary",True))
+    platform_link=Gtk.LinkButton.new_with_label("https://platform.deepseek.com/","获取 API Key");add(api,platform_link)
+    add(permission,label("准备启动","title"))
+    text(permission,"选择显示器","向官方 DeepSeek 发送必要文字与获准画面。")
     selected=combo([]);add(permission,selected)
-    text(permission,"当前 P0：键盘问答","默认不开麦、不执行电脑输入、不派发 DSH。请清空敏感画面并退出已打开的 DSH。后续按测试阶段扩展权限。")
-    consent=Gtk.CheckButton(label="确认使用已校验环境及本轮范围、所选显示器");add(permission,consent)
-    timings=Gtk.CheckButton(label="记录本机匿名分段耗时（不含内容与原始音画）");timings.set_active(True);add(permission,timings)
+    text(permission,"本轮 · 键盘问答","麦克风关闭 · 禁止电脑输入 · 不派发 DSH。请清空敏感画面，并退出已打开的 DSH。")
+    consent=Gtk.CheckButton(label="同意使用已校验环境及上述范围");add(permission,consent)
+    timings=Gtk.CheckButton(label="记录匿名耗时（不含内容）");timings.set_active(True);add(permission,timings)
     foot=box(Gtk.Orientation.HORIZONTAL,9);add(outer,foot)
-    status=label("首次使用引导 · 联调版","secondary",True);add(foot,status,True)
-    skipall=Gtk.Button(label="跳过引导 · 离线待命");add(foot,skipall)
-    skipstep=Gtk.Button(label="跳过本步");add(foot,skipstep)
-    cancel=Gtk.Button(label="取消");add(foot,cancel)
-    back=Gtk.Button(label="← 上一步");add(foot,back)
-    nextbtn=Gtk.Button(label="开始设置 →");nextbtn.get_style_context().add_class("suggested-action");add(foot,nextbtn)
-    state={"step":0,"running":False,"detecting":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False}
+    status=label("01 / 06","secondary",True);add(foot,status,True)
+    back=Gtk.Button(label="上一步");back.get_style_context().add_class("quiet");add(foot,back)
+    skipstep=Gtk.Button(label="跳过");skipstep.get_style_context().add_class("quiet");add(foot,skipstep)
+    nextbtn=Gtk.Button(label="开始 →");nextbtn.get_style_context().add_class("suggested-action");add(foot,nextbtn)
+    state={"step":0,"running":False,"detecting":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False}
     def say(s,error=False):
         status.set_text(s);ctx=status.get_style_context()
         if error:ctx.add_class("error")
         else:ctx.remove_class("error")
     def gate(*_):
         i=state["step"];back.set_sensitive(i>0 and not state["running"])
-        nextbtn.set_sensitive(not state["running"] and step_allowed(i,environment_ok=state["ok"],
-            install_confirmed=installconfirm.get_active(),key=entry.get_text().strip(),permission=consent.get_active()))
-        nextbtn.set_label("开始设置 →" if i==0 else "启动叩问 →" if i==5 else "下一步 →")
-        skipstep.set_sensitive(not state["running"]);skipstep.set_label("进入离线待命" if i==5 else "跳过本步")
+        nextbtn.set_sensitive(not state["running"] and (design_preview or step_allowed(i,environment_ok=state["ok"],
+            install_confirmed=installconfirm.get_active(),key=entry.get_text().strip(),permission=consent.get_active())))
+        nextbtn.set_label("开始 →" if i==0 else ("结束预览" if design_preview else "启动叩问 →") if i==5 else "继续 →")
+        skipstep.set_sensitive(not state["running"]);skipstep.set_label(("关闭预览" if design_preview else "离线待命") if i==5 else "跳过")
     def update(*_):
         gate();size.set_sensitive(not auto_size.get_active());rate.set_sensitive(not auto_rate.get_active())
-        i=state["step"];args=json.dumps([orb.get_active_id(),"dark" if i==0 else panel.get_active_id(),
-                             int(size.get_value()),int(rate.get_value())])
-        preview.run_javascript("window.previewChoice?.(..."+args+");window.previewDetail?.("+("true" if i==3 else "false")+");window.previewActive?.("+("true" if i in (0,3) and not state["running"] else "false")+")",None,None,None)
+        i=state["step"];mode=orb.get_active_id()
+        tone=panel.get_active_id() if state["theme_active"] else "light"
+        if theme_current[0]!=(mode,tone):
+            css.load_from_data(wizard_css(mode,tone));theme_current[0]=(mode,tone)
+        colors=wizard_theme(mode,tone)
+        args=json.dumps([mode,tone,int(size.get_value()),int(rate.get_value()),colors[1],colors[2],colors[5]])
+        preview.run_javascript("window.previewChoice?.(..."+args+");window.previewDetail?.("+("true" if i==1 else "false")+");window.previewActive?.("+("true" if i in (0,1) and not state["running"] else "false")+")",None,None,None)
     def detected(report):
         if state["closed"]:return False
         rows,displays,ok=report
         for old in checkrows.get_children():checkrows.remove(old)
         for title,value,flag in rows:
-            item=box(Gtk.Orientation.HORIZONTAL,8);item.get_style_context().add_class("card")
+            item=box(Gtk.Orientation.HORIZONTAL,8);item.get_style_context().add_class("list-row")
             indicator=label("✓" if flag is True else "!" if flag is False else "·","done" if flag is True else "error" if flag is False else "secondary")
             add(item,indicator);col=box(spacing=3);add(col,label(title,"section-title"));add(col,label(value,"secondary",True));add(item,col,True);add(checkrows,item)
         checkrows.show_all();state.update(detecting=False,detected=True,ok=ok,displays=displays)
-        checkstate.set_text("环境可用于本轮联调。麦克风未采集。" if ok else "存在未就绪项，修复后重新检测。")
+        checkstate.set_text("环境就绪 · 未采集音画" if ok else "请补齐未就绪项")
         selected.remove_all()
         for d in displays:selected.append(str(d.id),f"{d.label}  ·  {d.width} × {d.height}")
         if displays:selected.set_active(0)
@@ -378,7 +406,7 @@ def run_gui(installed, *, initial_step=0):
         installconfirm.set_active(False);consent.set_active(False);retry.set_sensitive(True);gate();return False
     def do_detection(*_):
         if state["detecting"]:return
-        state.update(detecting=True,ok=False);retry.set_sensitive(False);checkstate.set_text("正在检测本机环境及已安装的官包完整性…");gate()
+        state.update(detecting=True,ok=False);retry.set_sensitive(False);checkstate.set_text("正在检查本机环境与官包…");gate()
         def worker():
             try:r=detect_environment(installed)
             except Exception:r=([("环境检测","检测失败，请重新检测",False)],[],False)
@@ -396,6 +424,7 @@ def run_gui(installed, *, initial_step=0):
             else:updateinfo.set_text(channel+"；与当前兼容版本不同。本轮保留已验证版本，更新须先完成兼容验证。")
         return False
     def check_update(*_):
+        if design_preview:return
         updatebutton.set_sensitive(False);updateinfo.set_text("正在读取官方公开版本清单…")
         def worker():
             try:r=check_official_update()
@@ -406,14 +435,16 @@ def run_gui(installed, *, initial_step=0):
     def show_step(i):
         if not 0<=i<len(STEPS):return
         if i!=5:consent.set_active(False)
-        state["step"]=i;stack.set_visible_child_name(str(i))
+        state["step"]=i
+        if i==1:state["theme_active"]=True
+        stack.set_visible_child_name(str(i))
         for j,w in enumerate(step_labels):
             ctx=w.get_style_context();ctx.remove_class("step-active");ctx.remove_class("step-done")
             if j==i:ctx.add_class("step-active")
             elif j<i:ctx.add_class("step-done")
-        scroll.get_vadjustment().set_value(0);say(f"第 {i+1} / {len(STEPS)} 步 · {STEPS[i]}")
+        scroll.get_vadjustment().set_value(0);say(f"{i+1:02d} / {len(STEPS):02d}")
         update()
-        if i in (1,5) and not state["detected"]:do_detection()
+        if i in (2,5) and not state["detected"]:do_detection()
     def use_saved(*_):
         if schema is None:return
         try:
@@ -443,6 +474,7 @@ def run_gui(installed, *, initial_step=0):
         except Exception:code=proc.wait()
         GLib.idle_add(finish,code)
     def launch():
+        if design_preview:state["closed"]=True;Gtk.main_quit();return
         key=entry.get_text().strip()
         if not step_allowed(5,environment_ok=state["ok"],install_confirmed=installconfirm.get_active(),
                             key=key,permission=consent.get_active()) or state["step"]!=5:return
@@ -469,17 +501,18 @@ def run_gui(installed, *, initial_step=0):
             say(str(e) if type(e) is RuntimeError else "启动前检查失败；未开始模型或设备采集。",True)
     def advance(*_):
         i=state["step"]
-        if not step_allowed(i,environment_ok=state["ok"],install_confirmed=installconfirm.get_active(),
+        if not design_preview and not step_allowed(i,environment_ok=state["ok"],install_confirmed=installconfirm.get_active(),
                             key=entry.get_text().strip(),permission=consent.get_active()):return
         if i==5:launch()
         else:
-            if i==3:state["look_confirmed"]=True
+            if i==1:state["look_confirmed"]=True
             show_step(i+1)
     def reset_look(*_):
         orb.set_active_id(current["orb"]);panel.set_active_id(current["panel"])
         size.set_value(current["size"] or 100);rate.set_value(current["rate"] or 100)
-        auto_size.set_active(current["size"] is None);auto_rate.set_active(current["rate"] is None);state["look_confirmed"]=False;show_step(4)
+        auto_size.set_active(current["size"] is None);auto_rate.set_active(current["rate"] is None);state["look_confirmed"]=False;show_step(2)
     def offline(*_):
+        if design_preview:state["closed"]=True;Gtk.main_quit();return
         if state["running"]:return
         # Skipping never grants authority, stores a credential or changes a package.
         # A previously explicitly accepted cosmetic selection may be retained.
@@ -492,9 +525,9 @@ def run_gui(installed, *, initial_step=0):
     def skip_current(*_):
         i=state["step"]
         if i==5:offline()
-        elif i==3:reset_look()
+        elif i==1:reset_look()
         else:show_step(i+1)
-    skip.connect("clicked",reset_look);skipstep.connect("clicked",skip_current);skipall.connect("clicked",offline)
+    skipstep.connect("clicked",skip_current);skipall.connect("clicked",offline)
     for w,sig in ((orb,"changed"),(panel,"changed"),(size,"value-changed"),(rate,"value-changed"),(auto_size,"toggled"),(auto_rate,"toggled")):w.connect(sig,update)
     entry.connect("changed",gate);consent.connect("toggled",gate);installconfirm.connect("toggled",gate)
     selected.connect("changed",lambda *_:consent.set_active(False))
@@ -503,7 +536,12 @@ def run_gui(installed, *, initial_step=0):
     def close(*_):
         if not state["running"]:entry.set_text("");state["closed"]=True;Gtk.main_quit()
         return True
-    win.connect("delete-event",close);cancel.connect("clicked",close)
+    win.connect("delete-event",close)
+    if design_preview:
+        entry.set_sensitive(False);remember.set_sensitive(False);load.set_sensitive(False);forget.set_sensitive(False)
+        platform_link.set_sensitive(False);updatebutton.set_sensitive(False)
+        entry.set_placeholder_text("仅外观预览，不填写密钥")
+        consent.set_sensitive(False);timings.set_sensitive(False)
     win.show_all();show_step(initial_step);Gtk.main()
     win.destroy()
     return 10 if state["offline"] else 0
@@ -539,15 +577,16 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--runtime-root",type=Path,required=True);p.add_argument("--native-root",type=Path,required=True)
     p.add_argument("--appimage",type=Path,required=True);p.add_argument("--port",type=int,default=18765)
+    p.add_argument("--design-preview",action="store_true",help="只查看同一向导的设计，不启动或修改设置")
     a=p.parse_args()
     try:
         installed=Installed(a.runtime_root,a.native_root,a.appimage,a.port)
         page=0
         while True:
-            result=run_gui(installed,initial_step=page)
+            result=run_gui(installed,initial_step=page,design_preview=a.design_preview)
             if result!=10:return result
             if not offline_standby(installed):return 0
-            page=3
+            page=1
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
         print("叩问启动引导本地环境准备失败；没有开始采集。",file=sys.stderr);return 2
 
