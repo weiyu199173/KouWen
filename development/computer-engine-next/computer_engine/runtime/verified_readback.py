@@ -278,6 +278,31 @@ class PinnedActionEvidence:
             return replace(self,_readback=captured,_ack_clock=ack[0],_ack_at=ack[1])
         except Exception:return None
 
+    def with_reobserved_readback(self,seed,frame,identity):
+        """One later C2 observation of the SAME action, never a new input pin.
+
+        The owner helper spends the single re-observation budget before
+        calling this. Keep original source, creation time, signature, clock
+        and ACK; replace only the independently retained newer after-frame.
+        """
+        try:
+            if (not seed._c2 or self._readback is None or not self.current(seed)
+                    or type(identity) is not FrameIdentity
+                    or identity.mapping!=self._source.identity.mapping
+                    or identity.frame_seq<=self._readback.identity.frame_seq
+                    or identity.captured_ns<=self._readback.identity.captured_ns
+                    or not 0<=seed.lease._now()-identity.captured_ns<=seed.lease._age
+                    or not self._signed(frame,identity)
+                    or not readback_after_ack(self._source.identity,identity,frame,seed._ack,required=True)):
+                return None
+            _,record=self._action(seed)
+            if record is None or record.effect is not None or self._ack(seed,record)!=(self._ack_clock,self._ack_at):
+                return None
+            captured=_PinnedFrame.actual(seed,frame,identity)
+            if captured is None or not self.current(seed):return None
+            return replace(self,_readback=captured)
+        except Exception:return None
+
     def readback_identity(self,seed,frame):
         return (self._readback.identity if self._readback is not None
                 and self._readback.frame is frame and self.current(seed) else None)

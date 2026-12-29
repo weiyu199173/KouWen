@@ -22,6 +22,7 @@ class ActionEffectWitness:
         self._recipient=recipient_current
         self._observed=None
         self._queried=set();self._historical_used=set()
+        self._reobserved=set();self._reobserve=None
 
     def _count(self,label):
         metrics=getattr(getattr(self.seed,"provider",None),"_kouwen_timing",None)
@@ -67,16 +68,39 @@ class ActionEffectWitness:
     def _actual(self, brain, frame):
         return self._actual_checked(brain,frame)[0]
 
-    async def read(self, brain, frame, text, questions):
-        # One original independently correlated readback per exact input,
-        # never a retry or an extra planner.
+    def arm_reobserve(self,brain,frame,minimum):
+        # Private C2 helper only, on one still-unresolved actual old action.
+        # No generic retry, same observation, or already verified effect.
         try:
-            action=self.seed._action
-            if action is None or action.cmd_id in self._queried:
+            seed=self.seed;action=seed._action
+            if (not seed._c2 or action is None or action.cmd_id in self._reobserved
+                    or self._reobserve is not None or not seed.pending_effect()
+                    or self._observed is not None and self._observed[0][0]==action.cmd_id):
+                return False
+            proof=self._actual(brain,frame)
+            if (proof is None or proof[0]!=action.cmd_id or proof[1].epoch!=minimum.epoch
+                    or proof[1].mapping!=minimum.mapping or proof[1].frame_seq<=minimum.frame_seq
+                    or proof[1].captured_ns<=minimum.captured_ns):return False
+            self._reobserved.add(action.cmd_id)
+            self._reobserve=(action.cmd_id,frame,proof[1])
+            return True
+        except Exception:return False
+
+    async def read(self, brain, frame, text, questions):
+        # Normally one independently correlated readback per exact input.
+        # C2 may have exactly one newly attested after-frame; never repost
+        # the command, replay the prior frame, or call another planner.
+        try:
+            action=self.seed._action;extra=self._reobserve
+            reobserving=action is not None and extra is not None and extra[0]==action.cmd_id and extra[1] is frame
+            if action is None or action.cmd_id in self._queried and not reobserving:
                 self._count("effectActionMissing" if action is None else "effectDuplicateQuery")
                 return None
+            if reobserving:self._reobserve=None  # consume before any await/transport
             self._queried.add(action.cmd_id)
             proof,reason=self._actual_checked(brain,frame)
+            if reobserving and (proof is None or proof[1]!=extra[2]):
+                self._count("effectPreRejected");return None
             if proof is None:
                 self._count("effectPreRejected");self._count(reason);return None
             if not 0<=self.seed.lease._now()-proof[1].captured_ns<=self.seed.lease._age:
