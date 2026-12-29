@@ -1,4 +1,4 @@
-// Tests only. The rc.1 lane is loaded from the exact reviewed stable official
+// Tests only. The rc.2 lane is loaded from the exact reviewed stable official
 // AppImage's app.asar/dsh/node_modules. Do not point it at a user DSH Home.
 import {readFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
@@ -29,7 +29,7 @@ export function fixtureModuleUrl(name){
   const dir=join(root,'@deepseek-ai',name)
   const manifest=JSON.parse(readFileSync(join(dir,'package.json'),'utf8'))
   assert.equal(manifest.name,'@deepseek-ai/'+name)
-  assert.equal(manifest.version,name==='cordis'?'4.3.0':'0.4.0-rc.1')
+  assert.equal(manifest.version,name==='cordis'?'4.3.0':'0.4.0-rc.2')
   const file=join(dir,'lib/index.js')
   assert.ok(hashes[name],name)
   assert.equal(createHash('sha256').update(readFileSync(file)).digest('hex'),hashes[name],name)

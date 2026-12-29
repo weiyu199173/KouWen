@@ -32,7 +32,7 @@ async function verifiedModule(root,name){
   if(rc1){
     const manifest=JSON.parse(await readFile(join(root,'@deepseek-ai',name,'package.json'),'utf8'))
     assert.equal(manifest.name,'@deepseek-ai/'+name)
-    assert.equal(manifest.version,name==='cordis'?'4.3.0':name==='cordis-plugin-loader'?'1.3.0':'0.4.0-rc.1')
+    assert.equal(manifest.version,name==='cordis'?'4.3.0':name==='cordis-plugin-loader'?'1.3.0':'0.4.0-rc.2')
     if(name==='cordis')assert.equal(digest(b),'5941791d9e44c93c53f8a41c69401cf9fe34298dbec47cf0e4144df944f99853')
     if(name==='cordis-plugin-loader')assert.equal(digest(b),'cd24cd9c418f03949d26b3671d999855eab731ecc35bfdd2cccdb0cf3eae1434')
   }else if(name==='cordis-plugin-loader')assert.equal(digest(b),'fe8ee29a990bf89af0bafc64e37d3a3a25fc94ab6bfcb7837306071d0c59b508')
