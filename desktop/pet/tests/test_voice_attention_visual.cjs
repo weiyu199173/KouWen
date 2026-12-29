@@ -5,63 +5,16 @@
 const assert=require('node:assert/strict'),test=require('node:test'),vm=require('node:vm'),
  fs=require('node:fs'),path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,'../web',p),'utf8');
-async function renderer(reduced=false){
-  let next=null,idle=null,calls=0;const watchers=[];
-  const orb={dataset:{visualPose:'calm'},addEventListener(){}};
-  function canvas(w=400,h=400){
-    const ctx=new Proxy({getImageData(_x,_y,w,h){return {data:new Uint8ClampedArray(w*h*4)}},
-      createImageData(w,h){return {data:new Uint8ClampedArray(w*h*4)}},
-      drawImage(){calls++},createRadialGradient(){return {addColorStop(){}}}},
-      {get:(obj,key)=>obj[key]??(()=>{})});
-    return {width:w,height:h,getContext(){return ctx}};
+const {Rig,render}=require('../web/horizon.js').KWLight;
+test('final Horizon emits distinct listening and idle optical frames in every approved palette',()=>{
+  for(const palette of ['black','white','silver','inferno']){
+    const idle=new Rig('idle'), listen=new Rig('listen');
+    for(let i=0;i<24;i++){idle.step(1/24);listen.step(1/24)}
+    const a=render(110,88,idle.step(.04),undefined,palette),b=render(110,88,listen.step(.04),undefined,palette);
+    assert.ok(a.some((v,i)=>v!==b[i]),palette);
+    const rig=new Rig('listen');assert.deepEqual(rig.step(.04,true),rig.step(2,true));
+    for(let i=0;i<110;i++){assert.equal(b[i*4+3],0);assert.equal(b[((87*110)+i)*4+3],0)}
   }
-  const target=canvas(380,300),body={dataset:{phase:'idle',voiceAttention:'standby'}};
-  const doc={body,hidden:false,querySelector(s){return s==='#reference-canvas'?target:s==='#summon'?orb:null;},
-    createElement:()=>canvas(),addEventListener(){}};
-  class Image{constructor(){this.naturalWidth=400;this.naturalHeight=400;}set src(s){queueMicrotask(()=>this.onload());}}
-  const ctx=vm.createContext({window:{addEventListener(){}},document:doc,Image,matchMedia:s=>({matches:s.includes('reduced-motion')&&reduced,addEventListener(){}}),
-    MutationObserver:class{constructor(fn){this.fn=fn}observe(n,settings){watchers.push({n,settings,fn:this.fn})}},
-    setTimeout:(fn,ms)=>{assert.equal(ms,40);idle=fn;return 1},clearTimeout:()=>{idle=null},
-    requestAnimationFrame:fn=>{next=fn;return 1},performance:{now:()=>0}});
-  vm.runInContext(read('layered-orb.js'),ctx);
-  await new Promise(resolve=>setImmediate(resolve));
-  function set(attention,phase='idle',pose='calm'){
-    body.dataset.voiceAttention=attention;body.dataset.phase=phase;orb.dataset.visualPose=pose;
-    for(const {n,settings,fn} of watchers)if(n===body&&settings.attributeFilter.includes('data-voice-attention'))fn();
-  }
-  function frame(t){
-    assert.equal(typeof next,'function','renderer scheduled after load or state change');
-    const fn=next;next=null;const old=calls;fn(t);assert.ok(calls>old);
-    return {pose:orb.dataset.referencePose,action:orb.dataset.referenceAction,
-      alpha:Number(orb.dataset.orbitAlpha),width:Number(orb.dataset.orbitThickness),diameter:Number(orb.dataset.orbitDiameter)};
-  }
-  return {set,frame,orb,body,queued:()=>Boolean(next||idle)};
-}
-test('actual layered renderer produces clearly different calm/awake disk energy and cadence at same idle phase',async()=>{
-  const r=await renderer();
-  const a=r.frame(100),b=r.frame(2800);
-  assert.equal(r.queued(),true);
-  assert.equal(a.pose,'calm');assert.equal(b.pose,'calm');assert.ok(a.alpha!==b.alpha);
-  r.set('listening');
-  const c=r.frame(3000),d=r.frame(3950);
-  assert.equal(c.pose,'listening');assert.equal(d.pose,'listening');
-  assert.ok(c.alpha>Math.max(a.alpha,b.alpha)+.20,JSON.stringify({a,b,c,d}));
-  assert.ok(d.alpha>Math.max(a.alpha,b.alpha)+.20);
-  assert.ok(c.alpha!==d.alpha&&c.width!==d.width);
-  assert.ok(Math.max(c.diameter,d.diameter)<380,'no oversized local material');
-  r.set('listening','acting','focused');
-  assert.equal(r.frame(4100).pose,'focused','protected task pose wins');
-  r.set('listening','thinking','busy');
-  assert.equal(r.frame(4200).pose,'busy');
-});
-test('reduced motion still gives static distinguishable source disk and no animation loop',async()=>{
-  const r=await renderer(true);
-  const a=r.frame(100);assert.equal(r.queued(),false);
-  r.set('listening');const b=r.frame(1000);assert.equal(r.queued(),false);
-  assert.equal(a.pose,'calm');assert.equal(b.pose,'listening');
-  assert.ok(b.alpha>a.alpha+.20);assert.ok(b.width>a.width);
-  r.set('listening');const c=r.frame(8000);assert.deepEqual(c,b);
-  assert.equal(r.queued(),false);
 });
 test('caption CSS bounds only original voice readout and preserves independent native hit nodes',()=>{
   const css=read('pet-interaction.css'),support=read('visual-refresh.css'),html=read('index.html');

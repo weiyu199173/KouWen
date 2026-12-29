@@ -280,150 +280,15 @@ def _decode_metric(line):
     return stage, value
 
 
-def measure_native(renderer, *, archive=None, warmup=60, seconds=60):
-    """Explicitly run one known native visual fixture, never the official Host.
-
-    The child supplies two fixed metrics from its same private WebKit view.
-    This wrapper observes only its descendants and existing GPU counters.
-    """
-    import selectors
-    import sys
-    from tempfile import TemporaryDirectory
-
-    if renderer not in ("canvas2d", "three") or (renderer == "three") != bool(archive):
-        raise ValueError("one fixed renderer")
-    if not (type(warmup) is int and type(seconds) is int and 5 <= warmup <= 120 and 5 <= seconds <= 120):
-        raise ValueError("measurement bounds")
-    result = {"schema": 1, "variant": renderer, "status": "unknown", "ownPet": None,
-              "frameObservation": None, "gpuAtStart": None, "gpuAtEnd": None,
-              "childExitKnown": False, "observedDescendantsRetired": None}
-    with TemporaryDirectory(prefix="kouwen-orb-perf-") as folder:
-        # A fresh visual-only profile. Only existing display/session plumbing
-        # is forwarded to GTK; no provider keys, tokens or config overrides.
-        env = {k:os.environ[k] for k in ("DISPLAY","WAYLAND_DISPLAY","XAUTHORITY",
-               "XDG_RUNTIME_DIR","DBUS_SESSION_BUS_ADDRESS","LANG","LC_ALL") if k in os.environ}
-        env.update(HOME=folder, XDG_CONFIG_HOME=folder, XDG_DATA_HOME=folder,
-                   XDG_CACHE_HOME=folder, TMPDIR=folder, PATH="/usr/bin:/bin", PYTHONDONTWRITEBYTECODE="1")
-        cmd = [sys.executable, "-B", "-m", "desktop.qa.native_three_orb_preview",
-               "--renderer", renderer, "--confirmed-read-only-orb-preview",
-               "--warmup-seconds", str(warmup), "--sample-seconds", str(seconds)]
-        if archive:
-            cmd += ["--three-archive", str(archive)]
-        proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
-        samples, identities, stage_metrics = [], set(), {}
-        try:
-            collector = OwnedPetCounters(proc)
-            clock = monotonic()
-            next_tick = None
-            deadline = clock + warmup + 20
-            buf, lines = b"", 0
-            with selectors.DefaultSelector() as sel:
-                os.set_blocking(proc.stdout.fileno(), False)
-                sel.register(proc.stdout, selectors.EVENT_READ)
-                while monotonic() < deadline:
-                    now = monotonic()
-                    if next_tick is not None and now >= next_tick:
-                        samples.append(collector.sample())
-                        identities.update(samples[-1].ticks)
-                        next_tick = now + 1
-                    for _, _ in sel.select(max(0,min(0.2,deadline-now))):
-                        chunk = os.read(proc.stdout.fileno(),4096)
-                        if not chunk:
-                            sel.unregister(proc.stdout)
-                            deadline = monotonic()
-                            break
-                        buf += chunk
-                        while b"\n" in buf:
-                            line, buf = buf.split(b"\n",1)
-                            lines += 1
-                            if len(line)>1024 or lines>64:
-                                raise ValueError("metric output bounds")
-                            decoded = _decode_metric(line)
-                            if decoded is None:
-                                continue # child status text never returned or logged
-                            stage, value = decoded
-                            if stage in stage_metrics or stage != ("baseline" if not stage_metrics else "final"):
-                                raise ValueError("metric order")
-                            if renderer == "three" and not value["webgl2"] or renderer == "canvas2d" and value["renderer"]!="canvas2d":
-                                raise ValueError("renderer mismatch")
-                            stage_metrics[stage] = value
-                            t = collector.sample()
-                            samples.append(t)
-                            identities.update(t.ticks)
-                            if stage == "baseline":
-                                result["gpuAtStart"] = gpu_sensors()
-                                next_tick = monotonic()+1
-                                deadline = monotonic()+seconds+15
-                            else:
-                                result["gpuAtEnd"] = gpu_sensors()
-                                deadline = monotonic()
-                        if len(buf)>1024:
-                            raise ValueError("metric output bounds")
-                    if "final" in stage_metrics:
-                        break
-            if set(stage_metrics) == {"baseline","final"}:
-                f = frame_delta(stage_metrics["baseline"],stage_metrics["final"])
-                own = summarize(samples)
-                if f is not None and abs(f["elapsedMs"]/1000-own["sampleSeconds"])<=2:
-                    result["frameObservation"] = f
-                    result["ownPet"] = own
-                    result["status"] = "observed" if own["coverage"] != "unknown" else "unknown"
-        except (OSError, ValueError, RuntimeError):
-            pass  # fixed unknown, no raw output/errors
-        finally:
-            # This Popen is our own child. The fixture normally closes after
-            # final. On timeout only request its own normal termination.
-            normal = False
-            try:
-                normal = proc.wait(timeout=5) == 0
-            except subprocess.TimeoutExpired:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-            proc.stdout.close()
-            result["childExitKnown"] = normal
-            # Retired means only identities we observed; not a claim about
-            # every possible escaping process or system-wide GPU activity.
-            if identities:
-                retired = True
-                for pid,generation in identities:
-                    try:
-                        row = _stat(pid)
-                        if row.start == generation:
-                            retired = False
-                    except FileNotFoundError:
-                        continue
-                    except (OSError, ValueError):
-                        retired = None
-                        break
-                result["observedDescendantsRetired"] = retired
-            if not normal or result["observedDescendantsRetired"] is not True:
-                result["status"] = "unknown"
-    return result
-
-
 if __name__ == "__main__":
     import argparse, json
-    parser = argparse.ArgumentParser(description="Explicit read-only native renderer measurement (no model or audio).")
-    parser.add_argument("--variant", choices=("baseline","canvas2d","three"), required=True)
-    parser.add_argument("--three-archive", type=Path)
+    parser = argparse.ArgumentParser(description="Explicit read-only resource baseline; retired renderer comparisons are historical Git evidence.")
+    parser.add_argument("--variant", choices=("baseline",), required=True)
     parser.add_argument("--warmup", type=int, default=60)
     parser.add_argument("--seconds", type=int, default=60)
     args = parser.parse_args()
-    if args.variant == "baseline" and args.three_archive:
-        parser.error("baseline has no asset")
-    try:
-        if args.variant == "baseline":
-            report = measure(warmup=args.warmup, seconds=args.seconds)
-            report["variant"] = "baseline"
-        else:
-            report = measure_native(args.variant, archive=args.three_archive, warmup=args.warmup, seconds=args.seconds)
-    except (OSError, ValueError, RuntimeError):
-        report = {"schema":1,"variant":args.variant,"status":"unknown"}
+    report = measure(warmup=args.warmup, seconds=args.seconds)
+    report["variant"] = "baseline"
     print(json.dumps(report,separators=(",",":")))
     if report.get("status") == "unknown":
         raise SystemExit(2)

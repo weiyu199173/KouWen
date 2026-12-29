@@ -425,7 +425,7 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
   function pinnedBriefTrack(){
     const rail=document.getElementById('task-briefs');
     if(!rail)return null;
-    const enabled=document.body.dataset.renderer==='horizon'||(document.documentElement?.dataset?.orbPreview==='three'&&document.body.dataset.plainRealText==='true');
+    const enabled=document.body.dataset.renderer==='horizon';
     if(!enabled){
       if(rail.dataset.kwPinnedRail==='true'){
         delete rail.dataset.kwPinnedRail;delete rail.dataset.kwPinnedHeight;delete rail.dataset.kwPinnedEmpty;

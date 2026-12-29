@@ -12,11 +12,9 @@ _WEB = Path(__file__).resolve().parents[1] / "pet" / "web"
 _ASSETS = {
     _HOME: ("index.html", b"text/html"),
     **{_ORIGIN + b"/" + name.encode(): (name, b"text/javascript") for name in
-       ("pet.js", "task-review.js", "bridge.js", "black-hole.js", "layered-orb.js", "horizon.js", "orb-motion-contract.mjs", "task-briefing.js")},
+       ("pet.js", "task-review.js", "bridge.js", "horizon.js", "orb-motion-contract.mjs", "task-briefing.js")},
     **{_ORIGIN + b"/" + name.encode(): (name, b"text/css") for name in
        ("pet.css", "visual-refresh.css", "pearl-components.css", "window-glass.css", "pet-interaction.css")},
-    **{_ORIGIN + b"/" + name.encode(): (name, b"image/webp") for name in
-       (*(f"face-{i}.webp" for i in range(9)), *(f"disk-{i}.webp" for i in range(9)), "wave-10.webp")},
 }
 _IDS = frozenset(("QA-ATLAS-01", "QA-ATLAS-02", "QA-SEEDS-01", "QA-SEEDS-02"))
 _MAX_SAFE = (1 << 53) - 1

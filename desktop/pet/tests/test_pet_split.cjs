@@ -35,9 +35,9 @@ function fixture(size={}){
   for(const m of read('index.html').matchAll(/<([A-Za-z][\w.-]*)\b([^>]*?\sid="([^"]+)"[^>]*)>/g))
     els.set(m[3],node(m[3],m[2]));
   const $=id=>{assert.ok(els.has(id),id);return els.get(id)};
-  doc={documentElement:{dataset:size.motionFactory?{orbPreview:'three',...(size.motionDemo?{orbMotionDemo:'true'}:{})}:{}},getElementById:$,querySelector:sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null,
+  doc={documentElement:{dataset:size.motionFactory?{...(size.motionDemo?{orbMotionDemo:'true'}:{})}:{}},getElementById:$,querySelector:sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null,
     createElement:id=>node(id),body:node('body'),activeElement:null,hidden:false,hasFocus:()=>true,addEventListener(){}};
-  if(size.horizon)doc.body.dataset.renderer='horizon';
+  if(size.horizon||size.motionFactory)doc.body.dataset.renderer='horizon';
   const window={addEventListener(k,fn){events.set(k,fn)},dispatchEvent(e){
     if(e.type==='xukong-command'){commands.push(e);return false}
     events.get(e.type)?.(e);return true}};
@@ -1922,7 +1922,7 @@ test('unopened real official voice keeps dock clear, then shows two icon strip w
 });
 
 
-test('Three motion uses only authenticated Host observation, monotone actual steps and exact Stop',async()=>{
+test('Horizon motion uses only authenticated Host observation, monotone actual steps and exact Stop',async()=>{
   const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
   const f=fixture({motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
   const base={phase:'idle',taskId:null,receiptCurrent:false};
@@ -1968,7 +1968,7 @@ test('Three motion uses only authenticated Host observation, monotone actual ste
   assert.equal(reopened.doc.body.dataset.orbMotionCompletion,'0');
 });
 
-test('Three motion listening uses current direct capture and local close veto, never a raw phase',async()=>{
+test('Horizon motion listening uses current direct capture and local close veto, never a raw phase',async()=>{
   const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
   const f=fixture({motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
   const base={phase:'idle',taskId:null,receiptCurrent:false};

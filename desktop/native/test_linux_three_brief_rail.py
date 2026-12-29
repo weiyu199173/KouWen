@@ -2,9 +2,9 @@
 import json,subprocess,unittest
 from .linux_overlay import SCRIPT,validated_linux_layout
 
-class ThreeBriefRail(unittest.TestCase):
+class HorizonBriefRail(unittest.TestCase):
     def test_real_pin_rail_avoids_ball_top_and_bottom_in_large_carrier(self):
-        self.assert_rail("three")
+        self.assert_rail("inferno")
 
     def test_final_horizon_pin_rail_avoids_enlarged_ball(self):
         self.assert_rail("horizon")
@@ -53,8 +53,9 @@ sample(2,'left','top',8,100,200,160,235);
 sample(3,'left','bottom',8,8,340,100,435);
 console.log(JSON.stringify(results));
 '''
-        if renderer in ("horizon","unified"):
+        if renderer in ("horizon","unified","inferno"):
             pre=pre.replace("plainRealText:'true'","plainRealText:'true',renderer:'horizon'").replace("orbPreview:'three'","")
+            if renderer=="inferno":pre=pre.replace("renderer:'horizon'","renderer:'horizon',kwOrbPalette:'inferno'")
             if renderer=="unified":pre=pre.replace("plainRealText:'true'","plainRealText:'false'")
         result=subprocess.run(['node','-e',pre+SCRIPT+post],capture_output=True,text=True,timeout=5)
         self.assertEqual(result.returncode,0,result.stderr)

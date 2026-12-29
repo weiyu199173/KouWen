@@ -9,35 +9,13 @@
 <script defer src="task-review.js"></script>
 <script defer src="task-briefing.js"></script>
 <script defer src="pet.js"></script>
-<script defer src="black-hole.js"></script>
 <link rel="stylesheet" href="pearl-components.css">
 <link rel="stylesheet" href="pet-interaction.css">
 <link rel="stylesheet" href="window-glass.css">
-<script defer src="layered-orb.js"></script>
 <script defer src="horizon.js"></script>
 <script defer src="bridge.js"></script>
 </head>
 <body data-phase="idle" data-renderer="horizon">
-<svg class="definitions" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
-<defs>
- <linearGradient id="dust" x1="0" x2="1" y1=".85" y2=".15" gradientUnits="objectBoundingBox"><stop stop-color="#aa4b83"/><stop offset=".24" stop-color="#f99e61"/><stop offset=".48" stop-color="#ffe6a0"/><stop offset=".7" stop-color="#ffa249"/><stop offset="1" stop-color="#774475"/></linearGradient>
- <radialGradient id="surface" cx=".32" cy=".25"><stop stop-color="#4d3562"/><stop offset=".4" stop-color="#312541"/><stop offset=".8" stop-color="#12101e"/><stop offset="1" stop-color="#090912"/></radialGradient>
- <radialGradient id="halo"><stop offset=".35" stop-color="#dd8e6a" stop-opacity=".58"/><stop offset=".67" stop-color="#b96b98" stop-opacity=".19"/><stop offset="1" stop-color="#803a79" stop-opacity="0"/></radialGradient>
- <g id="blackhole">
-  <ellipse cx="64" cy="58" rx="58" ry="47" fill="url(#halo)"/>
-  <g class="orbit" transform="rotate(-14 64 58)"><ellipse cx="64" cy="58" rx="54" ry="12.6" fill="none" stroke="#9d61bd" stroke-width="1.1"/><ellipse cx="64" cy="57.5" rx="51" ry="10.6" fill="none" stroke="url(#dust)" stroke-width="4"/></g>
-  <circle cx="64" cy="56" r="29" fill="url(#surface)" stroke="#ad7d9b" stroke-width="1.2"/>
-  <path d="M36 50C40 20 85 17 94 49" fill="none" stroke="#ffca78" stroke-width="2.4" stroke-linecap="round"/>
-  <path d="M42 39C47 29 63 23.4 74 27.2" fill="none" stroke="#fff1c0" stroke-width="1.1" stroke-linecap="round"/>
-  <g class="face" fill="#fff2d2"><g class="eyes"><ellipse cx="55.8" cy="51.5" rx="3.1" ry="4.2"/><ellipse cx="72.2" cy="51.5" rx="3.1" ry="4.2"/></g>
-  <path class="mouth" d="M61 57.5q3.6 2.7 7-.5" fill="none" stroke="#f4c890" stroke-width="1.7" stroke-linecap="round"/>
-  <path class="sad" d="M61 58.5q3-3 7 0" fill="none" stroke="#e5a1a9" stroke-width="1.8" stroke-linecap="round"/><path class="brow" d="m51 45 7 1.8m11 0 7-1.8" fill="none" stroke="#efc9b1" stroke-width="1.5" stroke-linecap="round"/></g>
-  <g transform="rotate(-14 64 58)" fill="none" stroke-linecap="round"><path d="M10 58c0 15 106 17 108 0" stroke="#db885c" stroke-width="2.4"/><path d="M15.4 59.8c7 12.8 87 12.3 97.3 2" stroke="url(#dust)" stroke-width="4.5"/><path d="M22 63.5c12 6.1 43 7.8 66.4 4.2" stroke="#fff0b2" stroke-width="1.1"/></g>
-  <g class="listen-waves" stroke="#b8f3ed" fill="none" stroke-linecap="round"><path d="M99 39q7 3 7 11m-4-16q12 5 12 18"/></g>
-  <g class="ember"><circle cx="13.5" cy="73" r="1.3" fill="#ffdf8b"/><circle cx="106" cy="36" r="1.1" fill="#e6a6cb"/></g>
- </g>
-</defs>
-</svg>
 <main id="dock" aria-label="虚空叩问桌面助手">
 <section id="task-briefs" hidden aria-label="任务简报" role="region"></section>
 <section id="voice-card" class="pet-mini-glass" hidden role="status"><p id="voice-card-text"></p></section>
@@ -206,7 +184,6 @@
  </div><button id="pet-tasks" type="button" hidden aria-label="任务面板" title="任务面板"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="m8 8 1 1 2-2m2 1h3m-8 5 1 1 2-2m2 1h3m-8 5h8"/></svg><span id="pet-task-count">任务</span></button>
  <button id="stop" type="button" hidden aria-label="停止任务"><svg class="glass-glyph" aria-hidden="true" focusable="false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="8" height="8" rx="1.7" fill="currentColor"/></svg><span id="stop-wide">停止任务</span><span id="stop-tight" class="tight-control">停止</span></button>
  </div><button id="summon" type="button" aria-label="虚空叩问：待命，打开对话" aria-controls="panel" aria-expanded="false">
- <canvas id="blackhole-canvas" aria-hidden="true" hidden></canvas>
  <canvas id="reference-canvas" width="380" height="300" aria-hidden="true" hidden></canvas>
  <img id="reference-animation" alt="" aria-hidden="true" hidden>
  <svg class="orb-fallback" aria-hidden="true" viewBox="0 0 64 64"><path fill="currentColor" d="M7 7h8v50H7zM54 6C49 19 41 27 29 31c12 4 21 13 27 27h-9C40 43 31 36 19 34v-6C31 26 40 18 45 6Z"/></svg><span id="small-label" aria-hidden="true">虚空叩问</span></button></div>
@@ -254,5 +231,5 @@
  <use href="#cursor-orb" width="48" height="40"/><path d="M32 7h9v8m-9 1 9-9" fill="none" stroke="url(#cursor-gold)" stroke-width="2" stroke-linecap="round"/>
 </symbol>
 </svg>
-<div id="agent-pointer" hidden aria-hidden="true"><svg viewBox="0 0 100 96"><path d="M1 1l9 34 8-11 15-4z" fill="#ffdb87" stroke="#261125" stroke-width="1.5" stroke-linejoin="round"/><g transform="translate(3 4) scale(.74)"><use href="#blackhole"/></g></svg></div>
+<div id="agent-pointer" hidden aria-hidden="true"><svg viewBox="0 0 100 96"><path d="M1 1l9 34 8-11 15-4z" fill="#ffdb87" stroke="#261125" stroke-width="1.5" stroke-linejoin="round"/><g transform="translate(26 23) scale(.75)" fill="#b98b55"><path d="M7 7h8v50H7zM54 6C49 19 41 27 29 31c12 4 21 13 27 27h-9C40 43 31 36 19 34v-6C31 26 40 18 45 6Z"/></g></svg></div>
 </body></html>

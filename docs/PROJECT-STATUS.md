@@ -1,5 +1,7 @@
 # 虚空叩问旗舰版 · 主线实证状态与交接
 
+> **2026-12-29 22:36 负责人本人确认 Stage 9 恢复后的最终四款 VIS 已定稿。** [唯一视觉规范](VIS.md) · [唯一渲染源及旧源退出记录](VIS-CANONICAL-CLEANUP-20261229.md)。22:40 授权先合入视觉部分。真实 A/C/D、云模型、权限与性能 R7 未改变状态。
+
 > **现行入口**：见[统一交互计划](UNIFIED-PLAN.md)和[恢复范围](STAGE9-RECOVERY.md)。旧唤醒、双模式、可选本地大模型和逐动作询问描述仅供历史对照。独立叩问的任务权威保持不变。
 
 > **2026-12-29 统一预览源码已合入 main，待[真机验收](DOT-DEVICE-PLAN.md)：** [独立交接/验证记录](UNIFIED-VOICE-HANDOFF-20261229.md)，[新实际调用链](HOST-CALLS.md)。按负责人确定的唯一官方 DeepSeek Flash 直连首脑、官方完整 DSH 独立专业执行。已接原 native Host 一次范围审核/持续监听、原 Screen FrameIdentity 与同流首决策、真实原 C 首动作/连续/改口/核验及任务气泡、D 原 Session 提交与状态观测，性能 opt-in 汇总与候选包退出 GGUF/llama burden。软件分项及 clean prepared 回归不代表真机。V2 多任务、原 GTK 键盘与精确 Stop、原 C 多步独立核验及同源 ROI 已完成独立分支软件联合验证，主控复测见工作单；Wayland 捕获时域、真实 ASR/DeepSeek/DSH、端到端指标、跨平台实机、R7/七阶段×八目标仍由主控验收。没有更改原 Stage 9 冻结证据。

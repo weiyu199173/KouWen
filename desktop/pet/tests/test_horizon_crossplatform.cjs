@@ -46,11 +46,12 @@ test('desktop pet page actually mounts the final renderer instead of the legacy 
  const html=fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8');
  assert.match(html,/<body[^>]*data-renderer="horizon"/);
  assert.match(html,/<script defer src="horizon\.js"><\/script>/);
- // Legacy painters must yield the same canvas once the final renderer owns it.
- const layered=fs.readFileSync(path.join(__dirname,'../web/layered-orb.js'),'utf8');
- assert.ok(layered.includes("document.body.dataset.renderer==='horizon'"));
- const legacy=fs.readFileSync(path.join(__dirname,'../web/black-hole.js'),'utf8');
- assert.ok(legacy.includes("document.body.dataset.renderer!=='horizon'"));
+ for(const retired of ['black-hole.js','layered-orb.js','three-orb-preview.mjs','face-0.webp','disk-0.webp','wave-10.webp']){
+   assert.ok(!html.includes(retired),retired);
+   assert.ok(!fs.existsSync(path.join(__dirname,'../web',retired)),retired);
+ }
+ assert.equal((html.match(/id="reference-canvas"/g)||[]).length,1);
+ assert.ok(!html.includes('id="blackhole-canvas"'));
 });
 test('Host asset allowlist actually serves every script and style the page links',()=>{
  // A 404 here silently restores the legacy face, so the mount above must be provable end to end.

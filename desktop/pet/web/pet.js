@@ -845,11 +845,9 @@
       briefFrame=requestAnimationFrame(()=>{briefFrame=null;paintBriefs(true)});
     else if(!animate&&briefFrame!==null){cancelAnimationFrame(briefFrame);briefFrame=null;}
   }
-  // Only an explicitly served Three experiment can import this local
-  // display reducer. Normal WebP loads no new module, and the renderer
-  // receives three fixed fields, never the task, transcript or authority.
+  // The final Horizon renderer receives display-only state, never task, transcript or authority.
   function finalVisual(){return document.body?.dataset?.renderer==='horizon';}
-  const orbRendererActive=()=>finalVisual()||document.documentElement?.dataset?.orbPreview==='three';
+  const orbRendererActive=()=>finalVisual();
   const orbMotionEnabled=orbRendererActive()&&document.documentElement.dataset.orbMotionDemo!=='true';
   let orbMotion=null,orbMotionSnapshot=null,orbMotionSeeded=false,orbMotionStop=null,orbMotionLocalStop=null;
   function publishOrbMotion(){

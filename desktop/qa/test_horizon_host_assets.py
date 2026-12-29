@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest import TestCase
 from urllib.request import urlopen
+from urllib.error import HTTPError
 
 from desktop.assistant import Assistant
 from desktop.host import Host, make_server
@@ -45,6 +46,10 @@ class HorizonHostAssets(TestCase):
                     with self.subTest(asset=link), urlopen(server.origin + "/" + link, timeout=3) as response:
                         self.assertEqual(response.status, 200)
                         self.assertEqual(response.read(), (web / link).read_bytes())
+                for retired in ("black-hole.js", "layered-orb.js", "three-orb-preview.mjs", "face-0.webp", "disk-0.webp", "wave-10.webp"):
+                    with self.subTest(retired=retired), self.assertRaises(HTTPError) as failure:
+                        urlopen(server.origin + "/" + retired, timeout=3)
+                    self.assertEqual(failure.exception.code, 404)
             finally:
                 server.shutdown()
                 thread.join(timeout=3)

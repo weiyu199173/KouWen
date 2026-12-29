@@ -60,12 +60,8 @@ ASSETS = {"/": ("index.html", "text/html"), "/pet.css": ("pet.css", "text/css"),
           "/visual-refresh.css": ("visual-refresh.css", "text/css"),
           "/pearl-components.css": ("pearl-components.css", "text/css"),
           "/window-glass.css": ("window-glass.css", "text/css"),
-          "/black-hole.js": ("black-hole.js", "text/javascript"),
-          "/layered-orb.js": ("layered-orb.js", "text/javascript"),
           "/horizon.js": ("horizon.js", "text/javascript"),
-          "/orb-motion-contract.mjs": ("orb-motion-contract.mjs", "text/javascript"),
-          **{f"/{asset}": (asset, "image/webp") for asset in
-             (*(f"face-{i}.webp" for i in range(9)), *(f"disk-{i}.webp" for i in range(9)), "wave-10.webp")}}
+          "/orb-motion-contract.mjs": ("orb-motion-contract.mjs", "text/javascript")}
 TIMELINE_ASSETS = {"/order-demo.js": ("order-demo.js", "text/javascript"),
                    "/order-preview.js": ("order-preview.js", "text/javascript"),
                    "/timeline": ("timeline.html", "text/html"),
