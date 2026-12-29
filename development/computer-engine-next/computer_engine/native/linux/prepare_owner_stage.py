@@ -76,5 +76,7 @@ def prepare(dest):
  prepare_portal_acceptance_report(stage)
  from computer_engine.native.linux.patch_native_inspect import prepare_native_inspect
  prepare_native_inspect(stage)
+ from computer_engine.native.linux.patch_c2_focus import prepare_c2_focus
+ prepare_c2_focus(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

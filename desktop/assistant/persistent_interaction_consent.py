@@ -365,10 +365,10 @@ def native_interaction_review_text(scope):
                 "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
                 "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
                 "\n主动文字或完整语音终稿、必要上下文与选定显示器最新压缩画面可送往首脑。"
-                "每个新任务最多四个模型选择的原生动作，包括普通左键、单刻度竖直滚轮、短文本与回车；"
+                "每个新任务最多四个模型选择的原生动作，包括普通左键、单刻度竖直滚轮、最多128字符/512 UTF-8字节的短文本与回车；"
                 "键入和回车只有真实同屏可见、非安全且适当的输入焦点获证后才可能执行。"
                 "不允许密码或敏感字段、系统命令、任意快捷键、后台输入、旧任务改口执行或 DSH。"
-                "每步实际独立效果核验，失败或未知不重试，停止（Stop）和撤权即时生效。"
+                "每步实际独立效果核验，失败或未知不重试，停止（Stop）和撤权阻止后续动作；已发出的原生输入不能撤回。"
                 "\n屏幕范围："+ranges[scope.screen]+"\n输入范围："+ranges[scope.input]+selected_target+
                 "\n本机焦点核对不向模型上传字段文字或窗口身份。系统许可与选取目标始终有效；不等于完整电脑操作授权。服务可能计费。")
     if scope.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL:

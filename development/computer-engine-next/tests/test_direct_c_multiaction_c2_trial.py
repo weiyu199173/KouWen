@@ -300,3 +300,13 @@ class FocusReceipt(unittest.TestCase):
         owner.capabilities.clear()
         with self.assertRaises(ValueError):parse(w)
         self.assertIsNone(parse_native_focus(owner,{},g,sig,1100))
+
+
+class C2TextBound(unittest.TestCase):
+    def test_text_bound_matches_native_short_batch(self):
+        from freefall.commands import Command
+        from computer_engine.runtime.chained_trial import c2_command_allowed
+        allowed=lambda value:c2_command_allowed(Command("type",{"text":value},"type fixture"))
+        for text in ("a"*128,"中"*128,"😀"*128):self.assertTrue(allowed(text))
+        for text in ("a"*129,"😀"*129,"a\n", "a\u2028", "a\u2029", " ", "", "\ud800"):
+            self.assertFalse(allowed(text))

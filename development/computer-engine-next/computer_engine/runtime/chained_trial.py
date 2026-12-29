@@ -3,6 +3,8 @@ from .scroll_trial import is_scroll_trial,scroll_trial_source_allowed
 
 C2_TRIAL="voice-keyboard-multiaction-c2"
 C2_MAX_ACTIONS=4
+C2_TEXT_MAX_CHARS=128
+C2_TEXT_MAX_UTF8=512
 C2_FOCUS_CAPABILITY="kouwen.c2.focus.v1"
 
 def is_c2_trial(trial):
@@ -26,8 +28,9 @@ def c2_command_allowed(cmd,*,first=False):
                 and a["dx"]==0 and a["dy"] in (-120,120))
     if first:return False
     if cmd.verb=="type":
-        return (set(a)=={"text"} and type(a["text"]) is str and 0<len(a["text"])<=256
-                and a["text"].strip() and a["text"].isprintable())
+        return (set(a)=={"text"} and type(a["text"]) is str and 0<len(a["text"])<=C2_TEXT_MAX_CHARS
+                and a["text"].strip() and a["text"].isprintable()
+                and len(a["text"].encode("utf-8"))<=C2_TEXT_MAX_UTF8)
     if cmd.verb=="press":
         return (set(a)=={"keys"} and list(a["keys"])==["return"] and cmd.as_written=="press return")
     return False
@@ -51,7 +54,7 @@ def parse_c2_line(raw,frame,space,*,first=False):
 
 C2_CONTINUE_PROMPT=(
     "\nC2: exactly ONE complete action line, no prose or second line. Only a single left click, "
-    "one vertical scroll notch (dx=0, dy=120 or -120), type one short printable string into an "
+    "one vertical scroll notch (dx=0, dy=120 or -120), type one short printable string (at most 128 Unicode characters and 512 UTF-8 bytes) into an "
     "already positively attested editable focus, or press return when that same native navigation "
     "focus is attested. Do not use other keys, hotkeys, open, clipboard, element IDs, scripts, "
     "multi-action batches, or done. Use only current actual observation and original user goal; "

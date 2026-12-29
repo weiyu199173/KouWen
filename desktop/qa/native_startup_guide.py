@@ -249,7 +249,7 @@ def guide_scope_text(scope):
         lines.append("仅键盘诊断：禁用麦克风与 ASR。请先正常退出已打开的 DSH。")
     lines.append("显示器："+str(scope.target_label))
     if scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and scope.input=="selected-display":
-        lines.extend(("C2 可逆网页连续操作是新授权，旧C1不继承。键盘或完整语音终稿可发起新任务，每项最多四个原生动作：普通左键、单刻度滚轮、短文本和回车。",
+        lines.extend(("C2 可逆网页连续操作是新授权，旧C1不继承。键盘或完整语音终稿可发起新任务，每项最多四个原生动作：普通左键、单刻度滚轮、最多128字符/512 UTF-8字节的短文本和回车。",
                       "真实同屏非安全输入焦点、每步实际效果须核实。不能输入密码或系统命令、任意快捷键、后台输入、旧任务改口或 DSH；位置/焦点变化或未知结果不重试。停止、静音与撤权有效。完整能力仍需另行验收。"))
     elif scope.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL and scope.input=="selected-display":
         lines.extend(("C1 键盘与语音单步联调为新授权，旧键盘专用授权不继承。主动发送的键盘文字或完整语音终稿均可发起新任务；模型只可在所选显示器上执行一次滚动，随后核验真实效果。",
