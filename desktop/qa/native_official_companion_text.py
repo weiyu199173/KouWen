@@ -680,7 +680,12 @@ class CompanionHost(Host):
         def retire(activation):
             c=self._listening_fixture
             if c is not None and c._approval.activation is activation:c.revoke()
-            # Mute after readiness does not retire an accepted C/D task.
+            # C2 voice control is bounded by this exact mic activation.
+            # Other routes/keyboard retain their prior independent behavior.
+            from desktop.assistant.native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+            if activation.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and not activation.text_only:
+                app=self._native_first_application
+                if app is not None:app.retire_voice_activation(activation)
             # Only pending startup resources belong to this activation.
             if activation.preparing and retire_preparation is not None:
                 return retire_preparation(activation) is True

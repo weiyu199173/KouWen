@@ -126,6 +126,7 @@ class NativeFirstApplication:
         self._dsh_retired_on_shutdown=False
         self._last_selected=None
         self._c_observed=None  # last typed native receipt, scoped to this selected execution owner only
+        self._c_observed_voice_generation=None
         self._c_trial_claim=None   # admitted C1 whose actual terminal may still be unknown
         self.projection=HostFirstProjection(host)
         from .official_owner_access import OfficialOwnerAccess
@@ -287,6 +288,40 @@ class NativeFirstApplication:
               cap.provider_name,ref,permit.allowed,cap.max_tokens,context=context,
               context_allowed=bool(context),want_frame=scope.screen!="none")
 
+    def _voice_c_live(self,admission,scope,consent):
+        # C2 voice control is the specific open-mic generation, not the
+        # durable installation review nor the success of the previous task.
+        # Keyboard is its own explicit trusted gesture; already claimed A
+        # may finish after mute, and independent D is not changed here.
+        if scope.c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION or admission.source!="voice":return True
+        try:
+            with consent._lock:
+                a=consent._active
+                return (a is not None and not a.text_only and not a.preparing and a.scope==scope
+                        and a.local_current() and a.generation==admission.source_generation
+                        and admission.receipt.source._listening.approval.activation is a)
+        except (AttributeError,TypeError):return False
+
+    def retire_voice_activation(self,activation):
+        # Mute is the end of this voice control session. Veto only C from
+        # that authentic generation, not a keyboard request, earlier A/D,
+        # or durable permission. Use the existing exact owner Stop/cancel.
+        with self.host.lock:
+            if (activation.controller is not self.host._interaction_consent
+                    or activation.scope.c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+                    or activation.text_only or activation.local_current()):return False
+            for t in tuple(self.ingress._turns.values()):
+                p=t.ticket.selection.target;ad=t.ticket.input
+                if (ad.source!="voice" or ad.source_generation!=activation.generation
+                        or p.scope!=activation.scope or p.consent is not activation.controller):continue
+                if p.route=="C":self.ingress.stop(t.ticket.binding.task_id,t.ticket.binding.revision)
+                elif p.route is None:t.target_veto.add("new")
+            entry=self._c_observed;ref=self.native_c_prior()
+            if (entry is not None and ref is not None and self._c_observed_voice_generation==activation.generation
+                    and entry[4]==activation.scope and entry[9] in ("scheduled","running","unknown")):
+                self._stop_c(ref.task_id,ref.revision)
+            return True
+
     def _bind_multi(self,admission,scope,cap,consent,grant_revision,profile_ref,c_prior):
         from computer_engine.runtime.multi_target_route import ExecutionTarget,MAX_TARGETS
         h=self.host;fresh=set();targets=[];priors=[]
@@ -294,7 +329,7 @@ class NativeFirstApplication:
             # Exact reviewed C1 input sources only; no continuation,
             # revision, D or second outstanding C. Old keyboard-only
             # trial never widens to voice. A remains available.
-            if (c_trial_source_allowed(cap.c_trial,admission.source) and h._dsh_task is None
+            if (c_trial_source_allowed(cap.c_trial,admission.source) and self._voice_c_live(admission,scope,consent) and h._dsh_task is None
                     and self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial)):
                 fresh.add(("C","new"))
         elif scope.input!="none" and cap.inline_image:
@@ -334,7 +369,7 @@ class NativeFirstApplication:
         # do not consume it. A missing claim/ACK/readback is not a terminal
         # and must not silently make another input candidate executable.
         if not self._fresh_c_permitted(prior,c_trial=c_trial):return False
-        if self._c_trial_claim is not None:
+        if self._c_trial_claim is not None and c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION:
             if (prior is None or prior.request_id!=self._c_trial_claim
                     or self._c_observed is None or not self._trial_terminal_releases(self._c_observed,c_trial)):return False
         return not any(rid!=request_id and ("C","new") in turn.ticket.selection.allowed
@@ -353,6 +388,10 @@ class NativeFirstApplication:
         # Only genuine verified original native terminal frees the fresh
         # candidate alongside that old task; unknown/active stays old-only.
         actual=self.native_c_prior()
+        # C2 admission offers only a NEW identity; the original owner must
+        # itself check actual quiescence before scheduling any native input.
+        # Do not turn an old visual outcome into the current user permission.
+        if c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION:return actual==prior
         if prior is None:return actual is None
         entry=self._c_observed
         return (actual==prior and entry is not None and entry[6]==prior and self._trial_terminal_releases(entry,c_trial))
@@ -449,7 +488,7 @@ class NativeFirstApplication:
             return h._task_matches(t) and not h._dsh_paused and (
                 t.task_id,t.revision)==(ticket.binding.task_id,ticket.binding.revision)
         if p.route=="C":
-            return self._claimed_c(ticket,p.c_prior) is True
+            return self._voice_c_live(ticket.input,p.scope,p.consent) and self._claimed_c(ticket,p.c_prior) is True
         sample=self._sample()
         if (sample is None or sample[1]!=p.scope or sample[0]!=p.capability
                 or sample[0].selection is not p.capability.selection or not self.os_permission(p.scope)):return False
@@ -467,7 +506,7 @@ class NativeFirstApplication:
         h=self.host;p=ticket.selection.target;r=proposal["route"];rel=proposal.get("relation")
         if (not h.lock._is_owned() or not self.current(ticket) or p.route is not None
                 or (r,rel) not in p.allowed):return False
-        if r=="C" and (reserved["frame_hash"] is None or p.scope.input=="none"
+        if r=="C" and (not self._voice_c_live(ticket.input,p.scope,p.consent) or reserved["frame_hash"] is None or p.scope.input=="none"
                 or not p.capability.inline_image):return False
         if p.capability.c_trial is not None and r!="A":
             if ((r,rel)!=("C","new") or not c_trial_source_allowed(p.capability.c_trial,ticket.input.source)
@@ -635,6 +674,10 @@ class NativeFirstApplication:
                         context=ticket.binding.final_text.encode()[:256].decode("utf-8","ignore") if p.capability.context_allowed else ""
                         self._c_observed=(p.profile,p.project,p.selection,p.consent,p.scope,p.consent_revision,value,
                                           t.reserved["nonce"],t.reserved["header_hash"],"scheduled",evidence,context)
+                        self._c_observed_voice_generation=(ticket.input.source_generation
+                            if p.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and ticket.input.source=="voice" else None)
+                        if self._c_observed_voice_generation is not None and not self._voice_c_live(ticket.input,p.scope,p.consent):
+                            self._stop_c(value.task_id,value.revision)
                 self.projection.report(ticket,status,value)
 
     def report_c_state(self,receipt):

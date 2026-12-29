@@ -853,6 +853,57 @@ class StandaloneVoiceC2Integration(StandaloneVoiceC1Integration):
     """
     from desktop.assistant.native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION as c_trial
 
+    def test_mic_activation_fences_only_voice_c_and_reopen_needs_no_review(self):
+        from desktop.voice.test_continuous import Driver,wait
+        self.guide_review();self.native_send("keyboard initial")
+        self.eventually(lambda:self.answered("keyboard initial"))
+        app=self.h._native_first_application;writer=self.processes[0].writer
+        driver=Driver(self,ordered=True)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value="新的语音操作"):
+            self.assertTrue(self.consent.enable(self.owner))
+            first=self.h._listening_fixture._source
+            self.assertTrue(wait(lambda:first._scope is not None))
+            for _ in range(34):driver.push(driver.frame(0))
+            self.assertTrue(wait(lambda:first.diagnostic_view()["quietGatePasses"]==1))
+            writer.hold=True;writer.pending=None
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:writer.pending is not None)
+            with self.h.lock:
+                turn=app.ingress._active_turn
+                self.assertIn(("C","new"),turn.ticket.selection.allowed)
+                generation=turn.ticket.input.source_generation
+                self.assertTrue(app._voice_c_live(turn.ticket.input,turn.ticket.scope,turn.ticket.selection.target.consent))
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(first.join(2))
+            with self.h.lock:
+                self.assertIn("new",turn.target_veto)
+                self.assertFalse(app.authorize(turn.ticket,dict(route="C",relation="new",target_alias="new"),turn.reserved))
+            writer.hold=False
+            self.launcher.loop.call_soon_threadsafe(writer._reply,writer.pending)
+            self.eventually(lambda:app.ingress._active_turn is None)
+            self.native_send("keyboard independent during mute")
+            self.eventually(lambda:self.answered("keyboard independent during mute"))
+            self.assertEqual([(t["alias"],t["allowed"]) for t in list(writer.headers.values())[-1]["targets"]],[("new",[["C","new"]])])
+            self.assertTrue(self.consent.enable(self.owner))
+            second=self.h._listening_fixture._source
+            self.assertIsNot(second,first);self.assertTrue(wait(lambda:second._scope is not None))
+            for _ in range(34):driver.push(driver.frame(0))
+            self.assertTrue(wait(lambda:second.diagnostic_view()["quietGatePasses"]==1))
+            writer.hold=True;writer.pending=None
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:writer.pending is not None)
+            with self.h.lock:
+                new=app.ingress._active_turn
+                self.assertGreater(new.ticket.input.source_generation,generation)
+                self.assertIn(("C","new"),new.ticket.selection.allowed)
+                self.assertTrue(app._voice_c_live(new.ticket.input,new.ticket.scope,new.ticket.selection.target.consent))
+                self.assertFalse(app._voice_c_live(turn.ticket.input,turn.ticket.scope,turn.ticket.selection.target.consent))
+                self.assertEqual(self.reviews,[])
+            writer.hold=False
+            self.launcher.loop.call_soon_threadsafe(writer._reply,writer.pending)
+            self.eventually(lambda:app.ingress._active_turn is None)
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(second.join(2))
+            self.assertEqual(len(self.processes),1)
+
     def test_exact_quiescent_c2_terminal_releases_only_new_user_request(self):
         from dataclasses import asdict,replace
         from computer_engine.runtime.c_scheduler import NativeCTaskRef
@@ -877,7 +928,7 @@ class StandaloneVoiceC2Integration(StandaloneVoiceC1Integration):
                 native_ref=asdict(ref),target_set_hash=evidence[0],receipt_hash=evidence[1],
                 target_alias=evidence[2],execution_ref=evidence[3],status="retired_unknown")
             self.assertFalse(app.report_c_state(dict(receipt,nonce="0"*64)))
-            self.assertFalse(app._fresh_c_permitted(ref,c_trial=self.c_trial))
+            self.assertTrue(app._fresh_c_permitted(ref,c_trial=self.c_trial)) # owner, not historical outcome, gates scheduling
             self.assertTrue(app.report_c_state(receipt))
             self.assertEqual(app._c_observed[9],"retired_unknown")
             self.assertTrue(app._fresh_c_permitted(ref,c_trial=self.c_trial))
