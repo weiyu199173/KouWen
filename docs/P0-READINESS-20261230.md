@@ -244,3 +244,9 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 
 - 本人报告只拖动几下，桌宠无响应、系统提示无法关闭。目标本轮 native UI 主进程为 runnable、高 CPU（累计约109秒 CPU），实际进程树只见 guide/GTK及 WebKit 子进程，未发现属于此进程树的原 brain/native 执行器子进程；不能据此称任何键盘、语音、C 或 API验证已通过。尝试只提取本进程函数名/行号的调试附着被 OS 禁止，未获取真实堆栈、未读用户内容。精确两进程发送 TERM 后已退出，无需 SIGKILL；未动其它应用和资料。因向导同时被终止未生成新本轮完整匿名退出记录，保留上轮04:14数据不回填。
 - 源码可见明确循环候选：上版 `advance_motion` 只要 moved drag 且 mic_area 为空，即使无实际新位移、无 reflow、没有 settle，仍强制 WebKit layout report；收到 layout 又 advance_motion，可重复无效刷新（例如关麦折叠导致本来就没有 mic 槽）。优先实现只有真实状态转换/有限 recovery 才允许强制 report 的边界，原当前可见麦克风与 .75s 真实失槽安全保护、键盘/Stop、旧已验收 A 权限不变。需在实际软件事件循环红转绿且 GUI 退出响应后再和本人一起测试，不启动真实输入或自动重试。
+
+### 04:30 布局回报自激红转绿
+
+- 两套独立复现：同一实际 offscreen WebKit 的原 NATIVE_MIC_SCRIPT→原 native runner raw IPC、真实 Gtk mic；旧版三次移动后静止按住400ms，50次强制报告、47次重复布局，被测试上限截断（红）；修复后 0次强制、0次额外重复报告，后续真实 DOM 显示 mic、释放恢复正常。另一个原 runner+异步队列软件夹具旧版128轮后队列仍1、无真实追加 move/anchor（红2/2）；修复后收敛、丢end、三次真实独立移动、重复 layout、原timer/delete-event/destroy均绿2/2。
+- 窄修：只在先前确切 mic slot 被真正退休时置一次恢复请求；有效 layout（含实际无槽）消耗该请求，仅当前合法 candidate 因真实 WM pending withheld 时可在确认后一次恢复，发送前清标记。缺槽状态自身从不反复触发 report；原 settle 一次复核和原有限恢复、.75s watchdog、可信原生手势及授权/Stop 保留。
+- 集成42/42软件回归通过（初跑缺现有 Node 路径的两个入口异常；补原 Node24 后整组无失败），包含真实 WebKit feedback、独立异步预算、慢拖、真正失槽、572/572 WebKit布局、原 A 键盘、C1 精确 pending Stop 和对话。现场具体堆栈未获 OS 调试权限，不能断言唯一根因；此确定性缺陷已充分复现和修复，等待本人实际拖动验证。另审 WM 未确认旧 pending 锁定下一次手势的边缘问题，若独立确认可复现则一并整改，不能盲增新机制。

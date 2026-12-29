@@ -882,6 +882,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     retained_orb=False;verified_scale=None
     layout_probe=0;layout_probe_epoch=-1;layout_probe_attempts=0
     pending_move=None;motion_poll=0;motion_deadline=0.;advancing=False
+    mic_recovery_pending=False
     first_key_area=first_stop_area=();first_pending=None
     layout_frames=0;startup_stage='await_layout';last_probe=0.0;probes=0
     def user_exit(*_):
@@ -896,11 +897,16 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         window.destroy()
         return False
     def retire_action_slots(*,translated_mic=False):
-        nonlocal first_pending,first_key_area,first_stop_area,mic_area
+        nonlocal first_pending,first_key_area,first_stop_area,mic_area,mic_recovery_pending
         first_pending=None;first_key_area=first_stop_area=()
         if native_mic is not None:
             if translated_mic:native_mic.gesture.invalidate()
-            else:mic_area=None;native_mic.hide_slot()
+            else:
+                # Retirement of a real, previously accepted slot can
+                # require a fresh report after the carrier is re-observed.
+                # Absence alone is NOT a recovery request.
+                if revealed and mic_area and native_mic.slot is not None:mic_recovery_pending=True
+                mic_area=None;native_mic.hide_slot()
     def set_shape(areas=(),scale=1):
         if failure:return False
         shape.set(xid,areas,scale)
@@ -1029,7 +1035,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             motion_poll=0;return False
         motion_poll=GLib.timeout_add(20,poll)
     def advance_motion():
-        nonlocal pending_move,settle,advancing
+        nonlocal pending_move,settle,advancing,mic_recovery_pending
         if (failure or advancing or not revealed or orb_box is None or position.frame is None or
                 not (pending_move is not None or settle or (drag is not None and drag[3]))):return
         advancing=True
@@ -1073,14 +1079,15 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             settling=settle
             settle=False
             apply_frame(frame)
-            if not position.waiting and (settling or native_mic is not None and not mic_area):
-                # Pure translation preserves an exact mic, not the old
-                # keyboard/Stop press. A hidden mic after uncertain motion
-                # needs a fresh proven DOM report even before drag release.
+            if not position.waiting and (settling or mic_recovery_pending):
+                # Consume the transition BEFORE dispatch. A current
+                # report with no valid mic is an ordinary geometry fact,
+                # not a reason to force itself again on the same drag.
+                mic_recovery_pending=False
                 view.run_javascript('window.__kwNativeReport?.()',None,None,None)
         finally:advancing=False
     def layout(manager,result):
-        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,pin_verified,drag,settle,pending_move,retained_orb,verified_scale,layout_probe_attempts,mic_area,first_key_area,first_stop_area,first_pending
+        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,pin_verified,drag,settle,pending_move,retained_orb,verified_scale,layout_probe_attempts,mic_area,first_key_area,first_stop_area,first_pending,mic_recovery_pending
         if failure or not xid or not local_page(view.get_uri(),server.origin):return
         message=result.get_js_value().to_string()
         layout_frames=min(999,layout_frames+1)
@@ -1188,6 +1195,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                           or all(abs(a-b)<=1 for a,b in zip(origin,pending_move)))))
             native_mic.update_layout(position.number,mic_area,revealed and pin_verified
                                      and origin_known and not position.waiting)
+            if revealed and pin_verified:
+                # An exact current layout satisfies any earlier recovery,
+                # even when the reported mic is genuinely absent. Only a
+                # valid candidate withheld for an outstanding WM ACK needs
+                # another report when that motion actually completes.
+                mic_recovery_pending=bool(mic_area and pending_move is not None and not origin_known)
             if revealed and native_mic.slot is None:mic_area=None
         if revealed:advance_motion()
     def move(manager,result):
