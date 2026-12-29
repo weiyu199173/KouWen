@@ -25,7 +25,7 @@ class ThreeNativePreviewTest(unittest.TestCase):
         archived=preview_assets("canvas2d")
         self.assertNotIn(b'data-renderer="horizon"',archived["/"][0])
         self.assertNotIn(b'src="horizon.js"',archived["/"][0])
-        self.assertNotIn("/orb-motion-contract.mjs",ASSETS)
+        self.assertEqual(ASSETS["/orb-motion-contract.mjs"],("orb-motion-contract.mjs","text/javascript"))
         self.assertNotIn("/three-r180/three.module.min.js",ASSETS)
         a=preview_assets("canvas2d")
         self.assertNotIn("/orb-motion-contract.mjs",a)

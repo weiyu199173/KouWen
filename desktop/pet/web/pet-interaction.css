@@ -181,6 +181,7 @@ body[data-appearance-reduce=true] .pet-brief{transition:none!important}
 /* Reference 19 / 16 / 17: restore the existing pearl glass palette,
    relief and translucent backdrop; gold is an accent, not the fill.
    Pure shell material. No new art, desktop sampling or ball changes. */
+body[data-renderer=horizon],
 body[data-plain-real-text=true]{
  --content-glass-ink:#29262b;
  --content-glass-palette:253 251 249;
@@ -192,26 +193,36 @@ body[data-plain-real-text=true]{
 /* One shared 62×28 glass strip, not two separate raised control beads.
    Legacy non-product controls retain their original layout. */
 #pet-quickbar{display:contents}
+body[data-renderer=horizon] #pet-shortcuts,
 body[data-plain-real-text=true] #pet-shortcuts{gap:4px}
+body[data-renderer=horizon] #pet-quickbar[data-open=true],
 body[data-plain-real-text=true] #pet-quickbar[data-open=true]{
  display:inline-flex;align-items:center;flex:none;gap:0;height:28px;padding:0 2px;
  border-radius:14px;pointer-events:none;
 }
+body[data-renderer=horizon] #pet-quickbar button:not([hidden]),
 body[data-plain-real-text=true] #pet-quickbar button:not([hidden]){
  width:28px;height:26px;min-width:28px;min-height:26px;padding:2px;gap:0;
  color:var(--content-glass-ink);background:transparent!important;border:0!important;
  border-radius:8px;box-shadow:none!important;-webkit-backdrop-filter:none;backdrop-filter:none;
 }
+body[data-renderer=horizon] #pet-quickbar button:not([hidden]):not(:disabled):hover,
 body[data-plain-real-text=true] #pet-quickbar button:not([hidden]):not(:disabled):hover{background:rgb(253 251 249 / .24)!important}
+body[data-renderer=horizon] #pet-quickbar button:disabled,
 body[data-plain-real-text=true] #pet-quickbar button:disabled{opacity:.38!important;cursor:not-allowed}
+body[data-renderer=horizon] #pet-shortcuts #stop:not([hidden]),
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]){
  width:28px;height:28px;min-width:28px;min-height:28px;padding:3px;gap:0;border-radius:50%;
 }
+body[data-renderer=horizon] #pet-shortcuts button > span,
 body[data-plain-real-text=true] #pet-shortcuts button > span{display:none!important}
+body[data-renderer=horizon] #pet-shortcuts button svg,
 body[data-plain-real-text=true] #pet-shortcuts button svg,
+body[data-renderer=horizon] #pet-shortcuts #voice .glass-glyph,
 body[data-plain-real-text=true] #pet-shortcuts #voice .glass-glyph{
  width:16px;height:16px;margin:0;padding:0;stroke-width:1.55;color:inherit
 }
+body[data-renderer=horizon] #pet-shortcuts button:focus-visible,
 body[data-plain-real-text=true] #pet-shortcuts button:focus-visible{outline:2px solid var(--pearl-focus);outline-offset:1px}
 body[data-plain-real-text=true][data-official-reply-visual-replay=false]:not([data-plain-voice-status=true]) #small-label{display:none}
 /* A completed, explicit read-only replay has no execution to stop.
@@ -222,45 +233,64 @@ body[data-plain-real-text=true][data-official-reply-visual-replay=true] #pet-sho
    original form, Enter/IME handling, accessible label, live status and
    exact submission transport are unchanged. Click the keyboard icon or
    Escape to close. Actual exceptional notices are still readable outside. */
+body[data-renderer=horizon] #panel[data-pet-view=keyboard],
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard]{
  width:min(280px,calc(100vw - 28px));max-height:none;background:transparent!important;
  border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important
 }
+body[data-renderer=horizon] #panel[data-pet-view=keyboard]::before,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard]::before,
+body[data-renderer=horizon] #panel[data-pet-view=keyboard]::after,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard]::after{display:none}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #panel-scroll,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #panel-scroll{padding:0;overflow:hidden}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #composer,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer{padding:0;margin:0}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] :is(#composer label,#composer-status,#keyboard-receipt,#notice),
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] :is(#composer label,#composer-status,#keyboard-receipt,#notice){
  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0;padding:0
 }
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] .input-line,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] .input-line{
  height:36px;min-height:36px;padding:0 5px 0 0;align-items:center;
  border-radius:18px;
 }
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #composer .input-line:focus-within,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line:focus-within{border-color:#c8aa70;outline:1px solid #b095633f}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #message,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message{
  height:32px;min-height:0;min-width:0;flex:1;padding:0 13px;border:0;
  background:transparent;color:var(--content-glass-ink);font-size:14px;line-height:1.1
 }
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #message::placeholder,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message::placeholder{color:#625d64}
 #send .send-up{display:none}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send{
  width:26px;height:26px;min-width:26px;min-height:26px;padding:0;margin:0;
  display:grid;place-items:center;color:var(--pearl-focus);
  background:transparent!important;border:0;box-shadow:none;border-radius:50%;
 }
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send:disabled,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:disabled{color:#706d71;opacity:.6}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send svg,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send svg{width:16px;height:16px;stroke-width:1.55}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send .send-diagonal,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send .send-diagonal{display:none}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send .send-up,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send .send-up{display:block}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send:focus-visible,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:focus-visible{outline:2px solid var(--pearl-focus);outline-offset:1px}
 
 /* Keep one light glass material across the capsule, control beads and
    input. Include the composer id to beat the old panel's window-glass
    override; keep the surrounding native window itself transparent. */
+body[data-renderer=horizon] #pet-quickbar[data-open=true],
 body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+body[data-renderer=horizon] #pet-shortcuts #stop:not([hidden]),
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
 #task-briefs .pet-brief[data-content-only=true],
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #composer .input-line,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
  color:var(--content-glass-ink);
  background-color:rgb(var(--content-glass-palette) / .7);
@@ -270,9 +300,12 @@ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-
  -webkit-backdrop-filter:blur(12px) saturate(1.18);backdrop-filter:blur(12px) saturate(1.18);
 }
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ body[data-renderer=horizon] #pet-quickbar[data-open=true],
  body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+body[data-renderer=horizon] #pet-shortcuts #stop:not([hidden]),
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
  #task-briefs .pet-brief[data-content-only=true],
+ body[data-renderer=horizon] #panel[data-pet-view=keyboard] #composer .input-line,
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
   background-color:rgb(var(--content-glass-palette) / var(--content-glass-tint));
  }
@@ -280,28 +313,42 @@ body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
 /* Fixed reply stays glass rather than a gold slab. Active/Stop states
    retain their tiny colored glyph or rim, never a dark fill. */
 #task-briefs .pet-brief[data-content-only=true][data-fixed=true]{border-bottom-color:#d4b8838c}
+body[data-renderer=horizon] #pet-shortcuts #voice[data-mic-state=on],
 body[data-plain-real-text=true] #pet-shortcuts #voice[data-mic-state=on]{color:var(--pearl-focus);border-color:#c8aa70}
+body[data-renderer=horizon] #pet-shortcuts #stop,
 body[data-plain-real-text=true] #pet-shortcuts #stop{color:#8c4d42;border-color:#bd998e}
+body[data-renderer=horizon] #pet-shortcuts #stop:not([hidden]):hover,
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]):hover{background-color:rgb(253 251 249 / .66)}
+body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send:not(:disabled):hover,
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:not(:disabled):hover{color:#75531d}
 @media(prefers-reduced-transparency:reduce){
+ body[data-renderer=horizon] #pet-quickbar[data-open=true],
  body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+body[data-renderer=horizon] #pet-shortcuts #stop:not([hidden]),
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
  #task-briefs .pet-brief[data-content-only=true],
+ body[data-renderer=horizon] #panel[data-pet-view=keyboard] #composer .input-line,
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{background:#f8f7f5;backdrop-filter:none;-webkit-backdrop-filter:none}
 }
 @media(forced-colors:active){
+ body[data-renderer=horizon] #pet-quickbar[data-open=true],
  body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+body[data-renderer=horizon] #pet-shortcuts #stop:not([hidden]),
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
  #task-briefs .pet-brief[data-content-only=true],
+ body[data-renderer=horizon] #panel[data-pet-view=keyboard] #composer .input-line,
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
   background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;
   backdrop-filter:none;-webkit-backdrop-filter:none
  }
  #task-briefs .pet-brief[data-content-only=true] .pet-brief-x,
+ body[data-renderer=horizon] #panel[data-pet-view=keyboard] #message,
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message{color:CanvasText}
+ body[data-renderer=horizon] #panel[data-pet-view=keyboard] #message::placeholder,
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message::placeholder,
+ body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send:disabled,
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:disabled{color:GrayText}
+ body[data-renderer=horizon] #panel[data-pet-view=keyboard] #send:not(:disabled),
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:not(:disabled){color:CanvasText}
 }
 

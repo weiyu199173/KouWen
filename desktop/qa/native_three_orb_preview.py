@@ -94,18 +94,18 @@ def preview_controls(source):
     # a Host command. The server separately refuses all command POSTs.
     replace_one("    $('pet-keyboard').hidden=!shortcuts||localRecognition||naturalRecognition&&!plainVoiceMode;",
                 "    $('pet-keyboard').hidden=!shortcuts;")
-    replace_one("    $('voice').hidden=plainRealMode?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;",
+    replace_one("    $('voice').hidden=(plainRealMode||finalVisual())?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;",
                 "    $('voice').hidden=!shortcuts;")
-    replace_one("    if(quickbar)quickbar.dataset.open=String(plainRealMode&&(!$('pet-keyboard').hidden||!$('voice').hidden));",
+    replace_one("    if(quickbar)quickbar.dataset.open=String((plainRealMode||finalVisual())&&(!$('pet-keyboard').hidden||!$('voice').hidden));",
                 "    if(quickbar){quickbar.dataset.open=String(shortcuts);quickbar.hidden=!shortcuts;"
                 "quickbar.setAttribute('aria-hidden',String(!shortcuts));}")
-    replace_one("    $('pet-tasks').hidden=localRecognition||plainRealMode||!shortcuts&&!queuedBriefs&&!stopVisible;",
+    replace_one("    $('pet-tasks').hidden=localRecognition||plainRealMode||finalVisual()||!shortcuts&&!queuedBriefs&&!stopVisible;",
                 "    $('pet-tasks').hidden=true;$('pet-tasks').disabled=true;")
     replace_one("    $('stop').hidden=!stopVisible;",
                 "    $('stop').hidden=true;$('stop').disabled=true;")
     replace_one("    const tasks=$('pet-tasks');",
                 "    const tasks=$('pet-tasks');tasks.setAttribute('aria-hidden','true');")
-    replace_one("    put('pet-task-count',plainRealMode?'':(queuedBriefs?('任务 '+queuedBriefs):'任务'));",
+    replace_one("    put('pet-task-count',(plainRealMode||finalVisual())?'':(queuedBriefs?('任务 '+queuedBriefs):'任务'));",
                 "    put('pet-task-count','');$('voice').disabled=true;")
     replace_one("  $('stop').onclick=stop;","  $('stop').onclick=()=>{};")
     start="  micButton.onclick=e=>{"

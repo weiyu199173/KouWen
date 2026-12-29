@@ -40,7 +40,8 @@ class HorizonHostAssets(TestCase):
                 parsed.feed(html)
                 self.assertEqual(parsed.renderer, "horizon")
                 self.assertIn("horizon.js", parsed.links)
-                for link in parsed.links:
+                # Dynamic import is as essential as the static renderer.
+                for link in parsed.links + ["orb-motion-contract.mjs"]:
                     with self.subTest(asset=link), urlopen(server.origin + "/" + link, timeout=3) as response:
                         self.assertEqual(response.status, 200)
                         self.assertEqual(response.read(), (web / link).read_bytes())

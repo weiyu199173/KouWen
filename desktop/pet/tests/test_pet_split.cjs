@@ -37,6 +37,7 @@ function fixture(size={}){
   const $=id=>{assert.ok(els.has(id),id);return els.get(id)};
   doc={documentElement:{dataset:size.motionFactory?{orbPreview:'three',...(size.motionDemo?{orbMotionDemo:'true'}:{})}:{}},getElementById:$,querySelector:sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null,
     createElement:id=>node(id),body:node('body'),activeElement:null,hidden:false,hasFocus:()=>true,addEventListener(){}};
+  if(size.horizon)doc.body.dataset.renderer='horizon';
   const window={addEventListener(k,fn){events.set(k,fn)},dispatchEvent(e){
     if(e.type==='xukong-command'){commands.push(e);return false}
     events.get(e.type)?.(e);return true}};
@@ -1996,4 +1997,21 @@ test('native mic ownership only changes accessibility on handover',()=>{
   render(false);render(false);
   assert.deepEqual(removed,['tabindex','aria-hidden']);
   assert.equal(mic.attrs['aria-hidden'],undefined);
+});
+
+
+test('final Horizon ordinary standby uses actual motion and the two Stage 9 shortcut icons',async()=>{
+  const {createOrbMotionProjection}=await import('../web/orb-motion-contract.mjs');
+  const f=fixture({horizon:true,motionFactory:createOrbMotionProjection}),{$}=f;
+  f.observe({phase:'idle',taskId:null,receiptCurrent:false,voice:{available:false,active:false,stage:'off'}});
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(f.doc.body.dataset.orbMotion,'standby');
+  f.click('summon');
+  assert.equal($('pet-quickbar').dataset.open,'true');
+  assert.equal($('pet-keyboard').hidden,false);
+  assert.equal($('voice').hidden,false);
+  assert.equal($('pet-tasks').hidden,true);
+  f.api.openSettings();
+  assert.equal($('panel').hidden,true);
+  assert.equal(f.commands.length,0);
 });
