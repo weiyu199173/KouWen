@@ -233,6 +233,14 @@ class PlacementEpoch:
         self.frame=frame;self.number+=1;self.waiting=True
         return 'anchor'
 
+    def revalidate(self):
+        # A timed-out WM transaction may not accept old queued DOM rows.
+        # Reissue the existing local pin under a fresh placement epoch,
+        # never the unacknowledged requested global position.
+        if self.frame is None:return False
+        self.number+=1;self.waiting=True
+        return True
+
     def acknowledge(self,number):
         if number!=self.number:return False
         self.waiting=False
@@ -882,7 +890,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     retained_orb=False;verified_scale=None
     layout_probe=0;layout_probe_epoch=-1;layout_probe_attempts=0
     pending_move=None;motion_poll=0;motion_deadline=0.;advancing=False
-    mic_recovery_pending=False
+    mic_recovery_pending=False;motion_recovering=False
     first_key_area=first_stop_area=();first_pending=None
     layout_frames=0;startup_stage='await_layout';last_probe=0.0;probes=0
     def user_exit(*_):
@@ -1021,6 +1029,24 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         send_anchor(frame)
         schedule_layout_recovery()
         return True
+    def recover_expired_motion():
+        nonlocal pending_move,drag,settle,layout_ready,pin_verified,regions,focus_regions
+        nonlocal retained_orb,motion_recovering,mic_recovery_pending
+        # A refusal or clamp by the WM does not keep the old pointer gesture
+        # or requested global position alive. Until the fresh placement is
+        # checked, only the exact previously witnessed local orb may remain.
+        retained_orb=(layout_ready and not position.waiting and
+                      local_page(view.get_uri(),server.origin) and exact_same_pin(position.frame))
+        pending_move=None;drag=None;settle=False
+        retire_action_slots();mic_recovery_pending=False
+        layout_ready=False;focus_regions=();regions=regions[:1] if retained_orb else ()
+        if not retained_orb:pin_verified=False
+        if not (set_shape(regions,verified_scale) if retained_orb else set_shape()):return
+        motion_recovering=True
+        if position.revalidate():
+            send_anchor(position.frame)
+            schedule_layout_recovery()
+
     def schedule_motion_check():
         nonlocal motion_poll,motion_deadline
         if motion_poll:return
@@ -1029,15 +1055,16 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             nonlocal motion_poll
             advance_motion()
             if pending_move is not None and time.monotonic()<motion_deadline:return True
-            if pending_move is not None:retire_action_slots()
-            # Unknown WM completion never permits an opposite CSS correction.
-            # A later configure/new own drag may observe the actual position.
-            motion_poll=0;return False
+            motion_poll=0
+            if pending_move is not None:recover_expired_motion()
+            return False
         motion_poll=GLib.timeout_add(20,poll)
     def advance_motion():
         nonlocal pending_move,settle,advancing,mic_recovery_pending
         if (failure or advancing or not revealed or orb_box is None or position.frame is None or
                 not (pending_move is not None or settle or (drag is not None and drag[3]))):return
+        if pending_move is not None and motion_poll and time.monotonic()>=motion_deadline:
+            return # only the bounded motion poll retires this expired transaction
         advancing=True
         try:
             origin=actual_origin()
@@ -1087,7 +1114,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 view.run_javascript('window.__kwNativeReport?.()',None,None,None)
         finally:advancing=False
     def layout(manager,result):
-        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,pin_verified,drag,settle,pending_move,retained_orb,verified_scale,layout_probe_attempts,mic_area,first_key_area,first_stop_area,first_pending,mic_recovery_pending
+        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,pin_verified,drag,settle,pending_move,retained_orb,verified_scale,layout_probe_attempts,mic_area,first_key_area,first_stop_area,first_pending,mic_recovery_pending,motion_recovering
         if failure or not xid or not local_page(view.get_uri(),server.origin):return
         message=result.get_js_value().to_string()
         layout_frames=min(999,layout_frames+1)
@@ -1148,7 +1175,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 # Ordinary idle card/animation layout reports need no
                 # additional round-trip to the X server. Geometry may be
                 # reconciled only during an actual placement or size change.
-                moving=was_waiting or settle or pending_move is not None or (drag is not None and drag[3])
+                moving=motion_recovering or was_waiting or settle or pending_move is not None or (drag is not None and drag[3])
                 origin=(actual_origin() if moving or allocation!=(expected.width,expected.height)
                         else (expected.x,expected.y))
                 if allocation!=(expected.width,expected.height):
@@ -1167,12 +1194,24 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                     if revised is not None:apply_frame(revised)
                     return
                 pin_verified=_pin_matches(box,expected)
+                if motion_recovering and (origin is None or not pin_verified
+                        or type(current_scale()) is not int or not 1<=current_scale()<=4):
+                    retire_action_slots()
+                    pin_verified=False;layout_ready=False;regions=focus_regions=()
+                    drag=None;settle=False
+                    if not set_shape():return
+                    schedule_layout_recovery();return
                 if not pin_verified:
                     # Keep the complete real hit rectangle usable, but no
                     # drag can interpret a nonmatching visual as a known pin.
                     retire_action_slots()
                     drag=None;settle=False
-                elif origin is not None:position.frame=_observed_frame(origin,box,expected)
+                elif origin is not None:
+                    position.frame=_observed_frame(origin,box,expected)
+                    if motion_recovering:
+                        # New actual origin, not GTK's stale last move request.
+                        desired_center=(position.frame.center_x,position.frame.center_y)
+                        motion_recovering=False
         startup_stage='layout_current' if pin_verified else 'pin_mismatch'
         regions=data[2];focus_regions=tuple(regions[i] for i in focus)
         if pin_verified:
@@ -1292,8 +1331,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             if not slot and first_stop_area and hits(x,y,(first_stop_area,)):slot=first_stop_area;kind="stop"
             if slot:
                 event=native_first_pointer_event(Gtk,Gdk,gesture,view,pressed=True)
-                if event is not None:
-                    first_pending=(kind,event.get_source_device(),event.get_window(),event.get_time(),position.number,slot,window.get_position())
+                origin=actual_origin()
+                if event is not None and origin is not None:
+                    first_pending=(kind,event.get_source_device(),event.get_window(),event.get_time(),position.number,slot,origin)
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                 return
         # A click on the pet outside its keyboard shortcut dismisses the
@@ -1317,7 +1357,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         event=native_first_pointer_event(Gtk,Gdk,gesture,view,pressed=False)
         actual=first_key_area if kind=="text" else first_stop_area
         if not native_first_release_matches(p,event,placement=position.number,slot=actual,
-                position=window.get_position(),x=x,y=y):return
+                position=actual_origin(),x=x,y=y):return
         if kind=="text":open_native_keyboard(event.get_time())
         else:open_native_stop_menu(event)
     presses.connect('pressed',on_press)
