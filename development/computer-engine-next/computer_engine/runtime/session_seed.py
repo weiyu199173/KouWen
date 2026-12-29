@@ -551,18 +551,42 @@ class SessionSeed:
         if self._action is None or self._action.cmd_id!=cmd_id or self._ack is not None:
             return
         if (recorded is True and type(reply) is dict and reply.get("cmd_id")==cmd_id
-                and reply.get("ok") is True and finite(reply.get("at"))):
+                and type(reply.get("ok")) is bool and finite(reply.get("at"))):
+            ok=reply["ok"];failure=self.action_ledger.pointer_failure_for(cmd_id) if not ok else None
+            if not ok and failure is None:return
             if self._c3_goal is not None and self._c3_goal.selection is not None:
                 if not self.c3_pointer_profile():return
                 from .chained_trial import C3_POINTER_VERBS,c3_pointer_receipt_matches
-                if (self._action.verb in C3_POINTER_VERBS
+                if (ok and self._action.verb in C3_POINTER_VERBS
                         and not c3_pointer_receipt_matches(self._c2_action_cmd,reply)):
                     self._c2_count("native","c3PointerReceiptRejected")
                     return
             from .verified_readback import COMMAND_CLOCK_FIELD
-            self._ack={"cmd_id":cmd_id,"ok":True,"at":reply["at"]}
+            self._ack={"cmd_id":cmd_id,"ok":ok,"at":reply["at"]}
+            if failure is not None:self._ack["observed"]={"kouwen_c3_pointer_failure":failure.wire()}
             if COMMAND_CLOCK_FIELD in reply:self._ack[COMMAND_CLOCK_FIELD]=dict(reply[COMMAND_CLOCK_FIELD])
             self._ack_t=self._owner.clock.now()
+
+    def known_settled_pointer_failure(self,cmd,frame=None,cmd_id=None):
+        """Only the exact original native false ACK with positive checked
+        release. This permits observation, never marks the input successful.
+        Actual new retained frame is still required before another action.
+        """
+        from .c3_pointer_failure import C3_POINTER_FAILURE_CAPABILITY,parse_failure
+        from .verified_readback import command_clock
+        from .c2_quiescence import held_issue
+        try:
+            a=self._action;ack=self._ack;o=self._owner
+            if (not self.c3_pointer_profile() or C3_POINTER_FAILURE_CAPABILITY not in o.capabilities
+                    or not self._task_current() or a is None or ack is None or ack.get("ok") is not False
+                    or self.scoped_action_key(cmd)!=self._c2_action_key or a.verb!=cmd.verb
+                    or frame is not None and frame is not a.frame or cmd_id is not None and cmd_id!=a.cmd_id
+                    or ack.get("cmd_id")!=a.cmd_id or self.action_ledger.ready):return False
+            failure=self.action_ledger.pointer_failure_for(a.cmd_id)
+            valid,clock=command_clock(ack,a.identity,required=True)
+            return (failure is not None and parse_failure(ack)==failure and failure.matches(cmd)
+                    and valid and clock is not None and held_issue(o,after_ns=clock.mono_ns) is None)
+        except Exception:return False
 
     def _identity(self, f):
         from .verified_readback import matches_frame, retained
@@ -788,7 +812,9 @@ class SessionSeed:
         a=self._action;ack=self._ack
         if a is None or ack is None or not native_clock_required(self._owner):return False
         valid,stamp=command_clock(ack,a.identity,required=True)
-        if not valid or stamp is None or ack.get("ok") is not True:return False
+        if not valid or stamp is None:return False
+        if ack.get("ok") is not True and not self.known_settled_pointer_failure(self._c2_action_cmd,a.frame,a.cmd_id):
+            return False
         event=self._owner._frame_meta_changed
         while self._task_current() and time.monotonic_ns()<goal.deadline_ns:
             event.clear()
@@ -816,14 +842,21 @@ class SessionSeed:
             return (b is self.binding and c==a.cmd_id and self._action is a and self._ack is ack and self._task_current()
                     and self._identity(f)==i and 0<=self.lease._now()-i.captured_ns<=self.lease._age
                     and held_issue(self._owner,after_ns=stamp.mono_ns) is None)
+        failure=self.action_ledger.pointer_failure_for(a.cmd_id) if ack.get("ok") is False else None
+        if ack.get("ok") is False and not self.known_settled_pointer_failure(self._c2_action_cmd,a.frame,a.cmd_id):return False
         proof=SettledFrameReadback.observe(self.binding,ring=self._owner.ring,command_id=a.cmd_id,native_reply=ack,
-            source_identity=a.identity,frame=frame,identity=identity,current=current)
+            source_identity=a.identity,frame=frame,identity=identity,current=current,pointer_failure=failure)
         if proof is None or not self._task_current() or not self.action_ledger.observed_settled(proof):return False
         self._proof=proof;self._verify_frame=frame
         from .native_frame_factory import native_factory
         factory=native_factory(self._owner)
         self._c2_candidate_focus=factory.focus_for(frame) if factory is not None else None
-        self._c3_finish_focus(frame)
+        if ack.get("ok") is True:self._c3_finish_focus(frame)
+        else:
+            # A failed click may have moved the pointer or pressed partway;
+            # do not arm a new keyboard field from that gesture.
+            self._c2_focus=None
+            if hasattr(self,"_c3_document_focus"):self._c3_document_focus=None
         self._effect_pin=None;self._c2_candidate_focus=None
         return True
 

@@ -37,7 +37,7 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
                     from freefall.commands import LineParser
                     for row in m["data"]["results"]:
                         wire=next((c for c in self.commands if c["cmd_id"]==row["cmd_id"]),None)
-                        if wire and not self.omit_pointer_receipt:
+                        if wire and row.get("ok") is True and not self.omit_pointer_receipt:
                             p=LineParser(width=320,height=180,space="pixels")
                             parts=p.feed(wire["line"]+"\n")
                             if parts and parts[0].verb in C3_POINTER_VERBS:

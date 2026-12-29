@@ -122,7 +122,7 @@ def _released_settled(slot):
         return False
     for a in l.actions:
         c=a.native_clock
-        if (a.native_ok is not True or a.cancelled or a.conflict or not finite_time(a.native_at)
+        if (not l.settled_native_result(a) or a.cancelled or a.conflict or not finite_time(a.native_at)
                 or c is None or a.source.epoch!=s.binding.frame_identity.epoch
                 or a.source.mapping!=s.binding.frame_identity.mapping
                 or not command_clock({COMMAND_CLOCK_FIELD:dict(clock_ref=c.clock_ref,mono_ns=c.mono_ns)},

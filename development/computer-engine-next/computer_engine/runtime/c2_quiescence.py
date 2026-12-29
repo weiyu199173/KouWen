@@ -45,7 +45,7 @@ def ledger_issue(seed):
         latest=0
         for a in actions:
             stamp=a.native_clock
-            if a.native_ok is not True or not finite_time(a.native_at) or a.conflict or a.cancelled:
+            if not ledger.settled_native_result(a) or not finite_time(a.native_at) or a.conflict or a.cancelled:
                 return "c2QuietAckUnsettled"
             if (stamp is None or a.source.epoch!=b.frame_identity.epoch or a.source.mapping!=b.frame_identity.mapping
                     or not command_clock({COMMAND_CLOCK_FIELD:{"clock_ref":stamp.clock_ref,"mono_ns":stamp.mono_ns}},

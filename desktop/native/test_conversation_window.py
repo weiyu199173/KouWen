@@ -34,6 +34,13 @@ class ConversationWindowTests(unittest.TestCase):
         self.assertIsNone(validated_conversation_view(json.dumps(good)[:-1]+',"scope":"bad"}'))
         self.assertIsNone(validated_conversation_view("x"*196609))
 
+    def test_c3_exact_whole_goal_feedback_read_only(self):
+        exact={**c(),"reply":"结果：96"}
+        self.assertEqual(validated_conversation_view(json.dumps(data(exact))),data(exact))
+        for bad in ({**exact,"status":"computer_unknown"},{**exact,"reply":"a\nb"},
+                    {**exact,"reply":"x"*513},{**d(),"reply":"fake"}):
+            self.assertIsNone(validated_conversation_view(json.dumps(data(bad))))
+
     def test_real_gtk_window_lifecycle_theme_rows_and_live_scope(self):
         try:
             import gi

@@ -307,3 +307,14 @@ test("C3 goal pause stays in task detail and never claims completion",()=>{
  const h=harness();h.feed(snapshot([record(8,"computer_goal_paused","C")]));
  const v=h.view();assert.equal(v.visible.length,0);assert.equal(v.records[0].status,"first-computer_goal_paused");
 });
+
+test('C3 whole-goal feedback is detail only; nonverified state never supplies a result',()=>{
+ const scope=id(999),c={...record(7,'computer_verified','C'),goalFeedback:'结果：96',elapsedMs:2100};
+ const s={...snapshot([{...record(7,'computer_verified','C'),goalFeedback:c.goalFeedback}],scope),nativeConversation:{scope,records:[c]}};
+ const f=conversationFact(s);assert.equal(f.records[0].reply,'结果：96');
+ const h=harness();h.feed(s);assert.equal(h.view().visible.length,0);
+ assert.equal(h.view().records.find(r=>r.firstInput).firstDetail,'结果：96');
+ for(const wrong of [{...c,status:'computer_unknown'},{...c,goalFeedback:'bad\nline'},{...c,goalFeedback:''},{...c,route:'D'}]){
+   assert.equal(conversationFact({...s,nativeConversation:{scope,records:[wrong]}}),null);
+ }
+});

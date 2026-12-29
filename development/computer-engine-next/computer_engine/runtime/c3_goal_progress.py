@@ -235,7 +235,7 @@ def _observe(seed, frame):
             return None
         rows = ledger.actions
         count = ledger.input_count
-        if (not rows or any(a.cleanup or a.native_ok is not True or a.native_clock is None or ledger.settled_identity(a) is None
+        if (not rows or any(a.cleanup or not ledger.settled_native_result(a) or a.native_clock is None or ledger.settled_identity(a) is None
                             or a.cancelled or a.conflict for a in rows)
                 or rows[-1].cmd_id != proof.command_id or ledger.settled_identity(rows[-1]) != proof.identity
                 or rows[-1].source != proof.source_identity or rows[-1].native_clock != proof.ack_clock

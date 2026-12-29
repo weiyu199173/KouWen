@@ -337,6 +337,41 @@ EDITS += [('freefall/safety/gate.py',
   'editor)), None)\n'
   '                term = next')]
 
+# Selected C3 typed checked failure is observation-only, not native success.
+EDITS += [('freefall/server/dispatch.py',
+  '        if not isinstance(reply, dict) or reply.get("ok") is not True:\n'
+  '            error = reply.get("error") if isinstance(reply, dict) else None\n'
+  '            return ExecResult(cmd, error=error or "refused by the app")',
+  '        if not isinstance(reply, dict) or reply.get("ok") is not True:\n'
+  '            if callable(getattr(seed,"known_settled_pointer_failure",None)) and seed.known_settled_pointer_failure(cmd,frame,item["cmd_id"]):\n'
+  '                from computer_engine.runtime.c3_pointer_failure import SETTLED_POINTER_FAILURE\n'
+  '                return ExecResult(cmd,error=SETTLED_POINTER_FAILURE) # remains actual failure, never fake '
+  'success\n'
+  '            error = reply.get("error") if isinstance(reply, dict) else None\n'
+  '            return ExecResult(cmd, error=error or "refused by the app")'),
+ ('freefall/server/dispatch.py',
+  '        if error or timing.extra.get("verdict") == "deny":\n            self._done_summary = None',
+  '        if error:\n'
+  '            seed=getattr(self,"_kouwen_session_seed",None)\n'
+  '            if callable(getattr(seed,"known_settled_pointer_failure",None)) and seed.known_settled_pointer_failure(cmd,frame,s.cmd_id):\n'
+  '                from computer_engine.runtime.c3_pointer_failure import SETTLED_POINTER_FAILURE\n'
+  '                if error==SETTLED_POINTER_FAILURE:\n'
+  '                    self._done_summary=None\n'
+  '                    self.feedback.append("The previous native gesture returned a checked failure with '
+  'input released. Observe the actual current scene and choose a different safe next step; do not replay '
+  'blindly.")\n'
+  '                    return\n'
+  '        if error or timing.extra.get("verdict") == "deny":\n'
+  '            self._done_summary = None'),
+ ('freefall/brain/loop.py',
+  '    def _stop_on_refused(self, cmd: Command, why: str) -> None:\n        # A release counts too:',
+  '    def _stop_on_refused(self, cmd: Command, why: str) -> None:\n'
+  '        seed=getattr(self,"_kouwen_session_seed",None)\n'
+  '        if callable(getattr(seed,"known_settled_pointer_failure",None)) and seed.known_settled_pointer_failure(cmd):\n'
+  '            return  # exact positive native release; next selected C3 turn must read actual frame first\n'
+  '        # A release counts too:')]
+
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name
