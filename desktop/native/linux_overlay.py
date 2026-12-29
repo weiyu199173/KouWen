@@ -681,6 +681,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     view.connect('run-file-chooser',lambda v,r:(r.cancel(),True)[1])
     context.connect('download-started',lambda ctx,d:d.cancel())
     core=getattr(server,"core",None)
+    from pathlib import Path
+    from desktop.assistant import quick_appearance as quick
+    appearance_path=getattr(server,"_quick_appearance_path",None)
+    if appearance_path is None:
+        assistant_path=getattr(getattr(core,"assistant",None),"path",None)
+        if isinstance(assistant_path,Path):appearance_path=assistant_path.parent/"quick-appearance.json"
+    quick_preferences=quick.read(appearance_path) or dict(quick.DEFAULT)
     mute_voice=bind_voice_lifecycle(core,window,view,Web.LoadEvent.STARTED)
     selected=getattr(core,"native_interaction_actions",None)
     interaction_actions=selected(native_async=True) if callable(selected) else None
@@ -1023,6 +1030,11 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             Web.UserStyleLevel.USER,['http://127.0.0.1/*'],None))
     mgr.add_script(Web.UserScript.new(scoped_script(server.origin,native_mic=native_mic is not None,native_first=first_actions is not None),Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserScriptInjectionTime.END,['http://127.0.0.1/*'],None))
+    quick_script=("if(window===window.top && location.origin==="+json.dumps(server.origin)+
+        " && location.pathname==='/' && !location.search){const apply=()=>window.XukongPet?.applyQuickAppearance?.("+
+        json.dumps(quick_preferences,separators=(',',':'))+");window.addEventListener('xukong-pet-ready',apply,{once:true});apply();}")
+    mgr.add_script(Web.UserScript.new(quick_script,Web.UserContentInjectedFrames.TOP_FRAME,
+        Web.UserScriptInjectionTime.END,['http://127.0.0.1/*'],None))
     # A mapped transparent utility window must not take the user's keyboard.
     # Mutter/XWayland may also decline implicit focus on a normal click. Use
     # an actual local GTK primary-button event with its WM user timestamp;
@@ -1105,14 +1117,18 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         row.pack_start(entry,True,True,0);row.pack_end(send,False,False,0);box.pack_start(row,True,True,0)
         # Provider is scoped to these own widgets, not the user's GTK theme.
         editor_css=Gtk.CssProvider()
-        editor_css.load_from_data(b'''
+        editor_material=b'''
           #kw-native-editor { background-color: #fdfbf9; border-radius: 18px; }
           #kw-native-input-line { background-color:#fdfbf9; border:1px solid #d5ccd1; border-radius:18px; padding:0 5px 0 0; min-height:34px; }
           #kw-native-text { background:transparent; color:#29262b; font-size:14px; border:0; outline:none; box-shadow:none; padding:0 13px; min-height:32px; }
           #kw-native-text:focus { border:0; box-shadow:none; outline:none; }
           #kw-native-send { background:transparent; color:#906e35; font-size:18px; border:0; box-shadow:none; padding:0; margin:0; border-radius:50%; min-width:26px; min-height:26px; }
           #kw-native-send:disabled { color:#706d71; }
-        ''')
+        '''
+        if quick_preferences["panel"]=="dark":
+            for light,dark in ((b"#fdfbf9",b"#22252d"),(b"#29262b",b"#f4f3f7"),(b"#d5ccd1",b"#555b68"),(b"#906e35",b"#b8d6ff"),(b"#706d71",b"#cacbd2")):
+                editor_material=editor_material.replace(light,dark)
+        editor_css.load_from_data(editor_material)
         for widget in (d,row,entry,send):
             widget.get_style_context().add_provider(editor_css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         def update_send(*_):send.set_sensitive(bool(entry.get_text().strip()))
@@ -1170,12 +1186,34 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             menu.show_all();menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
     def context_menu(_view,_menu,event,_hit,qa_menu=False):
         menu=Gtk.Menu()
-        # The final Horizon pet is not a second task/settings workbench.
-        # Only a real bound companion can display the official workbench action.
-        if getattr(server.core,"_canonical_workbench",False) is True:
-            item=Gtk.MenuItem(label="打开 DSH 工作台（含外观设置）")
+        # Local visual preferences: only this own native pet's explicit
+        # right-click menu writes the private cosmetic file; all changes are
+        # display-only and cannot mint a task or permission.
+        def choose(key,value):
+            if not local_page(view.get_uri(),server.origin):return
+            new={**quick_preferences,key:value}
+            if not quick.write(appearance_path,new):
+                native_first_notice("外观设置未能保存；当前偏好保留。");return
+            quick_preferences.update(new)
+            show_local_view('window.XukongPet?.applyQuickAppearance?.('+json.dumps(quick_preferences,separators=(',',':'))+')')
+        def group(parent,label,key,options):
+            head=Gtk.MenuItem(label=label);sub=Gtk.Menu()
+            for caption,value in options:
+                item=Gtk.MenuItem(label=("✓ " if quick_preferences[key]==value else "")+caption)
+                item.connect('activate',lambda *_args,k=key,v=value:choose(k,v));sub.append(item)
+            head.set_submenu(sub);parent.append(head)
+        look=Gtk.MenuItem(label="外观设置");settings=Gtk.Menu()
+        colors=Gtk.MenuItem(label="配色");color_menu=Gtk.Menu()
+        group(color_menu,"浮球主体","orb",(("熔金视界","black"),("冰蓝脉冲","white"),("银蓝时痕","silver")))
+        group(color_menu,"气泡 / 输入底色","panel",(("浅色","light"),("深色","dark")))
+        colors.set_submenu(color_menu);settings.append(colors)
+        group(settings,"主体大小","size",(("跟随 DSH",None),("小",80),("默认",100),("大",120)))
+        group(settings,"动画速度","rate",(("跟随 DSH",None),("慢",75),("正常",100),("快",125)))
+        if getattr(core,"_canonical_workbench",False) is True:
+            item=Gtk.MenuItem(label="在 DSH 中高级设置")
             item.connect('activate',lambda *_:show_local_view('window.XukongPet?.openSettings?.()'))
-            menu.append(item)
+            settings.append(item)
+        look.set_submenu(settings);menu.append(look)
         if risk_qa is not None and qa_menu:
             title,enabled=risk_qa.menu_state(server,window,view)
             item=Gtk.MenuItem(label=title);item.set_sensitive(enabled)

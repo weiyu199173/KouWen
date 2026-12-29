@@ -60,3 +60,57 @@ test('Host asset allowlist actually serves every script and style the page links
  assert.ok(linked.includes('horizon.js'));
  for(const name of linked)assert.ok(host.includes(`"/${name}": ("${name}"`),`Host ASSETS 缺少 ${name}`);
 });
+
+
+test('ice-blue white hole keeps pearl interior, blue disc, bright highlights and original alpha',()=>{
+ const {Rig,render}=require('../web/horizon.js').KWLight;
+ const pose=new Rig('idle').step(.2),w=96,h=77,base=render(w,h,pose),white=render(w,h,pose,undefined,'white');
+ let visible=0,blue=0,highlights=0,nearWhite=0,brightBase=0;
+ for(let i=0;i<base.length;i+=4){
+   assert.equal(white[i+3],base[i+3]);
+   if(base[i+3]){
+     visible++;
+     if(white[i+2]-white[i]>35)blue++;
+     if(base[i]+base[i+1]+base[i+2]>675){
+       brightBase++;if(white[i]+white[i+1]+white[i+2]>655)highlights++;
+     }
+     if(white[i]>220&&white[i+1]>230&&white[i+2]>240)nearWhite++;
+   }else for(let k=0;k<3;k++)assert.equal(white[i+k],0);
+ }
+ const center=(Math.floor(h/2)*w+Math.floor(w/2))*4;
+ assert.ok(white[center]>220&&white[center+1]>230&&white[center+2]>240);
+ assert.ok(visible>500&&blue>100&&nearWhite>50&&brightBase>0&&highlights/brightBase>.9);
+});
+
+
+test('silver-blue comparison preserves geometry and alpha, with lower optical chroma than ice blue',()=>{
+ const {Rig,render}=require('../web/horizon.js').KWLight;
+ const pose=new Rig('idle').step(.2),ice=render(96,77,pose,undefined,'white'),silver=render(96,77,pose,undefined,'silver');
+ let icy=0,soft=0,n=0;
+ for(let i=0;i<ice.length;i+=4){
+   assert.equal(silver[i+3],ice[i+3]);
+   if(!ice[i+3])continue;
+   n++;icy+=Math.max(ice[i],ice[i+1],ice[i+2])-Math.min(ice[i],ice[i+1],ice[i+2]);
+   soft+=Math.max(silver[i],silver[i+1],silver[i+2])-Math.min(silver[i],silver[i+1],silver[i+2]);
+ }
+ assert.ok(n>500&&soft<icy*.72);
+});
+
+test('edge-on cool palettes retain a legible projected disc on light backgrounds without adding alpha',()=>{
+ const {Rig,render}=require('../web/horizon.js').KWLight;
+ const w=160,h=128,p={...new Rig('idle').step(.2),inc:0,roll:0,y:0};
+ const black=render(w,h,p),white=render(w,h,p,undefined,'white'),silver=render(w,h,p,undefined,'silver');
+ function projectedContrast(a){
+  let total=0,n=0;
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+   const dx=Math.abs(i+.5-w*.5),dy=Math.abs(j+.5-h*.5);
+   if(dx<25||dx>68||dy>2)continue;
+   const k=(j*w+i)*4,alpha=a[k+3]/255;
+   total+=alpha*(255-(.2126*a[k]+.7152*a[k+1]+.0722*a[k+2]));n++;
+  }
+  return total/n;
+ }
+ for(let i=3;i<black.length;i+=4){assert.equal(white[i],black[i]);assert.equal(silver[i],black[i]);}
+ assert.ok(projectedContrast(white)>80);
+ assert.ok(projectedContrast(silver)>72);
+});

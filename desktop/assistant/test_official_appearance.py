@@ -7,7 +7,7 @@ from desktop.assistant.official_desktop_link import OfficialDesktopLink
 from desktop.qa import native_official_companion_text as native
 from desktop.assistant.official_appearance import read_official_appearance,appearance_value
 
-VALUE=dict(translucency=85,intensity=100,reduce=False,follow=True)
+VALUE=dict(translucency=85,intensity=100,reduce=False,follow=True,size=100,flow=100,range=100,rate=100)
 ROOT=Path(__file__).resolve().parents[2]
 
 class OfficialAppearanceTest(unittest.TestCase):
@@ -15,6 +15,13 @@ class OfficialAppearanceTest(unittest.TestCase):
         script="import {publishAppearance} from './packages/dsh-appearance-settings/appearance-file.mjs';console.log(publishAppearance(process.argv[1],JSON.parse(process.argv[2])));"
         return subprocess.run(["node","--input-type=module","-e",script,str(root),json.dumps(value)],
                               cwd=ROOT,check=True,capture_output=True,text=True,timeout=5).stdout.strip()=="true"
+
+    def test_four_field_backward_compatibility_and_optional_ranges(self):
+        old={k:VALUE[k] for k in ("translucency","intensity","reduce","follow")}
+        self.assertEqual(appearance_value(old),old)
+        self.assertEqual(appearance_value(VALUE),VALUE)
+        self.assertIsNone(appearance_value({**VALUE,"size":136}))
+        self.assertIsNone(appearance_value({**VALUE,"rate":True}))
 
     def test_real_node_atomic_publish_and_real_python_read(self):
         with tempfile.TemporaryDirectory() as t:
@@ -57,7 +64,7 @@ class OfficialAppearanceTest(unittest.TestCase):
         # No official application, model or device: exact original Host and
         # link with a synthetic inert process; actual publisher/reader files.
         with tempfile.TemporaryDirectory() as t:
-            root=Path(t);data=root/"data";data.mkdir()
+            root=Path(t);data=root/"data";data.mkdir(mode=0o700)
             pair=root/"pair";pair.mkdir(mode=0o700)
             link=OfficialDesktopLink(pair,"a"*64,object())
             host=native.CompanionHost(Assistant(root/"profile.sqlite3"),dsh=link,dsh_text_only=True,
@@ -85,7 +92,7 @@ class OfficialAppearanceTest(unittest.TestCase):
 
     def test_unpaired_or_fixture_never_reads_cache_and_shutdown_during_read_withholds(self):
         with tempfile.TemporaryDirectory() as t:
-            root=Path(t);data=root/"data";data.mkdir()
+            root=Path(t);data=root/"data";data.mkdir(mode=0o700)
             self.assertTrue(self.publish(data,VALUE))
             for fixture,enabled in ((True,True),(False,False)):
                 with self.subTest(fixture=fixture,enabled=enabled):
@@ -120,7 +127,7 @@ class OfficialAppearanceTest(unittest.TestCase):
         # Same actual link/Host instance; only the simulated model answer and
         # canonical launcher are replaced. The real one-shot reserve remains.
         with tempfile.TemporaryDirectory() as t:
-            root=Path(t);data=root/"data";data.mkdir()
+            root=Path(t);data=root/"data";data.mkdir(mode=0o700)
             pair=root/"pair";pair.mkdir(mode=0o700)
             link=OfficialDesktopLink(pair,"d"*64,object())
             host=native.CompanionHost(Assistant(root/"profile.sqlite3"),dsh=link,dsh_text_only=True,

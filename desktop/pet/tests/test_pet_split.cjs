@@ -2015,3 +2015,20 @@ test('final Horizon ordinary standby uses actual motion and the two Stage 9 shor
   assert.equal($('panel').hidden,true);
   assert.equal(f.commands.length,0);
 });
+
+
+test('final VIS quick cosmetics are independent, follow official size/rate until explicit local override, never send commands',async()=>{
+  const {createOrbMotionProjection}=await import('../web/orb-motion-contract.mjs');
+  const f=fixture({horizon:true,motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
+  f.observe({phase:'idle',officialAppearance:{translucency:85,intensity:100,reduce:false,follow:true,size:115,flow:100,range:100,rate:90}});
+  assert.equal(d.appearanceSize,'115');assert.equal(d.appearanceRate,'90');
+  assert.equal(f.api.applyQuickAppearance({panel:'dark',orb:'white',size:120,rate:75}),true);
+  assert.equal(d.kwPanelTheme,'dark');assert.equal(d.kwOrbPalette,'white');
+  assert.equal(d.appearanceSize,'120');assert.equal(d.appearanceRate,'75');
+  f.observe({phase:'idle',officialAppearance:{translucency:85,intensity:100,reduce:false,follow:true,size:110,flow:100,range:100,rate:100}});
+  assert.equal(d.appearanceSize,'120');assert.equal(d.appearanceRate,'75');
+  assert.equal(f.api.applyQuickAppearance({panel:'light',orb:'black',size:null,rate:null}),true);
+  assert.equal(d.appearanceSize,'110');assert.equal(d.appearanceRate,'100');
+  assert.equal(f.api.applyQuickAppearance({panel:'light',orb:'black',size:500,rate:null}),false);
+  assert.equal(f.commands.length,0);
+});

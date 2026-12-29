@@ -363,3 +363,41 @@ body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
 .pet-brief[data-readable-result=true][data-fixed=true] .pet-brief-summary{
  display:block;white-space:pre-wrap;-webkit-line-clamp:unset;overflow:visible;
 }
+
+/* User-confirmed readability modes, not desktop sampling. The native carrier
+   and optical canvas remain transparent; only bubble and input surfaces
+   become opaque, with independent light/dark ink. */
+body[data-renderer=horizon][data-kw-panel-theme=light]{
+ --kw-readable-fill:#f8f7f5;--kw-readable-ink:#29262b;
+ --kw-readable-muted:#57545a;--kw-readable-edge:#cdc9ce;--kw-readable-accent:#75531d;
+}
+body[data-renderer=horizon][data-kw-panel-theme=dark]{
+ --kw-readable-fill:#22252d;--kw-readable-ink:#f4f3f7;
+ --kw-readable-muted:#cacbd2;--kw-readable-edge:#555b68;--kw-readable-accent:#b8d6ff;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#task-briefs .pet-brief,#voice-card,#panel[data-pet-view=keyboard] #composer .input-line){
+ background:var(--kw-readable-fill)!important;color:var(--kw-readable-ink)!important;
+ border:1px solid var(--kw-readable-edge)!important;box-shadow:0 2px 8px #15182133!important;
+ -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#task-briefs .pet-brief-title,#task-briefs .pet-brief-summary,#voice-card-text,#panel[data-pet-view=keyboard] #message){
+ color:var(--kw-readable-ink)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] #panel[data-pet-view=keyboard] #message{
+ background:transparent!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] #panel[data-pet-view=keyboard] #message::placeholder{
+ color:var(--kw-readable-muted)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] :is(#task-briefs .pet-brief-x,#panel[data-pet-view=keyboard] #send){
+ color:var(--kw-readable-accent)!important;
+}
+body[data-renderer=horizon][data-kw-panel-theme] #panel[data-pet-view=keyboard] #send:disabled{
+ color:var(--kw-readable-muted)!important;
+}
+@media(forced-colors:active){
+ body[data-renderer=horizon][data-kw-panel-theme]{
+  --kw-readable-fill:Canvas;--kw-readable-ink:CanvasText;
+  --kw-readable-muted:GrayText;--kw-readable-edge:CanvasText;--kw-readable-accent:CanvasText;
+ }
+}

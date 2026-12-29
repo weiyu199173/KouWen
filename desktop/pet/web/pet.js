@@ -2003,6 +2003,18 @@
   const systemTransparency=matchMedia('(prefers-reduced-transparency: reduce)');
   let oldScroll=0;
   let preferences={...defaults},officialAppearanceActive=false;
+  let officialExtras={size:100,flow:100,range:100,rate:100};
+  // Native right-click choices are cosmetic only. A null size/rate follows
+  // the official accepted appearance value; a local choice overrides it.
+  let quickAppearance={panel:'light',orb:'black',size:null,rate:null};
+  function applyQuickAppearance(value){
+    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==4||
+       !['light','dark'].includes(value.panel)||!['black','white','silver'].includes(value.orb)||
+       !(value.size===null||Number.isSafeInteger(value.size)&&value.size>=65&&value.size<=135)||
+       !(value.rate===null||Number.isSafeInteger(value.rate)&&value.rate>=50&&value.rate<=150))return false;
+    quickAppearance={panel:value.panel,orb:value.orb,size:value.size,rate:value.rate};
+    applyAppearance();return true;
+  }
   const numberIn=(x,lo,hi,f)=>Number.isSafeInteger(x)&&x>=lo&&x<=hi?x:f;
   try {
     const s=JSON.parse(sessionStorage.getItem(prefKey));
@@ -2015,16 +2027,17 @@
   function syncOfficialAppearance(value) {
     // Only visual values received from the paired Host's exact local cache.
     // No permission, capture, task or control state is affected.
-    const keys=['translucency','intensity','reduce','follow'];
-    const valid=value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===4&&
+    const keys=['translucency','intensity','reduce','follow'],optional={size:[65,135],flow:[0,350],range:[0,180],rate:[50,150]};
+    const valid=value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).every(k=>keys.includes(k)||Object.hasOwn(optional,k))&&
       keys.every(k=>Object.hasOwn(value,k))&&Number.isSafeInteger(value.translucency)&&value.translucency>=0&&value.translucency<=100&&
       Number.isSafeInteger(value.intensity)&&value.intensity>=35&&value.intensity<=145&&
-      typeof value.reduce==='boolean'&&typeof value.follow==='boolean';
+      typeof value.reduce==='boolean'&&typeof value.follow==='boolean'&&
+      Object.entries(optional).every(([k,[lo,hi]])=>!Object.hasOwn(value,k)||Number.isSafeInteger(value[k])&&value[k]>=lo&&value[k]<=hi);
     const hadOfficial=officialAppearanceActive;
     officialAppearanceActive=Boolean(valid);
     if(valid){
-      const changed=keys.some(k=>preferences[k]!==value[k]);
-      if(changed)preferences=Object.fromEntries(keys.map(k=>[k,value[k]]));
+      const changed=keys.some(k=>preferences[k]!==value[k])||Object.keys(optional).some(k=>officialExtras[k] !== (value[k]??100));
+      if(changed){preferences=Object.fromEntries(keys.map(k=>[k,value[k]]));officialExtras=Object.fromEntries(Object.keys(optional).map(k=>[k,value[k]??100]));}
       if(changed||!hadOfficial){applyAppearance();put('appearance-status','外观偏好由官方叩问设置管理。');}
     }else if(hadOfficial){applyAppearance();put('appearance-status','官方外观未同步，保留当前外观。');}
   }
@@ -2033,6 +2046,15 @@
     for(const [key,value] of [['appearanceReduce',preferences.reduce],['appearanceFollow',preferences.follow],
                              ['appearanceIntensity',preferences.intensity]]){
       if(document.body.dataset[key]!==String(value))document.body.dataset[key]=String(value);
+    }
+    const size=quickAppearance.size??officialExtras.size,rate=quickAppearance.rate??officialExtras.rate;
+    if(finalVisual()){
+      const d=document.body.dataset,values={kwPanelTheme:quickAppearance.panel,kwOrbPalette:quickAppearance.orb,appearanceSize:size,appearanceRate:rate,appearanceFlow:officialExtras.flow,appearanceRange:officialExtras.range};
+      for(const [k,v] of Object.entries(values))if(d[k]!==String(v))d[k]=String(v);
+      const scale=size/100,sizeVars={'--kw-orb-w':178,'--kw-orb-h':142,'--kw-orb-canvas-w':176,'--kw-orb-canvas-h':139,'--kw-orb-compact-w':132,'--kw-orb-compact-h':109,'--kw-orb-compact-canvas-w':132,'--kw-orb-compact-canvas-h':104};
+      for(const [k,v] of Object.entries(sizeVars)){
+        const px=Math.round(v*scale)+'px';if(document.body.style.getPropertyValue(k)!==px)document.body.style.setProperty(k,px);
+      }
     }
     const alpha=String(.94-.87*preferences.translucency/100);
     if(document.body.style.getPropertyValue('--pearl-opacity')!==alpha)
@@ -2146,7 +2168,7 @@
     };
   }
   window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,refreshScopeBrief,
-    observeHost:hostObservation, forgetObservation,
+    observeHost:hostObservation, forgetObservation,applyQuickAppearance,
     open:()=>split?showMode('detail',false):panel(true),
     openTasks:()=>showMode('tasks'),openSettings:()=>showMode('settings'),
     close:()=>panel(false)});
