@@ -168,7 +168,7 @@ setInterval(tick,85);tick();</script></body>"""
 
 STEPS=("认识叩问","个性化","环境检测","安装与版本","连接认知","系统授权")
 STEP_LABELS=("欢迎","外观","环境","安装","API","授权")
-PINNED_DSH_VERSION="0.4.0-rc.1"
+from desktop.qa.native_official_companion_text import APPIMAGE_VERSION as PINNED_DSH_VERSION
 OFFICIAL_FEED="https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml"
 
 def step_allowed(step, *, environment_ok=False, install_confirmed=False, key="", permission=False):
