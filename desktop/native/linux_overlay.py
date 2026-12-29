@@ -1059,6 +1059,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         return False
     window.connect("focus-out-event",cancel_first_press)
     presses.connect("stopped",cancel_first_press)
+    active_editor=[None]
     def on_press(gesture,count,x,y):
         nonlocal first_pending
         first_pending=None
@@ -1072,6 +1073,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                     first_pending=(kind,event.get_source_device(),event.get_window(),event.get_time(),position.number,slot,window.get_position())
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
                 return
+        # A click on the pet outside its keyboard shortcut dismisses the
+        # non-modal input draft, then the regular pet interaction proceeds.
+        if active_editor[0] is not None:close_native_keyboard()
         # Only a genuine press on the explicit keyboard shortcut or a
         # visible full/compact panel requests focus. A collapsed orb,
         # transparent gaps and passive briefing bubbles never present us.
@@ -1091,10 +1095,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         actual=first_key_area if kind=="text" else first_stop_area
         if not native_first_release_matches(p,event,placement=position.number,slot=actual,
                 position=window.get_position(),x=x,y=y):return
-        if kind=="text":open_native_keyboard()
+        if kind=="text":open_native_keyboard(event.get_time())
         else:open_native_stop_menu(event)
     presses.connect('pressed',on_press)
     presses.connect('released',on_release)
+    view.connect("load-changed",lambda _v,event:close_native_keyboard() if event==Web.LoadEvent.STARTED else None)
+    window.connect("unmap",lambda *_:close_native_keyboard())
     def show_local_view(js):
         if local_page(view.get_uri(),server.origin):
             view.run_javascript(js,None,None,None)
@@ -1107,7 +1113,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         try:d.run()
         finally:d.destroy()
 
-    def open_native_keyboard():
+    def close_native_keyboard():
+        d=active_editor[0]
+        if d is not None:d.response(Gtk.ResponseType.CANCEL)
+
+    def open_native_keyboard(event_time=None):
+        if active_editor[0] is not None:
+            close_native_keyboard();return
         # This is reached only from an actual own-window GTK gesture (native
         # menu now, original keyboard shortcut can reuse this callback).
         # The original local renderer cannot mint the private text ticket.
@@ -1119,7 +1131,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         # The original Stage 9 keyboard is one 280x36 pearl-glass line.
         # Keep the same native trusted text ticket, GTK Entry and submit
         # gate; this is only compact presentation, not a WebKit grant.
-        d=Gtk.Dialog(title="叩问 · 键盘输入",transient_for=window,modal=True,destroy_with_parent=True)
+        d=Gtk.Dialog(title="叩问 · 键盘输入",transient_for=window,modal=False,destroy_with_parent=True)
+        active_editor[0]=d
         d.set_decorated(False);d.set_resizable(False);d.set_skip_taskbar_hint(True)
         d.set_name("kw-native-editor");d.set_opacity(1.0);d.set_default_size(280,36)
         round_native_surface(d,"compactInput")
@@ -1130,17 +1143,62 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         send=Gtk.Button(label="↑");send.set_name("kw-native-send");send.set_tooltip_text("发送 / Enter")
         send.set_valign(Gtk.Align.CENTER);send.get_accessible().set_name("发送");send.set_sensitive(False)
         row.pack_start(entry,True,True,0);row.pack_end(send,False,False,0);box.pack_start(row,True,True,0)
-        # Real keyboard uses the shared material; the trusted ticket,
-        # geometry, entry and submit handlers are unchanged.
-        def update_send(*_):send.set_sensitive(bool(entry.get_text().strip()))
+        # Non-modal native draft: no nested Gtk.Dialog.run() (which
+        # forces modality). Only the explicit response may submit.
+        # Focus loss, outside click, parent close and Escape cancel.
+        composing=[False]
+        def update_send(*_):send.set_sensitive(bool(entry.get_text().strip()) and not composing[0])
+        def preedit(_entry,text):
+            # Never treat uncommitted IME composition as a send or destroy
+            # the editor while Escape is intended for candidate selection.
+            composing[0]=bool(text);update_send()
         def submit_editor(*_):
-            if entry.get_text().strip():d.response(Gtk.ResponseType.OK)
+            if not composing[0] and entry.get_text().strip():d.response(Gtk.ResponseType.OK)
         def cancel_editor(_d,event):
-            if event.keyval==Gdk.KEY_Escape:
+            if event.keyval==Gdk.KEY_Escape and not composing[0]:
                 d.response(Gtk.ResponseType.CANCEL);return True
             return False
-        entry.connect("changed",update_send);entry.connect("activate",submit_editor)
+        from .native_editor_lifecycle import NativeEditorLifecycle
+        life=NativeEditorLifecycle(
+            submit=lambda text:first_actions["submit_text"](ticket,text,notify),
+            cancel=lambda:first_actions["cancel_text"](ticket),
+            current=lambda:local_page(view.get_uri(),server.origin))
+        def notify(accepted):
+            if not accepted:
+                def show():
+                    native_first_notice("本次文字未被接纳；请核对当前服务或授权。")
+                    return False
+                GLib.idle_add(show)
+        def finish(_d,response):
+            if active_editor[0] is not d:return
+            active_editor[0]=None
+            attempted=response==Gtk.ResponseType.OK and bool(entry.get_text().strip())
+            submitted=False
+            try:submitted=life.finish(response==Gtk.ResponseType.OK,entry.get_text())
+            finally:entry.set_text("");d.destroy()
+            if attempted and not submitted:
+                native_first_notice("本次文字未被接纳；未发送，也未开启麦克风。")
+        def destroyed(*_):
+            if active_editor[0] is d:active_editor[0]=None
+            life.finish(False,"")
+        def focus_in(*_):
+            life.focused();return False
+        def focus_out(*_):
+            # Wait for the window manager to settle. A quick IME/menu focus
+            # round-trip back to the editor isn't an outside dismissal.
+            token=life.focus_lost()
+            if token is not None:
+                def settle():
+                    if active_editor[0] is d and life.dismiss_on_blur(token,d.is_active()):
+                        close_native_keyboard()
+                    return False
+                GLib.timeout_add(100,settle)
+            return False
+        entry.connect("changed",update_send);entry.connect("preedit-changed",preedit);entry.connect("activate",submit_editor)
         send.connect("clicked",submit_editor);d.connect("key-press-event",cancel_editor)
+        d.connect("response",finish);d.connect("destroy",destroyed)
+        d.connect("delete-event",lambda *_:(close_native_keyboard(),True)[1])
+        d.connect("focus-in-event",focus_in);d.connect("focus-out-event",focus_out)
         d.show_all();d.get_action_area().hide()
         origin=actual_origin()
         if origin is not None and orb_box is not None:
@@ -1148,23 +1206,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             point=compact_keyboard_origin(desired_work,(origin[0]+(l+r)/2,origin[1]+(t+b)/2,b-t),d.get_size())
             if point is not None:d.move(*point)
         entry.grab_focus()
-        submitted=False;attempted=False
-        try:
-            if d.run()==Gtk.ResponseType.OK:
-                text=entry.get_text();attempted=bool(text.strip())
-                if attempted and local_page(view.get_uri(),server.origin):
-                    def notify(accepted):
-                        if not accepted:
-                            def show():
-                                native_first_notice("本次文字未被接纳；请核对当前服务或授权。")
-                                return False
-                            GLib.idle_add(show)
-                    submitted=first_actions["submit_text"](ticket,text,notify) is True
-        finally:
-            entry.set_text("");d.destroy()
-            if not submitted:first_actions["cancel_text"](ticket)
-        if attempted and not submitted:
-            native_first_notice("本次文字未被接纳；未发送，也未开启麦克风。")
+        when=event_time or Gtk.get_current_event_time()
+        if when:d.present_with_time(when)
 
     def do_native_stop(choice):
         if not local_page(view.get_uri(),server.origin):return
@@ -1174,6 +1217,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         elif result!="computer_requested":
             native_first_notice("未确认这条任务的停止请求；没有替你停止其他任务。")
     def open_native_stop_menu(event):
+        close_native_keyboard()
         if first_actions is None or not local_page(view.get_uri(),server.origin):return
         choices=first_actions["stop_choices"]()
         if not choices:
@@ -1186,6 +1230,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 item.connect("activate",lambda *_,c=choice:do_native_stop(c));menu.append(item)
             menu.show_all();menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
     def context_menu(_view,_menu,event,_hit,qa_menu=False):
+        close_native_keyboard()
         menu=vis_menu()
         # Local visual preferences: only this own native pet's explicit
         # right-click menu writes the private cosmetic file; all changes are
