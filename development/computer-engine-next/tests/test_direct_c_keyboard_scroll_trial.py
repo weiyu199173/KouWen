@@ -1,0 +1,200 @@
+"""Offline actual owner/scheduler C1 trial; no physical input or real HTTP."""
+import asyncio,json,os,time,unittest
+from dataclasses import replace
+from unittest.mock import patch
+import httpx
+from freefall.providers import _http
+from tests import test_direct_owner_bootstrap_regression as fixture
+from tests.test_direct_c_original_scheduler import sse
+from computer_engine.runtime.direct_owner_bootstrap import TRIAL_SLOT,KEYBOARD_SCROLL_ONCE
+from computer_engine.runtime.direct_first_provider import BASE_URL
+from computer_engine.runtime.direct_action_effect import EFFECT_NAME,VERIFIED,UNKNOWN
+from computer_engine.runtime.multi_target_route import ExecutionTarget,TargetSet
+from computer_engine.runtime.multi_target_wire import reserve_message,HostTargetTransaction,cancel_message
+from computer_engine.runtime.session import ComputerSession
+from computer_engine.runtime.verified_readback import COMMAND_CLOCK_CAPABILITY,COMMAND_CLOCK_FIELD
+
+class C1Trial(unittest.IsolatedAsyncioTestCase):
+    fixture_witness_signature="f"*64
+    header=fixture.DirectBootstrap.header
+    event=fixture.DirectBootstrap.event
+    send=fixture.DirectBootstrap.send
+
+    async def asyncSetUp(self):
+        create=ComputerSession.create
+        async def actual_create(owner,data):
+            with patch.dict(os.environ,{TRIAL_SLOT:KEYBOARD_SCROLL_ONCE}):
+                return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),COMMAND_CLOCK_CAPABILITY]))
+        with patch.object(ComputerSession,"create",actual_create):
+            await fixture.ActualDirectC.asyncSetUp(self)
+        self.config.max_turns=4;self.config.replan_check=True
+        self.lanes=[];self.states=[];self.stamps={}
+        self.proposal="scroll 750 500 0 120";self.whole_done=.99;self.effect=VERIFIED
+        self.omit_clock=False;self.wait_verify=None
+        self.verify_started=asyncio.Event()
+        receive=self.s.receive;original_send=self.ws.send
+        async def stamped(msg):
+            if not isinstance(msg,bytes):
+                e=json.loads(msg)
+                if e.get("type")=="computer.command.results" and not self.omit_clock:
+                    for r in e["data"]["results"]:
+                        stamp=time.monotonic_ns();self.stamps[r["cmd_id"]]=stamp
+                        r[COMMAND_CLOCK_FIELD]=dict(clock_ref=fixture.CLOCK,mono_ns=stamp)
+                    msg=json.dumps(e)
+            return await receive(msg)
+        self.s.receive=stamped
+        async def native_send(raw):
+            m=json.loads(raw);d=m["data"]
+            await original_send(raw)
+            if m["type"]=="computer.commands" and any(c["line"].startswith("scroll") for c in d["cmds"]):
+                await self.frame("yellow",self.at+.15)
+            if d.get("op")=="computer_state":self.states.append(d["status"])
+        self.ws.send=native_send
+        async def http(req):
+            self.assertEqual(str(req.url),BASE_URL+"/chat/completions")
+            body=json.loads(await req.aread());self.posts.append(body)
+            content=body["messages"][-1]["content"];payload=next(x["text"] for x in content if x["type"]=="text")
+            pics=[x for x in content if x["type"]=="image_url"]
+            try:data=json.loads(payload)
+            except ValueError:data=None
+            if isinstance(data,dict) and "utterance" in data:
+                self.lanes.append("first")
+                self.assertEqual(len(pics),1)
+                if data["utterance"]=="synthetic ordinary question":
+                    text='{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
+                else:
+                    text=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=data["utterance"],proposal=self.proposal))+"\n"
+            elif isinstance(data,dict) and "questions" in data:
+                self.lanes.append("verify")
+                self.assertEqual(len(pics),2);self.verify_started.set()
+                if self.wait_verify is not None:await self.wait_verify.wait()
+                rows=[]
+                for q in data["questions"]:
+                    row=dict(name=q["name"],type=q["type"])
+                    if q["name"]==EFFECT_NAME:row["choice"]=self.effect
+                    else:row["probability"]=self.whole_done if q["name"]=="step_done" else 0.
+                    rows.append(row)
+                text=json.dumps({"answers":rows})
+            else:
+                self.lanes.append("unexpected continuation")
+                text="scroll 750 500 0 120\n"
+            return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text))
+        client=httpx.AsyncClient(transport=httpx.MockTransport(http));self.addAsyncCleanup(client.aclose)
+        self.enterContext(patch.object(_http,"client",return_value=client))
+
+    def transaction(self,seq=1,*,source="text",allowed=frozenset({("C","new")}),dsh=None,signature="f"*64,final="synthetic visible scroll"):
+        b,base=self.header(seq,{("A",None)}|set(allowed),scope="selected-display",input_scope="selected-display",dsh=dsh,target_signature=signature)
+        b=replace(b,source=source,final_text=final,deadline_ns=time.monotonic_ns()+10_000_000_000)
+        env=TargetSet(b,(ExecutionTarget("new",b.task_id,1,allowed),) if allowed else ())
+        h=reserve_message(env,request_seq=seq,clock_ref=fixture.CLOCK,direct=base["direct_grant"])
+        return h,HostTargetTransaction(env,h)
+
+    async def submit(self,h,tx):
+        await self.send(h);r=await self.event("reserved")
+        await self.send(tx.request(r));await self.event("submitted")
+        rec=await self.event("receipt")
+        return r,rec
+
+    async def accept(self,h,tx,rec):
+        await self.send(tx.accept(rec,now_ns=0,current=lambda *_:True))
+        current=await self.event("claimed")
+        self.assertIsNotNone(tx.claim(current,now_ns=0,current=lambda *_:True))
+        return current
+
+    async def finish(self):
+        await asyncio.wait_for(self.s.job,5)
+        async with asyncio.timeout(1):
+            while not any(x in ("verified","unknown","stopped") for x in self.states):await asyncio.sleep(.001)
+
+    def physical(self):
+        return [c for c in self.commands if c["line"].startswith(("click","scroll","press","type","drag","move","open"))]
+
+    async def test_one_native_notch_then_independent_whole_task_verification(self):
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"C");self.assertFalse(self.physical())
+        await self.accept(h,tx,r);await self.finish()
+        self.assertEqual([c["line"] for c in self.physical()],["scroll 240 90 0 120"])
+        self.assertEqual(self.lanes,["first","verify"])
+        self.assertEqual(self.states,["running","verified"])
+        seed=self.s.last_planned[1]._kouwen_session_seed
+        self.assertTrue(seed.action_ledger.ready);self.assertEqual(len(seed.action_ledger.actions),1)
+        self.assertEqual(seed._proof.ack_clock.mono_ns,self.stamps[self.physical()[0]["cmd_id"]])
+        action=seed.action_ledger.actions[0]
+        self.assertGreaterEqual(action.effect.captured_ns,action.native_clock.mono_ns)
+        self.assertEqual(seed._brain.cfg.max_turns,1)
+        self.assertEqual(self.config.max_turns,4,"trial must not change owner Config")
+
+    async def test_whole_task_not_proved_no_second_input_or_planner(self):
+        self.whole_done=.05
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        await self.accept(h,tx,r);await self.finish()
+        self.assertEqual(len(self.physical()),1);self.assertEqual(self.lanes,["first","verify"])
+        self.assertEqual(self.states,["running","unknown"])
+
+    async def test_other_verbs_amounts_and_outside_coordinates_are_not_rewritten(self):
+        for seq,proposal in enumerate(("click 500 500","scroll 750 500 120 0","scroll 750 500 0 240",
+                                      "scroll 750 500 0 0","scroll -10 500 0 120","scroll 750 500 0 120\\nscroll 750 500 0 120"),1):
+            self.proposal=proposal
+            h,tx=self.transaction(seq);_,r=await self.submit(h,tx)
+            self.assertIn(r["status"],("blocked_visual","unknown"))
+            self.assertFalse(self.physical())
+        self.assertEqual(self.lanes,["first"]*6)
+
+    async def test_voice_c_d_legacy_unsigned_and_missing_clock_never_reach_provider(self):
+        for seq,changes in enumerate((dict(source="voice"),dict(allowed=frozenset({("D","new")}),dsh="b"*64),
+                                     dict(signature=None),dict(signature="e"*64)),1):
+            h,_=self.transaction(seq,**changes)
+            await self.send(h);await self.event("unavailable")
+        _,h=self.header(5,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display",target_signature=self.fixture_witness_signature)
+        await self.send(h);await self.event("unavailable")
+        self.s.capabilities.remove(COMMAND_CLOCK_CAPABILITY)
+        h,_=self.transaction(6);await self.send(h);await self.event("unavailable")
+        self.assertFalse(self.lanes);self.assertFalse(self.physical())
+
+    async def test_voice_and_keyboard_A_share_scope_without_native_input(self):
+        for seq,source in enumerate(("voice","text"),1):
+            h,tx=self.transaction(seq,source=source,allowed=frozenset(),final="synthetic ordinary question")
+            _,r=await self.submit(h,tx);self.assertEqual(r["route"],"A")
+            await self.accept(h,tx,r)
+        self.assertEqual(self.lanes,["first","first"]);self.assertFalse(self.physical())
+
+    async def test_missing_required_native_ack_clock_is_not_success_or_retried(self):
+        self.omit_clock=True
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        await self.accept(h,tx,r);await self.finish()
+        self.assertEqual(len(self.physical()),1);self.assertNotIn("verified",self.states)
+        self.assertNotIn("unexpected continuation",self.lanes)
+
+    async def test_exact_stop_before_host_claim_never_allocates_task(self):
+        h,tx=self.transaction();reserved,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"C")
+        accept=tx.accept(r,now_ns=0,current=lambda *_:True)
+        await self.send(cancel_message(h,reserved))
+        await self.event("retired")
+        await self.send(accept)
+        self.assertFalse(self.physical());self.assertIsNone(self.s.current)
+        self.assertEqual(self.lanes,["first"])
+
+    async def test_two_new_verified_keyboard_requests_each_have_one_exact_action(self):
+        for seq,dy in enumerate((120,-120),1):
+            self.states.clear()
+            self.proposal=f"scroll 750 500 0 {dy}"
+            h,tx=self.transaction(seq);_,r=await self.submit(h,tx)
+            self.assertEqual(r["route"],"C");await self.accept(h,tx,r);await self.finish()
+            self.assertEqual(self.states,["running","verified"])
+        self.assertEqual([c["line"] for c in self.physical()],
+                         ["scroll 240 90 0 120","scroll 240 90 0 -120"])
+        self.assertEqual(self.lanes,["first","verify","first","verify"])
+
+    async def test_exact_stop_after_input_during_independent_effect(self):
+        self.wait_verify=asyncio.Event()
+        h,tx=self.transaction();_,r=await self.submit(h,tx);c=await self.accept(h,tx,r)
+        await asyncio.wait_for(self.verify_started.wait(),1)
+        native_id=c["native_ref"]["native_task_id"]
+        await self.s.receive(json.dumps({"type":"kouwen.speech.cancel","data":{"scope":"task","id":str(native_id)}}))
+        self.wait_verify.set()
+        if self.s.job is not None:
+            try:await asyncio.wait_for(self.s.job,5)
+            except asyncio.CancelledError:pass
+        self.assertEqual(len(self.physical()),1);self.assertNotIn("verified",self.states)
+        self.assertEqual(self.lanes,["first","verify"])

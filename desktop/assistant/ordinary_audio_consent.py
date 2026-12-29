@@ -423,18 +423,23 @@ LISTENING_SEGMENT_MAX_FRAMES=_LONG_SEGMENT_FRAMES
 
 
 class ListeningFixtureApproval:
-    def __init__(self,mint,owner,*,seconds,activation=None,native_link=None):
+    def __init__(self,mint,owner,*,seconds,activation=None,native_link=None,c_trial=None):
         from .persistent_interaction_consent import InteractionActivation
+        from .native_c_trial import valid_c_trial,direct_input_matches
         if type(owner) is not object:raise ValueError("exact listening owner required")
         direct=mint is _LISTENING_DIRECT_ACTIVATION
         real=mint is _LISTENING_NATIVE_ACTIVATION or direct
+        if not valid_c_trial(c_trial) or c_trial is not None and not direct:
+            raise ValueError("exact independent C1 listening selection")
         if mint is _LISTENING_ACTIVATED_FIXTURE or real:
             if (seconds is not None or type(activation) is not InteractionActivation
                     or activation.text_only or activation.controller._owner is not owner
                     or not activation.authority_current()):raise ValueError("exact native activation required")
             if direct:
                 from .direct_listening_asr import direct_recipient
-                if native_link is not None or activation.scope.audio_receiver!=direct_recipient() or activation.scope.input!="none" or activation.scope.dsh_receiver is not None:
+                scope=activation.scope
+                if (native_link is not None or scope.audio_receiver!=direct_recipient() or scope.dsh_receiver is not None
+                        or scope.c_trial!=c_trial or not direct_input_matches(c_trial,scope.screen,scope.input,scope.target_signature,scope.target_label)):
                     raise ValueError("exact reviewed independent speech scope required")
             elif real:
                 from .official_desktop_link import OfficialDesktopLink
@@ -505,8 +510,8 @@ def activated_listening_native(owner,activation,link):
         seconds=None,activation=activation,native_link=link)
 
 
-def activated_listening_direct(owner,activation):
-    return ListeningFixtureApproval(_LISTENING_DIRECT_ACTIVATION,owner,seconds=None,activation=activation)
+def activated_listening_direct(owner,activation,*,c_trial=None):
+    return ListeningFixtureApproval(_LISTENING_DIRECT_ACTIVATION,owner,seconds=None,activation=activation,c_trial=c_trial)
 
 
 class _ListeningGeneration:

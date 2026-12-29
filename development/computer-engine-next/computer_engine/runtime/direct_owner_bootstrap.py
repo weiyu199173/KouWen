@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import asyncio,json,os,time
 from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
     describe_direct_first,reserve_direct_first)
-from .first_decision import FIRST_VERBS,FirstDecisionAttempt
+from .first_decision import FIRST_VERBS,FirstDecisionAttempt,KEYBOARD_SCROLL_ONCE
 from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
@@ -20,6 +20,7 @@ DIRECT_MARKER="KOUWEN_DIRECT_FIRST_OWNER"
 GENERATION_SLOT="KOUWEN_DIRECT_OWNER_GENERATION"
 CLOCK_SLOT="KOUWEN_DIRECT_CLOCK_REF"
 CAP_SLOT="KOUWEN_DIRECT_MAX_TOKENS"
+TRIAL_SLOT="KOUWEN_DIRECT_C_TRIAL"
 MAX_FRAME_AGE_NS=3_000_000_000
 
 @dataclass(frozen=True,slots=True)
@@ -27,16 +28,19 @@ class DirectOwnerSelection:
     generation:int
     clock_ref:str
     max_tokens:int=600
+    c_trial:str|None=None
     def __post_init__(self):
         if (type(self.generation) is not int or not 0<self.generation<2**63
                 or not self.clock_ref or self.clock_ref!=local_clock_ref() or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384):
             raise ValueError("actual direct owner clock and generation required")
+        if self.c_trial is not None and self.c_trial != KEYBOARD_SCROLL_ONCE:
+            raise ValueError("unsupported direct C trial")
 
 def selection_from_environment():
     mode=os.environ.get(DIRECT_MARKER)
     if mode is None:return None
     if mode!="1":raise ValueError("invalid direct owner selection")
-    try:return DirectOwnerSelection(int(os.environ[GENERATION_SLOT]),os.environ[CLOCK_SLOT],int(os.environ[CAP_SLOT]))
+    try:return DirectOwnerSelection(int(os.environ[GENERATION_SLOT]),os.environ[CLOCK_SLOT],int(os.environ[CAP_SLOT]),os.environ.get(TRIAL_SLOT))
     except (KeyError,ValueError,TypeError):raise ValueError("direct owner selection unavailable") from None
 
 def configure_direct_owner(cfg,selection):
@@ -244,6 +248,16 @@ class DirectOwnerBootstrap:
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
+        if self.selection.c_trial == KEYBOARD_SCROLL_ONCE:
+            grants={tuple(row) for row in g["allowed"]}
+            permitted={("A",None)}
+            if header["source"]=="text":permitted.add(("C","new"))
+            if (not multi or g["screen"]!="selected-display" or g["input"]!="selected-display"
+                    or not g.get("target_signature") or g["dsh_configuration"] is not None
+                    or "prior_c" in g or not {("A",None)}<=grants<=permitted
+                    or any(t["alias"]!="new" or t["allowed"]!=[["C","new"]]
+                           for t in header["targets"])):
+                return None
         # Native session's actual no-device capability is fixed at the
         # original authenticated startup. Never downgrade a selected screen
         # or use a no-screen parent request on a real capture owner.
@@ -268,6 +282,11 @@ class DirectOwnerBootstrap:
             if frame is None:return None
             receipt=f.receipt_for(f.latest_frame)
             if receipt is None or receipt.target_signature!=g.get("target_signature"):return None
+            if self.selection.c_trial==KEYBOARD_SCROLL_ONCE:
+                from .verified_readback import native_clock_required
+                if (receipt.source_kind!="x11_sync" or not native_clock_required(self.owner)
+                        or self.owner.platform!="linux" or self.owner.mode!="drive"
+                        or self.owner.consent is not True):return None
         self.scope_epoch,self.scope_key=epoch,key
         p=DirectPermit(self,header,frame);self.pending=p
         try:
@@ -295,7 +314,7 @@ class DirectOwnerBootstrap:
                 return FirstDecisionAttempt(b,p.provider,session=self.owner,verbs=verbs,frame_lease=p.lease,
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
-                    on_route=on_route,on_text=on_text,target_set=targets)
+                    on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial)
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return None

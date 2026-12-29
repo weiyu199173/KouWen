@@ -13,7 +13,7 @@ from freefall.commands import Command
 from freefall.server.dispatch import SessionBrain, WireGate, WireSink
 from freefall.decide.structured import StructuredDecider
 from .c_scheduler import CDispatchReceipt, CExecutionBarrier, NativeCTaskRef
-from .first_decision import FirstDecisionResult
+from .first_decision import FirstDecisionResult,KEYBOARD_SCROLL_ONCE,trial_scroll_command,_proposal_valid
 from .first_decision_ipc import FIELDS, digest, text_hash, valid_header, valid_direct_grant, valid_direct_accept
 from .native_frame_factory import NativeFrameFactory, native_factory
 from .unified_route import Binding, ClaimedDecision
@@ -55,6 +55,15 @@ class DirectCScheduler:
                     or f.latest is None or f.latest.epoch!=b.frame_identity.epoch
                     or f.latest.mapping.display_ref!=str(o.display) or o.display not in o.displays):
                 return frozenset()
+            if permit.runtime.selection.c_trial==KEYBOARD_SCROLL_ONCE:
+                from .verified_readback import native_clock_required
+                receipt=f.receipt_for(f.latest_frame)
+                if (permit.header["source"]!="text" or permit.header["v"]!=2
+                        or {tuple(r) for r in g["allowed"]}!={("A",None),("C","new")}
+                        or "prior_c" in g or receipt is None or receipt.source_kind!="x11_sync"
+                        or receipt.target_signature!=g.get("target_signature") or not native_clock_required(o)):
+                    return frozenset()
+                return frozenset({"scroll"})
             verbs=POINTER_FIRST
             if set(o.displays)=={o.display}:
                 verbs|=frozenset(("press","type"))
@@ -112,6 +121,13 @@ class DirectCScheduler:
             # Drive, not a window-limited session. Never widen the latter.
             if g["screen"]!="selected-display" or g["input"]!="selected-display":
                 return reject("original selected-display input scope required")
+            single_scroll=permit.runtime.selection.c_trial==KEYBOARD_SCROLL_ONCE
+            if single_scroll and (h["v"]!=2 or h["source"]!="text" or d.relation!="new"
+                    or result.target_proposal.alias!="new" or "prior_c" in g
+                    or result.verbs!=frozenset({"scroll"})
+                    or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
+                                           c_trial=KEYBOARD_SCROLL_ONCE)):
+                return reject("bounded trial admits only one original keyboard scroll")
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")
@@ -141,7 +157,7 @@ class DirectCScheduler:
                 return reject("actual native frame, clock or current target unavailable")
         except Exception:return reject("invalid actual direct C owner admission")
         key=(x.profile_ref,x.task_id)
-        context_holder={"brain":None,"witness":None}
+        context_holder={"brain":None,"witness":None,"seed":None}
 
         def scope_live():
             try:
@@ -291,6 +307,14 @@ class DirectCScheduler:
                         or not 0<=f.now_ns()-ident.captured_ns<=result.lease._age
                         or f.exact_target_current(ident,latest) is not True):
                     return False
+                if single_scroll:
+                    from .verified_readback import native_clock_required
+                    seed=context_holder["seed"];receipt=f.receipt_for(frame)
+                    if (seed is None or not seed._first_active or seed._sent
+                            or not trial_scroll_command(cmd) or not native_clock_required(o)
+                            or receipt is None or receipt.source_kind!="x11_sync"
+                            or receipt.target_signature!=g.get("target_signature")):
+                        return False
                 if cmd.verb in COORD:
                     fields=COORD[cmd.verb]
                     for x,y in zip(fields[::2],fields[1::2]):
@@ -322,6 +346,10 @@ class DirectCScheduler:
                     or context_holder["witness"] is not None or not recipient(brain)
                     or not permit_current()):
                 return False
+            if single_scroll:
+                if not trial_scroll_command(seed.command):return False
+                brain.cfg.max_turns=1
+                context_holder["seed"]=seed
             witness=ActionEffectWitness(seed,recipient)
             seed._direct_effect=context_holder["witness"]=witness
             return True

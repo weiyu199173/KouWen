@@ -204,6 +204,95 @@ class GuideTests(unittest.TestCase):
                         self.assertEqual(e.exception.code,2)
                     else:self.assertEqual(native_direct_entry.main(),2)
                     companion.assert_not_called();metadata.assert_not_called()
+    def test_c1_guide_requires_new_input_review_and_exact_cli_trial(self):
+        import hashlib
+        from dataclasses import replace
+        from desktop.assistant.session import Assistant
+        from desktop.assistant.persistent_interaction_consent import InteractionScopeStore
+        from desktop.assistant.native_c_trial import C_TRIAL_KEYBOARD_SCROLL
+        from desktop.qa.native_startup_guide import _NativeGuideReview
+        from desktop.qa import native_direct_entry
+        from computer_engine.runtime.x11_display_preflight import X11DisplayChoice
+        from io import StringIO
+        from contextlib import redirect_stderr
+        with TemporaryDirectory() as temp:
+            root=Path(temp);native=root/"native";(native/"venv/bin").mkdir(parents=True)
+            old=Installed(root,native,None);trial=replace(old,c_trial=C_TRIAL_KEYBOARD_SCROLL)
+            app=Assistant(old.profile);store=InteractionScopeStore(app)
+            trial.python.write_bytes(b"synthetic python")
+            trial.owner.parent.mkdir(parents=True);trial.owner.write_bytes(b"synthetic owner")
+            (native/"native-x11-verified.sha256").write_text(hashlib.sha256(trial.owner.read_bytes()).hexdigest())
+            (root/"engine-home").mkdir(mode=0o700)
+            d=display_choices(json.dumps([self.row()]))[0]
+            a=_NativeGuideReview(old,d);self.assertTrue(a.commit(d,confirmed=True))
+            r=_NativeGuideReview(trial,d);self.assertEqual(r.scope.input,"selected-display")
+            self.assertEqual(a.scope.audio_receiver,r.scope.audio_receiver)
+            self.assertEqual(a.scope.model_receiver,r.scope.model_receiver)
+            self.assertIsNone(r.scope.dsh_receiver)
+            from desktop.assistant.persistent_interaction_consent import InteractionScope,native_interaction_review_text
+            self.assertEqual(InteractionScope.parse(r.scope.canonical()),r.scope)
+            self.assertEqual(json.loads(r.scope.canonical())["schema"],5)
+            self.assertEqual(r.scope.c_trial,C_TRIAL_KEYBOARD_SCROLL)
+            self.assertEqual(json.loads(a.scope.canonical())["schema"],3)
+            self.assertNotIn("c_trial",json.loads(a.scope.canonical()))
+            broad=replace(r.scope,c_trial=None)
+            self.assertNotEqual(broad,r.scope);self.assertNotEqual(broad.canonical(),r.scope.canonical())
+            self.assertEqual(json.loads(broad.canonical())["schema"],3)
+            for change in ({"c_trial":None},{"c_trial":"other"},{"schema":3},{"input":"none"},{"target_signature":None}):
+                raw=json.loads(r.scope.canonical());raw.update(change)
+                with self.subTest(change=change),self.assertRaises(ValueError):
+                    InteractionScope.parse(json.dumps(raw,sort_keys=True,separators=(",",":")))
+            self.assertIn("完整电脑操作必须再授权",native_interaction_review_text(r.scope))
+            self.assertFalse(store.matches(store.observe(),r.scope))
+            text=guide_scope_text(r.scope)
+            for term in ("键盘发起新任务","执行一次滚动","不允许点击","语音操作电脑","不允许委托 DSH","停止和撤销"):
+                self.assertIn(term,text)
+            self.assertFalse(r.commit(d,confirmed=False))
+            self.assertTrue(store.matches(store.observe(),a.scope))
+            # Simulate an older positively reviewed unrestricted selected-
+            # display policy with the original private proof mint. It is
+            # not C1 authority, even in the opposite direction.
+            from desktop.assistant.persistent_interaction_consent import _NATIVE_REVIEW_MINT
+            self.assertIsNotNone(store._approve(_NATIVE_REVIEW_MINT,broad,store.observe()))
+            self.assertTrue(store.matches(store.observe(),broad))
+            self.assertFalse(store.matches(store.observe(),r.scope))
+            self.assertFalse(r.commit(d,confirmed=True)) # stale pre-existing review
+            r=_NativeGuideReview(trial,d)
+            self.assertTrue(r.commit(d,confirmed=True))
+            self.assertFalse(store.matches(store.observe(),a.scope))
+            self.assertTrue(store.matches(store.observe(),r.scope))
+            self.assertFalse(store.matches(store.observe(),broad))
+            self.assertIn("--native-view-only",old.command(d,consent=True,timings=False))
+            cmd=trial.command(d,consent=True,timings=False)
+            self.assertNotIn("--native-view-only",cmd)
+            self.assertEqual(cmd[cmd.index("--native-c-trial")+1],C_TRIAL_KEYBOARD_SCROLL)
+            self.assertIn("--native-disable-d",cmd);self.assertNotIn("--appimage",cmd)
+            with self.assertRaises(ValueError):trial.command(d,consent=False,timings=False)
+            with self.assertRaises(ValueError):replace(trial,audio_transport="keyboard-only",appimage=root/"appimage")
+            choice=X11DisplayChoice(d.id,d.width,d.height,d.scale,(0,0),d.label,d.signature)
+            argv=["guide-child",*cmd[4:]]
+            env={"DISPLAY":":99","XDG_SESSION_TYPE":"x11"}
+            with patch.object(sys,"argv",argv),patch.dict(os.environ,env,clear=True), \
+                 patch("computer_engine.runtime.x11_display_preflight.preflight_x11_displays",new_callable=AsyncMock,return_value=(choice,)), \
+                 patch("desktop.qa.native_official_companion_text.main",return_value=0) as companion:
+                self.assertEqual(native_direct_entry.main(),0)
+                kw=companion.call_args.kwargs;cfg=kw["native_x11_selection"]
+                self.assertTrue(kw["native_direct_only"]);self.assertEqual(cfg.c_trial,C_TRIAL_KEYBOARD_SCROLL)
+                self.assertEqual(cfg.input,"selected-display");self.assertEqual(cfg.target_signature,d.signature)
+                self.assertTrue(cfg.audio_enabled);self.assertFalse(cfg.dsh_enabled)
+                for changes in (dict(c_trial=None),dict(input="none"),dict(display=None,target_signature=None,target_label=None),
+                                dict(dsh_enabled=True),dict(audio_enabled=False),dict(audio_transport="paired")):
+                    with self.subTest(changes=changes),self.assertRaises(ValueError):replace(cfg,**changes)
+            for bad in ([x for x in argv if x!="--native-disable-d"],
+                        [x for x in argv if x!="--native-direct-asr"],
+                        [x for x in argv if x!="--native-x11-preview"],
+                        [*argv,"--native-view-only"],[*argv,"--native-no-screen"],
+                        [x for x in argv if x not in ("--native-c-trial",C_TRIAL_KEYBOARD_SCROLL)]):
+                with patch.object(sys,"argv",bad),patch.dict(os.environ,env,clear=True), \
+                     patch("computer_engine.runtime.x11_display_preflight.preflight_x11_displays",new_callable=AsyncMock,return_value=(choice,)) as metadata, \
+                     patch("desktop.qa.native_official_companion_text.main") as companion,redirect_stderr(StringIO()):
+                    self.assertEqual(native_direct_entry.main(),2)
+                    companion.assert_not_called();metadata.assert_not_called()
     def test_invalid_api_key_is_refused(self):
         for key in ("","x","sk-test\nsecret","sk-test secret",None,"超长密钥测试"):
             self.assertFalse(valid_key(key))

@@ -90,12 +90,17 @@ class OwnerGeneration:
         open_control(**selection)
         provider,decider=_spec(provider),_spec(decider)
         if direct_selection is not None:
-            from .direct_owner_bootstrap import DirectOwnerSelection,KEY_SLOT,NAME
+            from .direct_owner_bootstrap import DirectOwnerSelection,KEY_SLOT,NAME,KEYBOARD_SCROLL_ONCE
             if (type(direct_selection) is not DirectOwnerSelection or not callable(direct_activation_current)
                     or provider!=NAME or decider!="local"
                     or direct_review is None or direct_review["receiver"]["owner_generation"]!=direct_selection.generation
                     or set(provider_env)!={KEY_SLOT} or not isinstance(provider_env[KEY_SLOT],str) or not provider_env[KEY_SLOT]):
                 raise ValueError("explicit reviewed direct first activation and independently configured key required")
+            if direct_selection.c_trial==KEYBOARD_SCROLL_ONCE and (
+                    mode!="drive" or drive_selected is not True or display is None
+                    or direct_review["screen"]!="selected-display" or direct_review["input"]!="selected-display"
+                    or not direct_review.get("target_signature")):
+                raise ValueError("keyboard scroll trial requires exact reviewed display Drive")
             if direct_activation_current() is not True:raise OwnerLaunchStageError("activationBeforeBrain")
         elif direct_activation_current is not None or direct_review is not None:raise ValueError("missing actual direct owner selection")
         home=Path(runtime_home)
@@ -117,7 +122,7 @@ class OwnerGeneration:
             brain_env[k]=v
         brain_env.update(HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),XDG_DATA_HOME=str(home/'data'),XDG_CACHE_HOME=str(home/'cache'),**owner)
         if direct_selection is not None:
-            from .direct_owner_bootstrap import DIRECT_MARKER,GENERATION_SLOT,CLOCK_SLOT,CAP_SLOT
+            from .direct_owner_bootstrap import DIRECT_MARKER,GENERATION_SLOT,CLOCK_SLOT,CAP_SLOT,TRIAL_SLOT
             if local_timing_sink is not None:
                 from .direct_timing import MARKER
                 brain_env[MARKER]="1"
@@ -125,6 +130,7 @@ class OwnerGeneration:
                 # deliberately not inherited from desktop_env.
                 native_env["KOUWEN_LOCAL_PORTAL_REPORT_V1"]="1"
             brain_env.update({DIRECT_MARKER:"1",GENERATION_SLOT:str(direct_selection.generation),CLOCK_SLOT:direct_selection.clock_ref,CAP_SLOT:str(direct_selection.max_tokens)})
+            if direct_selection.c_trial is not None:brain_env[TRIAL_SLOT]=direct_selection.c_trial
             if direct_activation_current() is not True:raise OwnerLaunchStageError("activationBeforeBrain")
         args=(str(p),'-I','-B','-m','freefall','serve','--host','127.0.0.1',
               '--port',str(port),f'--provider={provider}',f'--decider={decider}',

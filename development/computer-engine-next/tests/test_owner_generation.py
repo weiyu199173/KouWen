@@ -1,7 +1,7 @@
 import asyncio,hashlib,os,sys,unittest
 from pathlib import Path
 from unittest.mock import patch
-from computer_engine.runtime.owner_generation import OwnerGeneration, _platform_profiles
+from computer_engine.runtime.owner_generation import OwnerGeneration, BrainStartupExited, _platform_profiles
 
 BRAIN=r'''
 import os,sys,time
@@ -95,13 +95,52 @@ class Test(unittest.IsolatedAsyncioTestCase):
                 finally:
                     await OwnerGeneration._terminate_owned(gen.brain,timeout=2.)
                     await gen._stdout_task
+    async def test_exact_private_trial_to_brain_only_and_invalid_mode_before_spawn(self):
+        from types import SimpleNamespace
+        from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection,KEYBOARD_SCROLL_ONCE,TRIAL_SLOT
+        from computer_engine.runtime.direct_first_provider import DirectFirstReceiver,KEY_SLOT,NAME
+        from computer_engine.runtime.native_owner_process import NativeOwnerProcess
+        if sys.platform!="linux":self.skipTest("Linux native environment fixture")
+        config=self.inputs();clock="linux-monotonic:"+"a"*64
+        with patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=clock):
+            selection=DirectOwnerSelection(7,clock,c_trial=KEYBOARD_SCROLL_ONCE)
+            with self.assertRaises(ValueError):DirectOwnerSelection(7,clock,c_trial="any-input")
+        receiver=DirectFirstReceiver()
+        review={"receiver":{"provider":receiver.provider,"provider_name":receiver.provider_name,
+                  "endpoint":receiver.endpoint,"configuration":receiver.configuration,"owner_generation":7},
+                "scope_revision":1,"screen":"selected-display","input":"selected-display","target_signature":"b"*64}
+        config.update(provider=NAME,provider_env={KEY_SLOT:"synthetic"},mode="drive",
+                      display=1,drive_selected=True,direct_selection=selection,
+                      direct_activation_current=lambda:True,direct_review=review)
+        with patch("asyncio.create_subprocess_exec") as spawn:
+            for args in (
+                dict(mode="guide",drive_selected=False,direct_review=dict(review,input="none")),
+                dict(mode="dry-run",drive_selected=False,display=None,
+                     direct_review=dict(review,screen="none",input="none",target_signature=None)),
+            ):
+                with self.assertRaises(ValueError):await OwnerGeneration.launch(**dict(config,**args))
+            spawn.assert_not_called()
+        actual=asyncio.create_subprocess_exec;calls=[]
+        async def spawn(*args,**kwargs):
+            calls.append(kwargs["env"].copy())
+            return await actual(sys.executable,"-I","-B","-c",BRAIN.replace("FIXTURE_API_KEY",KEY_SLOT).replace("'fake'","'synthetic'"),**kwargs)
+        with patch("asyncio.create_subprocess_exec",new=spawn),patch.object(NativeOwnerProcess,"launch",return_value=SimpleNamespace(owner=SimpleNamespace(),process=None)) as launch:
+            gen=await OwnerGeneration.launch(**config)
+            try:
+                self.assertEqual(calls[0][TRIAL_SLOT],KEYBOARD_SCROLL_ONCE)
+                self.assertNotIn(TRIAL_SLOT,launch.call_args.kwargs["owner_env"])
+                self.assertNotIn(KEY_SLOT,launch.call_args.kwargs["owner_env"])
+            finally:
+                await OwnerGeneration._terminate_owned(gen.brain,timeout=2.)
+                await gen._stdout_task
+
     async def test_failed_bind_never_launches_native(self):
         actual=asyncio.create_subprocess_exec;children=[]
         async def spawn(*args,**kwargs):
             child=await actual(sys.executable,'-I','-B','-c','raise SystemExit(2)',**kwargs)
             children.append(child);return child
         with patch('asyncio.create_subprocess_exec',new=spawn):
-            with self.assertRaisesRegex(RuntimeError,'before listening'):
+            with self.assertRaises(BrainStartupExited):
                 await OwnerGeneration.launch(**self.inputs())
         self.assertEqual(len(children),1);self.assertEqual(children[0].returncode,2)
     async def test_reject_remote_and_nonprovider_env_before_spawn(self):

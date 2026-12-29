@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 from desktop.assistant import quick_appearance
+from desktop.assistant.native_c_trial import C_TRIAL_KEYBOARD_SCROLL,valid_c_trial,direct_input_matches
 from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
 from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,round_native_surface
 
@@ -63,9 +64,11 @@ class Installed:
     # One normal entry: typed and spoken turns are available together.
     # The explicit CLI-only fallback is for diagnosing the keyboard path.
     audio_transport:str="direct"
+    c_trial:str|None=None
     def __post_init__(self):
         if (self.audio_transport not in ("direct","keyboard-only")
-                or self.audio_transport=="keyboard-only" and self.appimage is None):
+                or self.audio_transport=="keyboard-only" and self.appimage is None
+                or not valid_c_trial(self.c_trial) or self.c_trial is not None and self.audio_transport!="direct"):
             raise ValueError("unknown native guide audio transport or missing paired diagnostic app")
     @property
     def python(self):return self.native_root/"venv/bin/python"
@@ -125,23 +128,26 @@ class Installed:
                 "--native-owner-executable",str(self.owner),"--native-owner-executable-sha256",self.owner_sha,
                 "--native-engine-home",str(self.root/"engine-home"),"--native-brain-port",str(self.port),
                 "--native-x11-preview","--native-display",str(selected.id),
-                "--native-display-signature",selected.signature,"--native-view-only","--native-disable-d",
+                "--native-display-signature",selected.signature,
+                *(["--native-view-only"] if self.c_trial is None else ["--native-c-trial",self.c_trial]),"--native-disable-d",
                 "--native-direct-asr" if self.audio_transport=="direct" else "--native-keyboard-only",
                 *(["--local-aggregate-timings"] if timings else [])]
 
-def guide_scope(transport,display):
+def guide_scope(transport,display,*,c_trial=None):
     """The same recipient/range object as the actual native Host."""
     from desktop.assistant.persistent_interaction_consent import InteractionScope
-    if type(display) is not Display:raise ValueError("exact native display required")
+    if type(display) is not Display or not valid_c_trial(c_trial) or c_trial is not None and transport!="direct":
+        raise ValueError("exact native display and trial required")
     if transport=="direct":
         from desktop.assistant.direct_native_launcher import direct_voice_scope
-        scope=direct_voice_scope("selected-display",display.signature,display.label)
+        scope=direct_voice_scope("selected-display",display.signature,display.label,c_trial=c_trial)
     elif transport=="keyboard-only":
         from desktop.assistant.direct_native_launcher import direct_keyboard_scope
         scope=direct_keyboard_scope("selected-display",display.signature,display.label)
     else:raise ValueError("unknown native guide audio transport")
     if (type(scope) is not InteractionScope or scope.screen!="selected-display"
-            or scope.input!="none" or scope.dsh_receiver is not None
+            or not direct_input_matches(c_trial,scope.screen,scope.input,scope.target_signature,scope.target_label)
+            or scope.dsh_receiver is not None or scope.c_trial!=c_trial
             or scope.target_signature!=display.signature or scope.target_label!=display.label
             or (scope.audio_receiver is not None)!=(transport=="direct")):
         raise ValueError("native P0 scope changed")
@@ -155,8 +161,13 @@ def guide_scope_text(scope):
                       "麦克风启动时关闭；仅在你点击开麦后，上传完整的有效语段用于转写。静音不影响键盘。"))
     else:
         lines.append("仅键盘诊断：禁用麦克风与 ASR。请先正常退出已打开的 DSH。")
-    lines.extend(("显示器："+str(scope.target_label),
-                  "本轮不允许电脑输入或委托 DSH。系统权限、停止和撤销始终有效。请清理敏感画面；服务可能计费。"))
+    lines.append("显示器："+str(scope.target_label))
+    if scope.c_trial==C_TRIAL_KEYBOARD_SCROLL and scope.input=="selected-display":
+        lines.extend(("C1 专用授权，完整电脑操作需重新确认。本轮仅允许键盘发起新任务；模型可在所选显示器上执行一次滚动，随后核验真实效果。不允许点击、键入、连续操作或语音操作电脑。",
+                      "不允许委托 DSH。未知结果不重试。系统权限、停止和撤销始终有效。请清理敏感画面；服务可能计费。"))
+    elif scope.input=="none":
+        lines.append("本轮不允许电脑输入或委托 DSH。系统权限、停止和撤销始终有效。请清理敏感画面；服务可能计费。")
+    else:raise ValueError("unknown guide input range")
     return "\n".join(lines)
 
 class _NativeGuideReview:
@@ -170,14 +181,15 @@ class _NativeGuideReview:
         if type(display) is not Display or not installed.profile.is_file():raise ValueError("exact native review")
         self.display=display
         self.transport=installed.audio_transport if transport is None else transport
-        self.scope=guide_scope(self.transport,display)
+        self.c_trial=getattr(installed,"c_trial",None)
+        self.scope=guide_scope(self.transport,display,c_trial=self.c_trial)
         self.store=InteractionScopeStore(Assistant(installed.profile))
         self.observed=self.store.observe();self.used=False
     def commit(self,display,*,confirmed):
         from desktop.assistant.persistent_interaction_consent import _NATIVE_REVIEW_MINT
         if self.used or confirmed is not True or display!=self.display:return False
         self.used=True
-        if guide_scope(self.transport,display)!=self.scope or self.store.observe()!=self.observed:return False
+        if guide_scope(self.transport,display,c_trial=self.c_trial)!=self.scope or self.store.observe()!=self.observed:return False
         if self.store.matches(self.observed,self.scope):
             return self.store.current(self.scope,self.observed.row.revision)
         return self.store._approve(_NATIVE_REVIEW_MINT,self.scope,self.observed) is not None
@@ -556,7 +568,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     add(permission,label("准备启动","title"))
     text(permission,"选择显示器","键盘与语音并行可用，不需要切换模式。" if installed.audio_transport=="direct" else "键盘诊断入口。")
     selected=combo([]);add(permission,selected)
-    add(permission,label("本轮 · 问答","section-title"))
+    add(permission,label("本轮 · 问答与键盘单步滚动联调" if installed.c_trial is not None else "本轮 · 问答","section-title"))
     scope_lines=label("先完成环境检测并选择显示器。","secondary",True)
     scope_lines.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);add(permission,scope_lines)
     consent=Gtk.CheckButton(label="同意上述接收方、用途和选定显示器，直至我撤销");add(permission,consent)
@@ -767,7 +779,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         consent.set_active(False)
         try:
             display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
-            scope_lines.set_text(guide_scope_text(guide_scope(installed.audio_transport,display)))
+            scope_lines.set_text(guide_scope_text(guide_scope(installed.audio_transport,display,c_trial=installed.c_trial)))
         except (ValueError,StopIteration):scope_lines.set_text("先完成环境检测并选择显示器。")
     selected.connect("changed",display_changed)
     preview.connect("load-changed",lambda *_:update())
@@ -818,10 +830,11 @@ def main():
     p.add_argument("--appimage",type=Path,help="可选 DSH 安装检测；仅旧键盘诊断入口必须提供");p.add_argument("--port",type=int,default=18765)
     p.add_argument("--design-preview",action="store_true",help="只查看同一向导的设计，不启动或修改设置")
     p.add_argument("--native-keyboard-only",action="store_true",help="仅供键盘故障诊断，不开麦；正常默认入口同时支持键盘和语音")
+    p.add_argument("--native-c-trial",choices=(C_TRIAL_KEYBOARD_SCROLL,),help="仅 C1 实际联调；须明确审核新增单屏单步滚动权限")
     a=p.parse_args()
     try:
         installed=Installed(a.runtime_root,a.native_root,a.appimage,a.port,
-                            audio_transport="keyboard-only" if a.native_keyboard_only else "direct")
+                            audio_transport="keyboard-only" if a.native_keyboard_only else "direct",c_trial=a.native_c_trial)
         page=0
         while True:
             result=run_gui(installed,initial_step=page,design_preview=a.design_preview)

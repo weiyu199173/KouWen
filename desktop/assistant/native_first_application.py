@@ -16,6 +16,7 @@ from .official_desktop_link import OfficialDesktopLink
 from .official_desktop_speech import OfficialListeningAsrAccess
 from .persistent_interaction_consent import InteractionReceiver,InteractionScope,NativeInteractionConsent
 from .official_first_dsh import OfficialFirstDshOwner
+from .native_c_trial import valid_c_trial,direct_input_matches
 from computer_engine.runtime.c_scheduler import NativeCTaskRef
 from computer_engine.runtime.native_control import NativePipeOwner
 
@@ -40,6 +41,7 @@ class NativeFirstCapability:
     multi_target:bool=False
     audio_enabled:bool=True
     audio_transport:str="paired"
+    c_trial:str|None=None
     def __post_init__(self):
         if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
                 or type(self.receiver) is not InteractionReceiver
@@ -49,7 +51,10 @@ class NativeFirstCapability:
                 or type(self.context_allowed) is not bool or type(self.context) is not str
                 or type(self.audio_enabled) is not bool or not self.audio_enabled and (self.input!="none" or self.dsh_receiver is not None)
                 or self.audio_transport not in ("direct","paired")
-                or self.audio_transport=="direct" and (not self.audio_enabled or self.input!="none" or self.dsh_receiver is not None)
+                or not valid_c_trial(self.c_trial)
+                or self.c_trial is not None and (self.audio_transport!="direct" or not self.multi_target or not self.inline_image)
+                or self.audio_transport=="direct" and (not self.audio_enabled or self.dsh_receiver is not None
+                    or not direct_input_matches(self.c_trial,self.screen,self.input,self.target_signature,self.target_label))
                 or type(self.multi_target) is not bool or self.multi_target and self.receiver.provider!="deepseek-direct"
                 or len(self.context.encode())>4096 or "\x00" in self.context
                 or not self.context_allowed and self.context
@@ -61,7 +66,7 @@ class NativeFirstCapability:
         # Separate official D recipient is an explicitly reviewed scope,
         # never inferred from the direct first brain provider/key.
         InteractionScope(self.receiver,self.receiver,self.screen,self.input,dsh_receiver=self.dsh_receiver,
-                         target_signature=self.target_signature,target_label=self.target_label)
+                         target_signature=self.target_signature,target_label=self.target_label,c_trial=self.c_trial)
 
 @dataclass(slots=True,repr=False)
 class _Permit:
@@ -121,6 +126,7 @@ class NativeFirstApplication:
         self._dsh_retired_on_shutdown=False
         self._last_selected=None
         self._c_observed=None  # last typed native receipt, scoped to this selected execution owner only
+        self._c_trial_claim=None   # admitted C1 whose actual terminal may still be unknown
         self.projection=HostFirstProjection(host)
         from .official_owner_access import OfficialOwnerAccess
         access=dsh_owner_access if dsh_owner_access is not None else getattr(dsh_dispatch,"__self__",None)
@@ -170,6 +176,8 @@ class NativeFirstApplication:
                         or direct.get("target_signature")!=c.target_signature
                         or direct.get("review",{}).get("target_signature")!=c.target_signature):return None
             elif direct is not None and direct.get("source")=="x11":return None
+            if c.c_trial is not None and (direct is None or direct["review"].get("input")!=c.input
+                    or direct["review"].get("screen")!=c.screen or direct.get("source")!="x11"):return None
             return c
         except Exception:return None
 
@@ -186,7 +194,7 @@ class NativeFirstApplication:
             audio=OfficialListeningAsrAccess.native_recipient(self.gateway) if c.audio_enabled else None
         if c.audio_enabled and audio is None:return None
         scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver,
-                               target_signature=c.target_signature,target_label=c.target_label)
+                               target_signature=c.target_signature,target_label=c.target_label,c_trial=c.c_trial)
         self._last_selected=scope
         return c,scope
 
@@ -250,7 +258,7 @@ class NativeFirstApplication:
         # Direct v2 prebinds independent D targets and the original C
         # target together. Existing legacy selected D remains v1 until
         # explicitly retired; it is never silently adopted as a new owner.
-        if cap.multi_target and h._dsh_task is None:
+        if cap.c_trial is not None or cap.multi_target and h._dsh_task is None:
             return self._bind_multi(admission,scope,cap,consent,grant_revision,profile_ref,c_prior)
         # A is always a non-execution answer within the exact model scope.
         # Candidate new task identity is not an allocated native task/DSH
@@ -281,7 +289,14 @@ class NativeFirstApplication:
     def _bind_multi(self,admission,scope,cap,consent,grant_revision,profile_ref,c_prior):
         from computer_engine.runtime.multi_target_route import ExecutionTarget,MAX_TARGETS
         h=self.host;fresh=set();targets=[];priors=[]
-        if scope.input!="none" and cap.inline_image:
+        if cap.c_trial is not None:
+            # Independent C1: only a fresh typed candidate, never voice,
+            # continuation/revision, or a second outstanding C. A remains
+            # available even while the exact previous C effect is unknown.
+            if (admission.source=="text" and h._dsh_task is None
+                    and self._trial_fresh_c_permitted(c_prior,admission.request_id)):
+                fresh.add(("C","new"))
+        elif scope.input!="none" and cap.inline_image:
             if self._fresh_c_permitted(c_prior):fresh.add(("C","new"))
             if c_prior is not None and c_prior.phase=="scheduled":
                 observed=self._c_observed
@@ -290,7 +305,7 @@ class NativeFirstApplication:
                 targets.append(ExecutionTarget("t1",c_prior.task_id,c_prior.revision+1,
                     frozenset({("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
                     native_task_id=c_prior.native_task_id,context=context,context_allowed=cap.context_allowed))
-        config=self.dsh.configuration() if self.dsh is not None else None
+        config=self.dsh.configuration() if self.dsh is not None and cap.c_trial is None else None
         if config is not None and config.receiver_matches(scope):
             fresh.add(("D","new"))
             # Existing exact owned targets only. The list bound is per
@@ -311,6 +326,18 @@ class NativeFirstApplication:
         return HostTaskSelection(p,profile_ref,h.dsh_project,admission.request_id,1,grant_revision,
               cap.provider_name,None,allowed,cap.max_tokens,context_allowed=True,want_frame=scope.screen!="none",
               targets=targets)
+
+    def _trial_fresh_c_permitted(self,prior,request_id):
+        # Actual existing Host ingress owns candidate identities. Reserve
+        # at most one potentially executable C1; queued ordinary answers
+        # do not consume it. A missing claim/ACK/readback is not a terminal
+        # and must not silently make another input candidate executable.
+        if not self._fresh_c_permitted(prior):return False
+        if self._c_trial_claim is not None:
+            if (prior is None or prior.request_id!=self._c_trial_claim
+                    or self._c_observed is None or self._c_observed[9]!="verified"):return False
+        return not any(rid!=request_id and ("C","new") in turn.ticket.selection.allowed
+                       for rid,turn in self.ingress._turns.items())
 
     def _fresh_c_permitted(self,prior):
         # A bounded old-task manifest does not monopolize all later C.
@@ -433,6 +460,10 @@ class NativeFirstApplication:
                 or (r,rel) not in p.allowed):return False
         if r=="C" and (reserved["frame_hash"] is None or p.scope.input=="none"
                 or not p.capability.inline_image):return False
+        if p.capability.c_trial is not None and r!="A":
+            if (r,rel)!=("C","new") or ticket.input.source!="text" or ticket.binding.source!="text" or (
+                    p.targets is None or h._dsh_task is not None
+                    or not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id)):return False
         selected=None;d_prior=p.d_prior
         if p.targets is not None:
             if r=="A":
@@ -458,6 +489,7 @@ class NativeFirstApplication:
         # bool from renderer creates a task or grants input.
         if self._authorize_owner(ticket,proposal,reserved,p.c_prior,d_prior) is not True:return False
         p.route,p.relation=r,rel;p.selected_target=selected
+        if p.capability.c_trial is not None and r=="C":self._c_trial_claim=ticket.binding.request_id
         return True
 
     def revision_current(self,result,claim,prior_ref):

@@ -14,6 +14,7 @@ from .official_desktop_speech import OfficialListeningAsrAccess
 from .official_owner_access import OfficialOwnerAccess
 from .official_first_dsh import OfficialDshConfiguration
 from .native_first_application import NativeFirstApplication, NativeFirstCapability
+from .native_c_trial import valid_c_trial,direct_input_matches
 from computer_engine.runtime.direct_first_provider import DirectFirstReceiver, KEY_SLOT, NAME
 from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection
 from computer_engine.runtime.native_frame_factory import local_clock_ref
@@ -27,12 +28,15 @@ def direct_keyboard_scope(screen,signature=None,label=None):
                             target_signature=signature,target_label=label)
 
 
-def direct_voice_scope(screen,signature=None,label=None):
-    """Independent P0 voice + text scope; never starts DSH or native input."""
+def direct_voice_scope(screen,signature=None,label=None,*,c_trial=None):
+    """Independent voice + text; C1 range requires a fresh exact scope."""
+    input_range="none" if c_trial is None else "selected-display"
+    if not direct_input_matches(c_trial,screen,input_range,signature,label):
+        raise ValueError("exact explicit direct interaction range required")
     from .direct_listening_asr import direct_recipient
     r=DirectFirstReceiver()
-    return InteractionScope(direct_recipient(),InteractionReceiver(r.provider,r.endpoint,r.configuration),screen,"none",
-                            target_signature=signature,target_label=label)
+    return InteractionScope(direct_recipient(),InteractionReceiver(r.provider,r.endpoint,r.configuration),screen,input_range,
+                            target_signature=signature,target_label=label,c_trial=c_trial)
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -55,6 +59,7 @@ class InstalledDirectSelection:
     dsh_enabled:bool=True
     audio_enabled:bool=True
     audio_transport:str="paired"
+    c_trial:str|None=None
     def __post_init__(self):
         # Explicit installed paths/digests and user-selected official workspace.
         # No search for a running brain, key, private DSH files or workspace.
@@ -64,7 +69,10 @@ class InstalledDirectSelection:
                 or stat.S_IMODE(self.runtime_home.stat().st_mode)&0o077 or type(self.port) is not int or not 1<=self.port<=65535
                 or type(self.dsh_enabled) is not bool or type(self.audio_enabled) is not bool
                 or self.audio_transport not in ("paired","direct")
-                or self.audio_transport=="direct" and (not self.audio_enabled or self.dsh_enabled or self.input!="none")
+                or not valid_c_trial(self.c_trial)
+                or self.c_trial is not None and (self.audio_transport!="direct" or self.display is None)
+                or self.audio_transport=="direct" and (not self.audio_enabled or self.dsh_enabled
+                    or not direct_input_matches(self.c_trial,self.screen,self.input,self.target_signature,self.target_label))
                 or not self.audio_enabled and (self.dsh_enabled or self.input!="none")
                 or type(self.tokens) is not int or not 1<=self.tokens<=16384
                 or not ((not self.dsh_enabled and (self.workspace_id,self.workspace_path,self.agent_preset)==(None,None,None))
@@ -193,7 +201,8 @@ class DirectNativeLauncher:
     def selected(self):
         if not self._base_current() or not os.environ.get(KEY_SLOT) or not local_clock_ref():return None
         if self.config.audio_transport=="direct":
-            return direct_voice_scope(self.config.screen,self.config.target_signature,self.config.target_label)
+            return direct_voice_scope(self.config.screen,self.config.target_signature,self.config.target_label,
+                                      c_trial=self.config.c_trial)
         asr=OfficialListeningAsrAccess.native_recipient(self.gateway) if self.config.audio_enabled else None
         # Scope preserves the last *actual positively verified* recipient;
         # describe_d() separately expires authorization for D submissions.
@@ -234,7 +243,8 @@ class DirectNativeLauncher:
         return NativeFirstCapability(s.selection,s.generation,s.scope.model_receiver,NAME,s.scope.screen,s.scope.input,
             True,self.config.tokens,dsh_receiver=s.scope.dsh_receiver,
             target_signature=s.scope.target_signature,target_label=s.scope.target_label,
-            context_allowed=True,multi_target=True,audio_enabled=self.config.audio_enabled,audio_transport=self.config.audio_transport)
+            context_allowed=True,multi_target=True,audio_enabled=self.config.audio_enabled,audio_transport=self.config.audio_transport,
+            c_trial=self.config.c_trial)
     def _current_capability(self,s,value):
         return value is not None and self._capability(s)==value and value.selection is s.selection
     def _authorize(self,s,ticket,proposal,reserved,c_prior,d_prior):
@@ -315,7 +325,8 @@ class DirectNativeLauncher:
             for attempt in range(2):
                 stage="selection"
                 clock=local_clock_ref()
-                selected=DirectOwnerSelection(s.generation,clock,self.config.tokens)
+                selected=DirectOwnerSelection(s.generation,clock,self.config.tokens,
+                    **({"c_trial":self.config.c_trial} if self.config.c_trial is not None else {}))
                 receiver=DirectFirstReceiver()
                 review=dict(receiver=dict(provider=receiver.provider,provider_name=receiver.provider_name,
                     endpoint=receiver.endpoint,configuration=receiver.configuration,owner_generation=s.generation),
@@ -514,7 +525,8 @@ class DirectNativeLauncher:
             # and the same selected signed ASR receiver on EVERY call;
             # preflight() independently checks exactly the same selection.
             # Only periodic authoritative reads use these combined checks.
-            current_ready_scope=self.ready,current_preflight_scope=self.preflight,audio_enabled=self.config.audio_enabled,audio_transport=self.config.audio_transport),self.close)
+            current_ready_scope=self.ready,current_preflight_scope=self.preflight,audio_enabled=self.config.audio_enabled,
+            audio_transport=self.config.audio_transport,c_trial=self.config.c_trial),self.close)
 
 def installed_factory(config):
     if type(config) is not InstalledDirectSelection:raise ValueError("installed configuration required")

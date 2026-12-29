@@ -53,6 +53,10 @@ class FixturePermit:
     """Explicit test-only counterpart; never installed in production."""
     def __init__(self,owner,binding,lease,grant):
         self.owner=owner;self.binding=binding;self.lease=lease;self.grant=grant
+        # Match the production private owner witness explicitly; these
+        # legacy scheduler fixtures intentionally exercise unrestricted
+        # existing software behavior rather than the new C1-only mode.
+        self.runtime=types.SimpleNamespace(selection=types.SimpleNamespace(c_trial=None))
         self.header=reserve_message(binding,"",request_seq=1,clock_ref=CLOCK,
                   context_allowed=False,want_frame=True,direct=grant)
         self.native_ref=None;self.phase="prepared";self.accepted=None

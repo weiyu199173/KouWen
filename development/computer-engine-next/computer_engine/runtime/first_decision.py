@@ -29,6 +29,16 @@ from .multi_target_route import TargetSet,TargetProposal,MultiTargetDecisionTurn
 FIRST_VERBS = frozenset(("click", "double", "drag", "open", "scroll", "press", "type"))
 CONTEXT_BYTES = 4096
 AUTHORITY_POLL = 0.025
+KEYBOARD_SCROLL_ONCE = "keyboard-scroll-once"
+
+
+def trial_scroll_command(cmd):
+    """One native vertical wheel notch, in the model's unmodified direction."""
+    return (type(cmd) is Command and cmd.verb == "scroll"
+            and set(cmd.args) == {"x", "y", "dx", "dy"}
+            and all(type(v) is int for v in cmd.args.values())
+            and cmd.args["dx"] == 0 and cmd.args["dy"] in (-120, 120))
+
 
 
 def no_frame_first_prompt(*,version=1):
@@ -98,7 +108,7 @@ def action_grammar(brain: SessionBrain, verbs: frozenset[str]) -> str:
         raise ValueError("original acting brain required")
     return _grammar(brain.space, brain.cfg.platform, brain.cfg.app_client, verbs)
 
-def _proposal_valid(decision, frame, space, verbs):
+def _proposal_valid(decision, frame, space, verbs, *, c_trial=None):
     # Validate, do not transform the original model line into a new raw/user
     # command. The original Brain's real action parser still owns dispatch.
     line = decision.proposal
@@ -107,7 +117,9 @@ def _proposal_valid(decision, frame, space, verbs):
     parser = LineParser(width=frame.width, height=frame.height, space=space, elements=None)
     parsed = parser.feed(line + "\n")
     return (len(parsed) == 1 and isinstance(parsed[0], Command)
-            and parsed[0].verb in verbs and not parser.prose and not parser.buffer)
+            and parsed[0].verb in verbs and not parser.prose and not parser.buffer
+            and (c_trial is None or c_trial == KEYBOARD_SCROLL_ONCE
+                 and parsed[0].as_written == line and trial_scroll_command(parsed[0])))
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,7 +218,7 @@ class FirstDecisionAttempt:
                  max_tokens: int, minimal_context="", context_allowed=False,
                  frame_lease: FrameLease | None = None,
                  on_route=lambda _: None, on_text=lambda _: None,
-                 target_set:TargetSet | None=None):
+                 target_set:TargetSet | None=None, c_trial=None):
         if (type(binding) is not Binding or not isinstance(provider, OpenAICompatibleProvider)
                 or provider.name != binding.provider_name or provider.strict_action_stream is not True
                 or type(max_tokens) is not int or not 1 <= max_tokens <= 16384
@@ -225,6 +237,11 @@ class FirstDecisionAttempt:
                     or any(route=="C" for t in target_set.targets for route,_ in t.allowed)
                         and (binding.frame_identity is None or not verbs)):
                 raise ValueError("exact v2 target set/context and native frame required")
+        if c_trial is not None and (c_trial != KEYBOARD_SCROLL_ONCE or target_set is None
+                or verbs not in (frozenset(), frozenset({"scroll"}))
+                or (verbs and binding.source != "text")):
+            raise ValueError("bounded keyboard scroll trial requires exact v2 scope")
+        self._c_trial=c_trial
         self.target_set=target_set
         self.binding, self.provider, self.brain = binding, provider, brain
         self.verbs, self.space = verbs, None
@@ -269,6 +286,12 @@ class FirstDecisionAttempt:
             "电脑操作请求需要澄清授权，不准猜测或改为 D 执行电脑。"
         )
         if f is None:self._prompt=no_frame_first_prompt(version=1 if target_set is None else 2)
+        if c_trial == KEYBOARD_SCROLL_ONCE:
+            self._prompt += ("\n当前是键盘单次滚动联调，仅允许 C/new 一次竖直滚轮刻度。"
+                "仅当用户明确要求滚动当前可见页面且目标可确定时，使用 scroll X Y 0 120（向下）"
+                "或 scroll X Y 0 -120（向上）；由画面选择 X Y。不要补第二步、"
+                "扩大幅度、水平滚动、点击、输入、按键或调用 D。其他请求 A 直答/澄清。"
+                if verbs else "\n当前仅允许 A 直答/澄清；不能执行 C 或委托 D。")
         self._reserve, self._authority, self._owner = reserve_once, authority, owner_current
         self._now, self._stop, self._cap = now_ns, stop, max_tokens
         self._context, self._lease = minimal_context, frame_lease
@@ -371,7 +394,7 @@ class FirstDecisionAttempt:
                     if d.route == "C":
                         if (original is None or self._lease.original_for_owner() is not original
                                 or not self._same_frame(original)
-                                or not _proposal_valid(d,original,self.space,self.verbs)):
+                                or not _proposal_valid(d,original,self.space,self.verbs,c_trial=self._c_trial)):
                             return FirstDecisionResult("blocked_visual")
                         if not self._live():
                             return FirstDecisionResult("unknown")

@@ -32,7 +32,7 @@ from desktop.qa import native_official_companion_text as companion
 from desktop.qa.test_direct_native_launcher import CLOCK, Process, Writer
 
 
-def config_at(root):
+def config_at(root,*,c_trial=None):
     p=root/"verified-python"
     n=root/"verified-owner"
     p.write_bytes(b"synthetic installed interpreter")
@@ -41,9 +41,9 @@ def config_at(root):
     engine.mkdir(mode=0o700)
     sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
     return InstalledDirectSelection(p,sha(p),n,sha(n),engine,8765,None,None,None,
-        screen="selected-display",input="none",display=2,target_signature="c"*64,
+        screen="selected-display",input="none" if c_trial is None else "selected-display",display=2,target_signature="c"*64,
         target_label="Synthetic selected display",dsh_enabled=False,audio_enabled=True,
-        audio_transport="direct")
+        audio_transport="direct",c_trial=c_trial)
 
 
 class AOnlyWriter(Writer):
@@ -94,9 +94,11 @@ class AOnlyWriter(Writer):
 
 
 class StandaloneIntegration(unittest.TestCase):
+    c_trial=None
+    capture_with_driver=False
     def setUp(self):
         root=Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.config=config_at(root)
+        self.config=config_at(root,c_trial=self.c_trial)
         self.h=companion.CompanionHost(Assistant(root/"profile.sqlite3"),dsh=None,dsh_text_only=True,
                                        native_direct_only=True)
         self.enterContext(patch.dict(os.environ,{KEY_SLOT:"synthetic-not-a-real-key"}))
@@ -108,7 +110,7 @@ class StandaloneIntegration(unittest.TestCase):
                                 side_effect=AssertionError("no paired ASR lookup")))
         self.enterContext(patch("desktop.assistant.direct_listening_asr.HTTPSConnection",
                                 side_effect=AssertionError("no live ASR in fixture")))
-        if self._testMethodName=="test_twelve_alternating_keyboard_and_sealed_voice_share_one_conversation":
+        if self.capture_with_driver or self._testMethodName=="test_twelve_alternating_keyboard_and_sealed_voice_share_one_conversation":
             # Keep actual Capture.start bound throughout native owner setup;
             # this case substitutes only the PortAudio device and PCM frames.
             pass  # Driver is installed after the other fixture patches.
@@ -133,8 +135,11 @@ class StandaloneIntegration(unittest.TestCase):
             # startup too; a delayed synthetic launch must not bypass it.
             if not kw["direct_activation_current"]():raise OwnerLaunchStageError("activationBeforeNative")
             self.assertEqual(kw["provider_env"],{KEY_SLOT:"synthetic-not-a-real-key"})
-            self.assertEqual(kw["mode"],"guide")
-            self.assertFalse(kw["drive_selected"])
+            driving=self.c_trial is not None
+            self.assertEqual(kw["mode"],"drive" if driving else "guide")
+            self.assertEqual(kw["drive_selected"],driving)
+            self.assertEqual(kw["direct_review"]["input"],self.config.input)
+            if driving:self.assertEqual(kw["direct_selection"].c_trial,self.c_trial)
             reader=asyncio.StreamReader();writer=AOnlyWriter(reader);pipe=NativePipeOwner(reader,writer)
             await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],
                 drive_selected=kw["drive_selected"],direct_review=kw["direct_review"],display=kw["display"])
@@ -309,7 +314,7 @@ class StandaloneIntegration(unittest.TestCase):
     def guide_review(self):
         from desktop.qa.native_startup_guide import Display,_NativeGuideReview
         d=Display(2,"Synthetic selected display",1440,900,1.,"c"*64)
-        guide=_NativeGuideReview(SimpleNamespace(profile=self.h.assistant.path,audio_transport="direct"),d)
+        guide=_NativeGuideReview(SimpleNamespace(profile=self.h.assistant.path,audio_transport="direct",c_trial=self.c_trial),d)
         self.assertTrue(guide.commit(d,confirmed=True))
         self.assertEqual(guide.scope,self.launcher.selected())
         self.assertEqual(self.reviews,[])
@@ -611,6 +616,142 @@ class StandaloneIntegration(unittest.TestCase):
         self.assertTrue(self.consent.revoke(self.owner))
         self.eventually(lambda:self.processes[0].stopped)
         self.capture.assert_not_called()
+
+
+class StandaloneC1Integration(unittest.TestCase):
+    """Actual Host, scope, native Gate/IPC and bounded ASR source (synthetic devices/cloud)."""
+    from desktop.assistant.native_c_trial import C_TRIAL_KEYBOARD_SCROLL as c_trial
+    capture_with_driver=True
+    setUp=StandaloneIntegration.setUp
+    eventually=StandaloneIntegration.eventually
+    native_send=StandaloneIntegration.native_send
+    editor_send=StandaloneIntegration.editor_send
+    answered=StandaloneIntegration.answered
+    guide_review=StandaloneIntegration.guide_review
+
+    def test_c1_single_scope_old_grant_denied_keyboard_candidate_voice_only_a(self):
+        from desktop.qa.native_startup_guide import Display,_NativeGuideReview
+        from desktop.voice.test_continuous import Driver,wait
+        from desktop.assistant.ordinary_audio_consent import activated_listening_direct
+        # Actual old durable read-only approval does not silently widen.
+        d=Display(2,"Synthetic selected display",1440,900,1.,"c"*64)
+        before=_NativeGuideReview(SimpleNamespace(profile=self.h.assistant.path,audio_transport="direct"),d)
+        self.assertTrue(before.commit(d,confirmed=True))
+        self.assertNotEqual(before.scope,self.launcher.selected())
+        self.assertEqual(before.scope.input,"none")
+        self.assertEqual(self.launcher.selected().input,"selected-display")
+        self.assertFalse(self.consent.store.matches(self.consent.store.observe(),self.launcher.selected()))
+        with patch("desktop.assistant.persistent_interaction_consent._present_current_native_review",return_value=False):
+            self.editor_send("unreviewed widened scope",False)
+        self.assertEqual(self.processes,[])
+        self.assertTrue(self.consent.store.matches(self.consent.store.observe(),before.scope))
+        self.guide_review()
+        chosen=self.launcher.selected()
+        self.assertFalse(self.consent.store.matches(self.consent.store.observe(),before.scope))
+        driver=Driver(self,ordered=True)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value="语音，请向下滚动"):
+            self.native_send("键盘，请向下滚动")
+            self.eventually(lambda:self.answered("键盘，请向下滚动"))
+            app=self.h._native_first_application;writer=self.processes[0].writer
+            self.assertFalse(self.h.snapshot(native=True)["voice"]["active"])
+            self.assertIsNone(self.h._listening_fixture)
+            self.assertIsNone(app.dsh);self.assertIsNone(app.ingress._dsh_target)
+            header=list(writer.headers.values())[0]
+            self.assertEqual(header["v"],2);self.assertEqual(header["source"],"text")
+            self.assertEqual(header["direct_grant"]["input"],"selected-display")
+            self.assertEqual([(t["alias"],t["allowed"]) for t in header["targets"]],[("new",[["C","new"]])])
+            self.assertTrue(self.consent.enable(self.owner))
+            source=self.h._listening_fixture._source
+            self.assertIs(self.h._native_first_application,app)
+            self.assertEqual(self.consent._active.scope,chosen)
+            self.assertIs(type(self.h._listening_fixture._transcribe),DirectListeningAsrAccess)
+            self.assertTrue(self.h._listening_fixture._approval.direct_asr)
+            with self.assertRaises(ValueError):
+                activated_listening_direct(self.owner,self.consent._active) # the ordinary direct P0 mint cannot widen
+            self.assertTrue(wait(lambda:source._scope is not None))
+            for _ in range(34):driver.push(driver.frame(0))
+            self.assertTrue(wait(lambda:source.diagnostic_view()["quietGatePasses"]==1))
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:self.answered("语音，请向下滚动"))
+            voice_header=list(writer.headers.values())[-1]
+            self.assertEqual(voice_header["source"],"voice")
+            self.assertEqual(voice_header["targets"],[])  # model has no physical C or D target
+            self.assertEqual(voice_header["direct_grant"]["input"],"selected-display")
+            self.assertEqual(len(self.processes),1)
+            self.assertEqual(self.reviews,[])
+            # Actual mute remains a microphone operation, not owner retirement.
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(source.join(2))
+            self.assertFalse(self.processes[0].stopped)
+            self.native_send("静音后键盘")
+            self.eventually(lambda:self.answered("静音后键盘"))
+            self.assertEqual(len(self.processes),1)
+            self.assertTrue(self.consent.revoke(self.owner))
+            self.eventually(lambda:self.processes[0].stopped)
+            self.assertFalse(self.consent.store.matches(self.consent.store.observe(),chosen))
+
+    def test_c1_actual_pending_ui_stop_retires_only_exact_candidate_and_keeps_a(self):
+        self.guide_review()
+        self.native_send("initial")
+        self.eventually(lambda:self.answered("initial"))
+        app=self.h._native_first_application;writer=self.processes[0].writer
+        writer.hold=True
+        self.native_send("pending candidate")
+        self.eventually(lambda:writer.pending is not None)
+        self.native_send("ordinary A while pending")
+        actions=self.h.native_first_user_actions()
+        with self.h.lock:
+            turn=app.ingress._active_turn
+            queued=next(t for t in app.ingress._turns.values() if t is not turn)
+            choices=actions["stop_choices"]()
+            self.assertEqual([(c.route,c.task_id,c.revision) for c in choices],
+                             [("P",turn.ticket.binding.task_id,turn.ticket.binding.revision)])
+            self.assertTrue(self.h.snapshot(native=True)["nativeFirstControls"]["stop"])
+            writer.hold=False
+            self.assertEqual(actions["stop_choice"](choices[0]),"pending_requested")
+            self.assertTrue(turn.veto.is_set())
+            self.assertFalse(queued.veto.is_set())
+            self.assertFalse(actions["stop_choice"](choices[0]))
+        self.eventually(lambda:self.answered("ordinary A while pending"))
+        self.assertIsNone(self.h._listening_fixture)
+        self.assertEqual(len(self.processes),1)
+
+    def test_c1_candidate_is_one_outstanding_and_unknown_accept_never_allows_more_input(self):
+        self.guide_review()
+        # No mic opened or attempted. The initial real Host/peer exchange
+        # replies A so that later reservations can be inspected before cloud.
+        self.native_send("initial")
+        self.eventually(lambda:self.answered("initial"))
+        app=self.h._native_first_application;writer=self.processes[0].writer
+        writer.hold=True
+        self.native_send("first pending")
+        self.eventually(lambda:writer.pending is not None)
+        self.native_send("second pending")
+        with self.h.lock:
+            active=app.ingress._active_turn
+            self.assertIsNotNone(active)
+            p=active.ticket.selection.target
+            self.assertEqual(p.capability.c_trial,self.c_trial)
+            self.assertEqual(active.ticket.selection.allowed,frozenset({("A",None),("C","new")}))
+            queued=next(t for t in app.ingress._turns.values() if t is not active)
+            self.assertEqual(queued.ticket.selection.allowed,frozenset({("A",None)}))
+            # Actual Host authorization rejects other relations and D even
+            # against a pending genuine first-request reservation.
+            for r,rel in (("C","continue"),("C","revise"),("D","new")):
+                self.assertFalse(app.authorize(active.ticket,dict(route=r,relation=rel,target_alias="new"),active.reserved))
+            # Reproduce an unknown outcome after local accepted C: the
+            # authenticated exact original reservation is the only authority;
+            # do not fake a native claim, ACK, action, or readback here.
+            self.assertTrue(app.authorize(active.ticket,dict(route="C",relation="new",target_alias="new"),active.reserved))
+            self.assertEqual(app._c_trial_claim,active.ticket.binding.request_id)
+            self.assertFalse(app._trial_fresh_c_permitted(None,"different"))
+        writer.hold=False
+        self.launcher.loop.call_soon_threadsafe(writer._reply,writer.pending)
+        self.eventually(lambda:self.answered("second pending"))
+        self.native_send("A remains usable despite unknown C")
+        self.eventually(lambda:self.answered("A remains usable despite unknown C"))
+        self.assertEqual(list(writer.headers.values())[-1]["targets"],[])
+        self.assertIsNone(self.h._listening_fixture)
+        self.assertEqual(len(self.processes),1)
 
 
 class StandaloneEntry(unittest.TestCase):
