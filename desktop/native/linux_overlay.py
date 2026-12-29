@@ -449,6 +449,14 @@ body[data-kw-linux-anchor]:is([data-plain-real-text=true],[data-renderer=horizon
 body[data-kw-linux-anchor]:is([data-plain-real-text=true],[data-renderer=horizon]) #task-briefs[data-kw-pinned-rail=true] .pet-brief{
  min-height:min(40px,var(--kw-brief-cap,106px))!important;max-height:var(--kw-brief-cap,106px)!important;
 }
+/* The exact quickbar (including the trusted native mic slot) must
+   follow the measured ball as well. The old flex position is not the
+   painted ball position after a native drag or size change. */
+body[data-kw-linux-anchor][data-renderer=horizon] #pet-shortcuts[data-kw-pinned-shortcuts=true]{
+ position:fixed!important;left:var(--kw-shortcut-left,8px)!important;top:var(--kw-shortcut-top,8px)!important;
+ right:auto!important;bottom:auto!important;width:max-content!important;max-width:none!important;
+ align-self:auto!important;z-index:3;pointer-events:none;
+}
 /* Both the reader and rail use the measured, pinned ball, not the
    untransformed flex location. The reader occupies its own available side. */
 body[data-kw-linux-anchor][data-renderer=horizon] #panel[data-kw-pinned-reader=true]{
@@ -516,10 +524,44 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
     if(panel.dataset.kwPinnedReader==='true')delete panel.dataset.kwPinnedReader;
     return null;
   }
-  function alignPinnedSurfaces(rail,panel,b){
+  function pinnedShortcuts(){
+    const bar=document.getElementById('pet-shortcuts');
+    if(!bar)return null;
+    if(document.body.dataset.renderer!=='horizon'){
+      delete bar.dataset.kwPinnedShortcuts;return null;
+    }
+    if(bar.dataset.kwPinnedShortcuts!=='true')bar.dataset.kwPinnedShortcuts='true';
+    return bar;
+  }
+  function alignPinnedShortcuts(bar,b,panel){
+    if(!bar)return null;
+    const q=bar.getBoundingClientRect(),w=q.width,h=q.height,gap=6,margin=8;
+    if(!(w>0&&h>0&&w+2*margin<=innerWidth&&h+2*margin<=innerHeight))return null;
+    const cx=(b.left+b.right)/2,cy=(b.top+b.bottom)/2;
+    const clamp=(v,max)=>Math.max(margin,Math.min(max-margin,v));
+    const y=clamp(cy-h/2,innerHeight-h),x=clamp(cx-w/2,innerWidth-w);
+    const left=['left',Math.floor(b.left-gap-w),Math.round(y)],right=['right',Math.ceil(b.right+gap),Math.round(y)],
+      above=['above',Math.round(x),Math.floor(b.top-gap-h)],below=['below',Math.round(x),Math.ceil(b.bottom+gap)];
+    // Stay beside the orb whenever possible. A wide toolbar in a short
+    // carrier may need the other side or a vertical fallback. No target
+    // is invented if the real area cannot fit.
+    const sideways=document.body.dataset.kwX==='left'?[right,left]:[left,right];
+    const vertical=document.body.dataset.kwY==='top'?[above,below]:[below,above];
+    const blockers=['panel','reminder'].map(id=>document.getElementById(id))
+      .filter(node=>node&&node!==panel&&!node.hidden).map(node=>node.getBoundingClientRect());
+    for(const [side,l,t] of [...sideways,...vertical]){
+      if(l<margin||t<margin||l+w>innerWidth-margin||t+h>innerHeight-margin||
+         blockers.some(r=>l<r.right&&l+w>r.left&&t<r.bottom&&t+h>r.top))continue;
+      setGeometry(bar,{'--kw-shortcut-left':l+'px','--kw-shortcut-top':t+'px'});
+      return {side,box:bar.getBoundingClientRect()};
+    }
+    return null;
+  }
+  function alignPinnedSurfaces(rail,panel,b,shortcuts){
     if(!rail&&!panel)return;
     const horizontal=document.body.dataset.kwX,vertical=document.body.dataset.kwY;
-    const gap=8,low=Math.floor(b.top-gap),high=Math.ceil(b.bottom+gap);
+    const gap=8,low=Math.floor((shortcuts?.side==='above'?shortcuts.box.top:b.top)-gap),
+      high=Math.ceil((shortcuts?.side==='below'?shortcuts.box.bottom:b.bottom)+gap);
     const above=Math.max(0,low-8),below=Math.max(0,innerHeight-8-high);
     // A native drag can preserve its carrier/ball pin while reducing room
     // on the original side. Reflow only the surroundings; prefer the native
@@ -558,7 +600,7 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
   function syncOrbPin(){
     const ball=document.getElementById('summon');
     if(!pin||!ball)return;
-    const rail=pinnedBriefTrack(),panel=pinnedReader();
+    const rail=pinnedBriefTrack(),panel=pinnedReader(),bar=pinnedShortcuts();
     const b=ball.getBoundingClientRect(),w=b.right-b.left,h=b.bottom-b.top;
     if(!(w>0&&h>0&&w+16<=innerWidth&&h+16<=innerHeight))return;
     const x=Math.max(8+w/2,Math.min(innerWidth-8-w/2,pin[0]));
@@ -572,7 +614,9 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
       ball.style.setProperty('transition','none','important');
       ball.style.setProperty('transform','translate('+shiftX+'px,'+shiftY+'px)','important');
     }
-    alignPinnedSurfaces(rail,panel,ball.getBoundingClientRect());
+    const actual=ball.getBoundingClientRect();
+    const shortcuts=alignPinnedShortcuts(bar,actual,panel);
+    alignPinnedSurfaces(rail,panel,actual,shortcuts);
   }
 """ + _LINUX_LAYOUT + r"""
   const orb=document.getElementById('summon');
