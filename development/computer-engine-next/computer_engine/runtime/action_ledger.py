@@ -71,6 +71,9 @@ class ActionLedger:
             at=None
             if m is not None:
                 at=time.monotonic_ns();m.count("native","inputIntent")
+                if getattr(self.seed,"_c2",False):
+                    label={"click":"c2ClickIntent","scroll":"c2ScrollIntent","type":"c2TypeIntent","press":"c2ReturnIntent"}.get(verb)
+                    if label is not None:m.count("native",label)
                 if not self._observed_input and start is not None:m.sample("native","reserveToFirstInputIntent",at-start)
                 if self._last_ack_observation is not None:
                     m.sample("native","ackToNextInputIntent",at-self._last_ack_observation)

@@ -407,7 +407,11 @@ class DirectCScheduler:
                 # neither persistent authorization nor actual task history.
                 if (job is receipt.job and type(permit.native_ref) is NativeCTaskRef
                         and permit.native_ref.matches(x,receipt.native_ref.native_task_id)):
-                    try:permit.retire("original native C job ended")
+                    try:
+                        if (c2 and permit.phase=="transferred" and permit.runtime.executing is permit
+                                and job.done() and not job.cancelled() and job.exception() is None):
+                            permit._normal_job_retired=True
+                        permit.retire("original native C job ended")
                     except Exception:pass
             receipt.job.add_done_callback(done)
         return receipt

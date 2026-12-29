@@ -36,8 +36,8 @@ FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisual
 
 C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",
     "c2TargetRejected","c2PlanAdmitted")
-C2_NATIVE_COUNTS=("c2ClickVerified","c2ScrollVerified","c2TypeVerified","c2ReturnVerified",
-    "c2FocusAfterClick","c2FocusAfterClickAbsent")
+C2_NATIVE_COUNTS=("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnIntent","c2ClickVerified","c2ScrollVerified","c2TypeVerified","c2ReturnVerified",
+    "c2FocusAfterClick","c2FocusAfterClickAbsent","taskRetiredUnknown")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
 EFFECT_COUNTS=("effectPreRejected","effectPostRejected","effectActionMissing","effectScopeLost",

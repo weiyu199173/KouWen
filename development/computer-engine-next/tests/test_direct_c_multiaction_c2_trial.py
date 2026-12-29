@@ -16,7 +16,11 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
     fixture_trial=C2_TRIAL
     header=c1.C1Trial.header;event=c1.C1Trial.event;send=c1.C1Trial.send
     transaction=c1.C1Trial.transaction;submit=c1.C1Trial.submit;accept=c1.C1Trial.accept
-    finish=c1.C1Trial.finish;physical=c1.C1Trial.physical
+    physical=c1.C1Trial.physical
+    async def finish(self):
+        await asyncio.wait_for(self.s.job,5)
+        async with asyncio.timeout(1):
+            while not any(x in ("verified","unknown","retired_unknown","stopped") for x in self.states):await asyncio.sleep(.001)
 
     async def asyncSetUp(self):
         create=ComputerSession.create
@@ -143,22 +147,94 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         await self.start_c("text");await self.finish()
         self.assertEqual(len(self.physical()),2)
         self.assertEqual(self.lanes,["first","verify","continue","verify"])
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","retired_unknown"])
         self.assertFalse(self.seed().action_ledger.ready)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
+        self.assertEqual(counts["c2ClickIntent"],1);self.assertEqual(counts["c2ScrollIntent"],1)
+        self.assertEqual(counts["c2ClickVerified"],1);self.assertNotIn("c2ScrollVerified",counts)
+        self.assertEqual(counts["taskRetiredUnknown"],1)
+
+
+    async def test_retired_unknown_two_acknowledged_actions_then_fresh_explicit_request(self):
+        self.refuse_effect_at=2
+        first=await self.start_c("text");await self.finish()
+        self.assertEqual(self.states,["running","retired_unknown"])
+        old=self.seed();self.assertFalse(old.action_ledger.ready)
+        self.assertEqual(len(self.physical()),2)
+        self.assertIsNone(self.s._direct_owner_runtime.c1_verified_scroll)
+        self.assertIsNone(self.s._direct_owner_runtime.executing)
+        self.refuse_effect_at=None;self.desired=3;self.proposal="scroll 750 500 0 -120"
+        h,tx=self.transaction(2,source="voice",final="synthetic continuous operation")
+        _,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"C");self.assertEqual(len(self.physical()),2)
+        later=await self.accept(h,tx,r);await self.finish()
+        async with asyncio.timeout(1):
+            while len(self.states)<4:await asyncio.sleep(.001)
+        self.assertNotEqual(first["native_ref"]["native_task_id"],later["native_ref"]["native_task_id"])
+        self.assertEqual(len(self.physical()),3);self.assertIsNot(self.seed(),old)
+        self.assertEqual(self.states,["running","retired_unknown","running","verified"])
+        self.assertFalse(old.action_ledger.ready)
+
+
+    async def test_exact_zero_post_retirement_allows_new_explicit_request(self):
+        from computer_engine.runtime.session_seed import SessionSeed
+        before=SessionSeed.before_post
+        def change_target(seed,cmd,frame,item,owner):
+            if seed._first_active:item["target"]={**item["target"],"x":item["target"]["x"]+1}
+            return before(seed,cmd,frame,item,owner)
+        with patch.object(SessionSeed,"before_post",change_target):
+            await self.start_c();await self.finish()
+        self.assertEqual(self.states,["running","retired_unknown"])
+        old=self.seed();self.assertFalse(self.physical());self.assertFalse(old.action_ledger.actions)
+        self.assertFalse(old._sent);self.assertIsNone(old._action)
+        self.desired=1
+        h,tx=self.transaction(2,source="text",final="synthetic continuous operation")
+        _,r=await self.submit(h,tx);await self.accept(h,tx,r)
+        await self.finish()
+        async with asyncio.timeout(1):
+            while len(self.states)<4:await asyncio.sleep(.001)
+        self.assertEqual(self.states,["running","retired_unknown","running","verified"])
+        self.assertEqual(len(self.physical()),1)
+
+    async def test_missing_native_clock_is_unknown_not_clean_retired(self):
+        self.omit_clock=True
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.states,["running","unknown"])
+
+    async def test_c2_scroll_direction_verifier_and_only_verified_singleton_context(self):
+        self.proposal="scroll 750 500 0 120";self.desired=1
+        await self.start_c();await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+        self.assertIn('"proposal":"scroll X Y 0 120"',self.posts[0]["messages"][0]["content"])
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
+        self.assertEqual(counts["c2ScrollIntent"],1);self.assertEqual(counts["c2ScrollVerified"],1)
+        req=self.posts[-1]["messages"][-1]["content"]
+        text=next(x["text"] for x in req if x["type"]=="text")
+        self.assertIn("one vertical wheel notch down",text)
+        self.assertIn("Judge whole-task completion separately",text)
+        self.assertEqual(self.s._direct_owner_runtime.c1_verified_scroll[3],"down")
+        h,tx=self.transaction(2,source="text",final="synthetic ordinary question")
+        _,r=await self.submit(h,tx)
+        content=self.posts[-1]["messages"][-1]["content"]
+        payload=json.loads(next(x["text"] for x in content if x["type"]=="text"))
+        self.assertEqual(payload["prior_verified_scroll"],"down")
+        await self.accept(h,tx,r)
+        self.assertEqual(len(self.physical()),1)
 
     async def test_two_lines_never_post_a_prefix(self):
         self.plans=["scroll 750 500 0 120\nclick 750 500"]
         await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),1)
         self.assertEqual(self.lanes,["first","verify","continue"])
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","retired_unknown"])
 
     async def test_truncated_continuation_never_posts_prefix(self):
         self.truncated=True
         await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),1)
         self.assertEqual(self.lanes,["first","verify","continue"])
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","retired_unknown"])
 
     async def test_stop_between_second_ack_and_effect(self):
         self.wait_at=2;self.wait_verify=asyncio.Event()
@@ -169,13 +245,13 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         await self.s.receive(json.dumps(dict(type="kouwen.speech.cancel",
             data=dict(scope="task",id=str(r["native_ref"]["native_task_id"])))))
         self.assertTrue(old.done());self.assertEqual(len(self.physical()),2)
-        self.assertNotIn("verified",self.states);self.assertIsNone(self.s._direct_owner_runtime.executing)
+        self.assertNotIn("verified",self.states);self.assertNotIn("retired_unknown",self.states);self.assertIsNone(self.s._direct_owner_runtime.executing)
 
     async def test_keyboard_requires_actual_attested_field(self):
         self.plans=["type synthetic"]
         await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),1)
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","retired_unknown"])
         counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["continuation"]["counts"]
         self.assertEqual(counts["c2FocusUnavailable"],1)
 
@@ -195,7 +271,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         self.focus_fixture=True;self.focus_navigation=False;self.plans=["type synthetic","press return"]
         await self.start_c();await self.finish()
         self.assertEqual([c["line"] for c in self.physical()],["click 160 90 left","type synthetic"])
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","retired_unknown"])
 
     async def test_changed_live_focus_token_cannot_reuse_source_receipt(self):
         self.focus_fixture=True;self.plans=["type synthetic"]
@@ -205,7 +281,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         self.before_continuation=other_focus
         await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),1)
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","retired_unknown"])
 
     async def test_disappeared_live_focus_cannot_reuse_source_receipt(self):
         self.focus_fixture=True;self.plans=["type synthetic"]
@@ -215,7 +291,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         self.before_continuation=other_focus
         await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),1)
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","retired_unknown"])
 
     async def test_original_known_risky_target_not_replaced_with_navigation_semantic(self):
         from freefall.safety.gate import SafetyGate
@@ -244,7 +320,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),4)
         self.assertEqual(self.lanes,["first","verify"]+["continue","verify"]*3)
-        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(self.states,["running","retired_unknown"])
         self.assertTrue(self.seed().action_ledger.ready)
 
 

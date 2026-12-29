@@ -245,7 +245,13 @@ def valid_reply_wire(value):
                         return False
                     if r["native_task_id"] is not None and n["native_task_id"]!=r["native_task_id"]:return False
         elif extra or op in ("computer_state","reobserve"):return False
-        return v1_reply(_legacy_message(value))
+        legacy=_legacy_message(value)
+        # Only this v2 new C terminal wire may express clean retirement
+        # without independent visual outcome. The v1 enum remains unchanged.
+        if op=="computer_state" and value.get("status")=="retired_unknown":
+            if route!="C" or value["target_alias"]!="new" or value["execution_ref"]["prior_revision"] is not None:return False
+            legacy["status"]="unknown"
+        return v1_reply(legacy)
     except (ValueError,TypeError,KeyError,UnicodeError):return False
 
 

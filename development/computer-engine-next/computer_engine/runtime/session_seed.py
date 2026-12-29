@@ -450,14 +450,21 @@ class SessionSeed:
         relabel a frame, crop the model payload, recapture or post again.
         """
         from .verified_readback import matches_frame,retained,readback_after_ack
-        if (not required or not self.lease.scroll_target_bound or action.verb!="scroll"
-                or action.frame is not self.frame or action.identity!=self.binding.frame_identity
-                or action.line!=self.command.as_written
-                or not self.lease.scroll_target_matches(action.frame,self.command)):
-            return None
+        if not required or action.verb!="scroll":return None
+        if self._c2:
+            from .chained_trial import c2_command_key
+            from .first_decision import trial_scroll_command
+            cmd=self._c2_action_cmd
+            if (not trial_scroll_command(cmd) or c2_command_key(cmd)!=self._c2_action_key
+                    or action.line!=cmd.as_written or self._effect_pin is None):return None
+        else:
+            cmd=self.command
+            if (not self.lease.scroll_target_bound or action.frame is not self.frame
+                    or action.identity!=self.binding.frame_identity or action.line!=cmd.as_written
+                    or not self.lease.scroll_target_matches(action.frame,cmd)):return None
         s=self._owner;base=action.identity;mapping=base.mapping
         w,h=mapping.frame_width,mapping.frame_height
-        x,y=self.command.args["x"],self.command.args["y"]
+        x,y=cmd.args["x"],cmd.args["y"]
         # Same bounded neighborhood as the original scroll-point witness.
         # Clipping at the physical edge is only for candidate selection:
         # it neither extends the pre-action witness nor grants input.
@@ -576,8 +583,8 @@ class SessionSeed:
             ok,stamp=command_clock(self._ack,base,required=required)
             if not ok:return None
             timeout=min(2.0,b.cfg.app_response_timeout_s)
-            if self.lease.scroll_target_bound:
-                # C1 always requires the native absolute command clock;
+            if self.lease.scroll_target_bound or self._c2 and action.verb=="scroll":
+                # C1/C2 scroll always requires the native absolute command clock;
                 # leave every other C/legacy readback path untouched.
                 if stamp is None:return None
                 f=await self._scroll_readback_frame(action,timeout,required)

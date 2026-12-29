@@ -68,6 +68,7 @@ class DirectPermit:
         self.frame=frame;self.binding=None;self.lease=None;self.provider=None;self.minimal_context=""
         self.accepted=None;self.phase="prepared";self.native_ref=None
         self._transfer_stop=None
+        self._normal_job_retired=False
         self._effect_provider=None;self._effect_decider=None
     def request_current(self):
         try:
@@ -102,7 +103,7 @@ class DirectPermit:
             return False
         if [accept["route"],accept["relation"]] not in self.grant["allowed"]:return False
         self.accepted=dict(accept);self.phase="accepted"
-        if is_scroll_trial(self.runtime.selection.c_trial) and accept["route"]=="C":
+        if is_direct_trial(self.runtime.selection.c_trial) and accept["route"]=="C":
             self.runtime.c1_verified_scroll=None
         return True
     def bind_transfer(self,header,reserved,ref,job):
@@ -325,7 +326,7 @@ class DirectOwnerBootstrap:
                         and max_tokens==cap and space==NORM1000 and actual_verbs==verbs and p.request_current())
                 prior_scroll=None
                 fact=self.c1_verified_scroll
-                if (scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and verbs==frozenset({"scroll"})
+                if (direct_trial_source_allowed(self.selection.c_trial,header["source"]) and verbs==(frozenset({"click","scroll"}) if is_c2_trial(self.selection.c_trial) else frozenset({"scroll"}))
                         and header["context_allowed"] is True and b.frame_identity is not None
                         and fact is not None and fact[:3]==(self.scope_epoch,self.scope_key,b.frame_identity.epoch)):
                     prior_scroll=fact[3]

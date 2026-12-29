@@ -86,9 +86,12 @@ class ActionEffectWitness:
                 self._count("effectQuestionShape");return None
             scroll_context=""
             from .first_decision import trial_scroll_command
-            if (getattr(self.seed.lease,"scroll_target_bound",False) and action.verb=="scroll"
-                    and trial_scroll_command(self.seed.command)):
-                c=self.seed.command;a=c.args
+            c2=getattr(self.seed,"_c2",False)
+            scroll_cmd=self.seed._c2_action_cmd if c2 else self.seed.command
+            if (action.verb=="scroll" and trial_scroll_command(scroll_cmd)
+                    and (c2 or getattr(self.seed.lease,"scroll_target_bound",False))
+                    and action.line==scroll_cmd.as_written):
+                a=scroll_cmd.args
                 direction="down" if a["dy"]>0 else "up"
                 scroll_context=(
                     f" This was one vertical wheel notch {direction} at original image pixel "
@@ -99,11 +102,11 @@ class ActionEffectWitness:
                     "A small but concrete direction-consistent relative displacement of actual page "
                     "content or scrollbar position is sufficient; ignore unrelated overlays, pet "
                     "animations, cursor, and other regions. Do not infer success from the ACK or "
-                    "arbitrary changed pixels. This C1 task requested only a small scroll, not "
-                    "arrival at the end of the page."
+                    "arbitrary changed pixels. This action is a single scroll, not proof "
+                    "of arrival at the end of the page."
                 )
-            if getattr(self.seed,"_c2",False):
-                scroll_context=(" This is one action of the user's original multi-action task. "
+            if c2:
+                scroll_context+=(" This is one action of the user's original multi-action task. "
                     "For a click verify the actual selected target response, including visible focus if relevant. "
                     "For type verify the intended literal text is visible in the same field. "
                     "For Return verify the actual submitted navigation/result, not an ACK. "
