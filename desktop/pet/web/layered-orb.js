@@ -350,10 +350,14 @@ function cancelPaint(){
  idleTimer=raf=0;
 }
 function requestPaint(){
+ if(document.body.dataset.renderer==='horizon')return;
  if(!pageAway&&!document.hidden&&!raf)raf=requestAnimationFrame(paint);
 }
 function paint(t){
  raf=0;
+ // The final VIS renderer owns this canvas. The sprite bank must not
+ // paint over it or clear its pose.
+ if(document.body.dataset.renderer==='horizon')return;
  if(pageAway||document.hidden)return;
  const requested='', prior=orb.dataset.visualPose, picked=null;
  const taskPhase=document.body.dataset.phase;

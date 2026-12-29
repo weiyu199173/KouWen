@@ -62,6 +62,7 @@ ASSETS = {"/": ("index.html", "text/html"), "/pet.css": ("pet.css", "text/css"),
           "/window-glass.css": ("window-glass.css", "text/css"),
           "/black-hole.js": ("black-hole.js", "text/javascript"),
           "/layered-orb.js": ("layered-orb.js", "text/javascript"),
+          "/horizon.js": ("horizon.js", "text/javascript"),
           **{f"/{asset}": (asset, "image/webp") for asset in
              (*(f"face-{i}.webp" for i in range(9)), *(f"disk-{i}.webp" for i in range(9)), "wave-10.webp")}}
 TIMELINE_ASSETS = {"/order-demo.js": ("order-demo.js", "text/javascript"),

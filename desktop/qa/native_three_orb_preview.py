@@ -137,6 +137,13 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,pa
     if (renderer=="three")!=(archive is not None):raise ValueError("Explicit archive required only for Three")
     vendor=verified_offline_modules(archive) if renderer=="three" else {}
     html=(WEB/"index.html").read_text()
+    # This is only an explicit historical, read-only comparison. Production
+    # now owns Horizon exclusively; keep the legacy comparison outside it.
+    final_script='<script defer src="horizon.js"></script>'
+    final_renderer=' data-renderer="horizon"'
+    if html.count(final_script)!=1 or html.count(final_renderer)!=1:
+        raise ValueError("Unexpected final renderer mount")
+    html=html.replace(final_script,'').replace(final_renderer,'')
     marker='<script defer src="layered-orb.js"></script>'
     if html.count(marker)!=1 or html.count('<html lang="zh-CN">')!=1:raise ValueError("Unexpected original desktop page")
     # In the Three-only response the classic metrics/startup script owns

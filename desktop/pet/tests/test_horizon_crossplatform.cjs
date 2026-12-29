@@ -42,3 +42,21 @@ test('optical model exact same final public design, not legacy WebP',()=>{
  const a=new Rig('act').step(.2),b=new publicModel.Rig('act').step(.2);
  assert.deepEqual(a,b);assert.deepEqual(render(110,88,a),publicModel.render(110,88,b));
 });
+test('desktop pet page actually mounts the final renderer instead of the legacy plates',()=>{
+ const html=fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8');
+ assert.match(html,/<body[^>]*data-renderer="horizon"/);
+ assert.match(html,/<script defer src="horizon\.js"><\/script>/);
+ // Legacy painters must yield the same canvas once the final renderer owns it.
+ const layered=fs.readFileSync(path.join(__dirname,'../web/layered-orb.js'),'utf8');
+ assert.ok(layered.includes("document.body.dataset.renderer==='horizon'"));
+ const legacy=fs.readFileSync(path.join(__dirname,'../web/black-hole.js'),'utf8');
+ assert.ok(legacy.includes("document.body.dataset.renderer!=='horizon'"));
+});
+test('Host asset allowlist actually serves every script and style the page links',()=>{
+ // A 404 here silently restores the legacy face, so the mount above must be provable end to end.
+ const html=fs.readFileSync(path.join(__dirname,'../web/index.html'),'utf8');
+ const host=fs.readFileSync(path.join(__dirname,'../../host.py'),'utf8');
+ const linked=[...html.matchAll(/<(?:script|link)[^>]*?(?:src|href)="([^"]+)"/g)].map(match=>match[1]);
+ assert.ok(linked.includes('horizon.js'));
+ for(const name of linked)assert.ok(host.includes(`"/${name}": ("${name}"`),`Host ASSETS 缺少 ${name}`);
+});

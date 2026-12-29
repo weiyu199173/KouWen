@@ -391,6 +391,7 @@
   function stop() { if(timer) clearTimeout(timer); if(raf) cancelAnimationFrame(raf); timer=raf=last=0; }
   function hide() { canvas.hidden=true; delete summon.dataset.orbReady; }
   function canDraw(){return !failed && !lost && !pageAway && !document.hidden && visible && !contrast.matches &&
+    document.body.dataset.renderer!=='horizon' &&
     document.body.dataset.positioned!=='true' && summon.isConnected;}
   // The ordinary approved plate renderer supplies the visible pixels.
   // Reuse the exact appearance/proximity policy without running an unseen

@@ -22,6 +22,9 @@ from desktop.qa.native_three_orb_preview import (
 class ThreeNativePreviewTest(unittest.TestCase):
     def test_normal_routes_not_changed_and_only_explicit_read_only_markup(self):
         self.assertNotIn("/three-orb-preview.mjs",ASSETS)
+        archived=preview_assets("canvas2d")
+        self.assertNotIn(b'data-renderer="horizon"',archived["/"][0])
+        self.assertNotIn(b'src="horizon.js"',archived["/"][0])
         self.assertNotIn("/orb-motion-contract.mjs",ASSETS)
         self.assertNotIn("/three-r180/three.module.min.js",ASSETS)
         a=preview_assets("canvas2d")

@@ -12,7 +12,7 @@ _WEB = Path(__file__).resolve().parents[1] / "pet" / "web"
 _ASSETS = {
     _HOME: ("index.html", b"text/html"),
     **{_ORIGIN + b"/" + name.encode(): (name, b"text/javascript") for name in
-       ("pet.js", "task-review.js", "bridge.js", "black-hole.js", "layered-orb.js")},
+       ("pet.js", "task-review.js", "bridge.js", "black-hole.js", "layered-orb.js", "horizon.js")},
     **{_ORIGIN + b"/" + name.encode(): (name, b"text/css") for name in
        ("pet.css", "visual-refresh.css", "pearl-components.css", "window-glass.css")},
     **{_ORIGIN + b"/" + name.encode(): (name, b"image/webp") for name in
