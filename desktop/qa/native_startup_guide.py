@@ -213,7 +213,7 @@ def metrics_record(line):
     try:v=json.loads(line)
     except (ValueError,UnicodeError):return None
     if type(v) is not dict:return None
-    tags={"kouwenLocalTiming":{"first","voiceLatestActivation","startup"},
+    tags={"kouwenLocalTiming":{"first","voiceLatestActivation","startup","briefing"},
           "kouwenLocalResources":{"roots"},"kouwenLocalNativeTiming":{"owner"}}
     tag=[k for k in tags if v.get(k)==1]
     if len(tag)!=1:return None

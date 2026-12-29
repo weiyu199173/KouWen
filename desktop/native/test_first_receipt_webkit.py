@@ -114,6 +114,74 @@ class FirstReceiptWebKit(unittest.TestCase):
             const layout=JSON.parse(window.fixtureLayout);
             return layout.areas.some(a=>a[0]<=x&&x<a[2]&&a[1]<=y&&y<a[3]);
           }
+          // Exercise production native voice state, not just terminal-only
+          // snapshots, including focus on the first reply and a held reader.
+          const beforeDiagnostics=XukongPet.briefingDiagnostic(),voiceRows=[];
+          const uiVoice={available:true,active:true,stage:'instruction',captureRevision:7,
+                         hint:'正在聆听。',asrBusy:false,notice:null};
+          const voiceRecord=(n,status='answer')=>{
+            const text=status==='waiting'?'':status==='provisional'?'正在生成 '+n:
+              '原生语音答复 '+n+'。'+(n%2===0?'这是较长的合成文字。'.repeat(55):'合成短句。');
+            return {requestId:id(n+300),taskId:id(n+600),revision:1,inputText:'合成语音问题 '+n,
+              status,text,...(status==='waiting'?{}:{route:'A'})};
+          };
+          let latestText='',latestCard=null;
+          const projectVoice=(n,status)=>{
+            const row=voiceRecord(n,status),records=[...voiceRows.slice(-2),row];
+            const snapshot={phase:latestText?'done':'idle',detail:latestText,taskId:null,receiptCurrent:false,
+              ...(latestText?{replySource:'local_chat'}:{}),dshTextOnly:true,dshTextReceiver:'deepseek',
+              officialWorkbench:{available:false},nativeMicControl:true,nativeFirstControls:{text:true,stop:false},
+              voice:{...uiVoice,asrBusy:status!=='answer'},
+              nativeFirstDecision:{scope:id(1234),records}};
+            if(status==='answer'){
+              latestText=row.text;snapshot.phase='done';snapshot.detail=latestText;snapshot.replySource='local_chat';
+              voiceRows.push(row);
+            }
+            XukongPet.render(snapshot);XukongPet.observeHost(snapshot);__kwNativeReport();
+            if(status!=='answer')return null;
+            XukongPet.briefingDiagnostic();
+            return [...document.querySelectorAll('#task-briefs > .pet-brief')].find(
+              node=>node.querySelector('.pet-brief-summary').textContent.startsWith('原生语音答复 '+n+'。'));
+          };
+          const voiceLayouts=[];
+          r.voiceChurn=true;r.nativeVoiceSlot=true;r.voiceFocus=false;
+          // An unmapped/offscreen native window cannot genuinely obtain
+          // desktop focus. Model the *sticky CSS match* at this one test
+          // seam while all layout and paint consumers remain production JS.
+          const voiceRail=$('task-briefs'),nativeMatches=voiceRail.matches.bind(voiceRail);
+          let stickyFocus=false;
+          voiceRail.matches=selector=>selector===':hover, :focus-within'&&stickyFocus?true:nativeMatches(selector);
+          for(let n=1;n<=9;n++){
+            projectVoice(n,'waiting');projectVoice(n,'provisional');
+            latestCard=projectVoice(n,'answer');
+            if(n===1&&latestCard){
+              latestCard.querySelector('.pet-brief-main').focus();
+              stickyFocus=true;
+              r.voiceFocus=voiceRail.matches(':hover, :focus-within');
+            }
+            const q=latestCard?.getBoundingClientRect(),ball=$('summon').getBoundingClientRect(),
+              layout=JSON.parse(window.fixtureLayout);
+            r.voiceChurn=r.voiceChurn&&!!q&&clean(q,ball)&&
+              hitsFixtureLatest(latestCard)&&getComputedStyle(latestCard).visibility!=='hidden'&&
+              getComputedStyle(latestCard).display!=='none';
+            const mic=layout.areas[layout.nativeMic];
+            r.nativeVoiceSlot=r.nativeVoiceSlot&&!!mic&&q&&
+               (q.right<=mic[0]||q.left>=mic[2]||q.bottom<=mic[1]||q.top>=mic[3]);
+            voiceLayouts.push(window.fixtureLayout);
+          }
+          stickyFocus=false;voiceRail.matches=nativeMatches;
+          r.voiceLayouts=voiceLayouts;
+          r.voiceDiagnostics=Object.fromEntries(['hostA','projectedA','admittedA','paintedA'].map(k=>
+              [k,XukongPet.briefingDiagnostic()[k]-beforeDiagnostics[k]]));
+          if(latestCard){
+            latestCard.querySelector('.pet-brief-main').onclick({isTrusted:true});
+            const oldText=$('task-bound-summary').textContent;
+            projectVoice(10,'waiting');projectVoice(10,'provisional');projectVoice(10,'answer');
+            r.readerNewNotice=!$('receipt-latest').hidden&&$('task-bound-summary').textContent===oldText;
+            $('receipt-latest').onclick({isTrusted:true});
+            r.readerUpdated=$('task-bound-summary').textContent===latestText;
+            $('close-panel').onclick();__kwNativeReport();
+          }else r.readerNewNotice=r.readerUpdated=false;
           return JSON.stringify(r);
         })()"""
         result, errors = [], []
@@ -149,6 +217,15 @@ class FirstReceiptWebKit(unittest.TestCase):
         panel_focus=tuple(after_areas[i] for i in after[0][1])
         self.assertTrue(hits(*scroll,panel_focus), 'scroll in native focus/input shape')
         self.assertTrue(hits(*close,panel_focus), 'close in native focus/input shape')
+        voice_layouts=result[0].pop("voiceLayouts")
+        for layout in voice_layouts:
+            parsed=validated_native_first_layout(layout,16,native_mic=True)
+            self.assertIsNotNone(parsed)
+            self.assertTrue(parsed[1], "native mic slot remains separate during active voice")
+        self.assertEqual(result[0].pop("voiceDiagnostics"),dict(hostA=9,projectedA=9,admittedA=9,paintedA=9))
+        self.assertTrue(result[0].pop("voiceFocus"), "synthetic WebKit focus exercises the formerly sticky gate")
+        for key in ("voiceChurn","nativeVoiceSlot","readerNewNotice","readerUpdated"):
+            self.assertTrue(result[0].pop(key),key)
         self.assertEqual(result, [dict(compact=True,previewGone=True,question=True,heading=True,closeCompact=True,previewVisible=True,owner='receipt',match=True,
            onlyLiteral=True,bodyVisible=True,scrollable=True,closeVisible=True,unrelated='none',
            commands='none',canReadEnd=True,railFollows=True,readerFollows=True,

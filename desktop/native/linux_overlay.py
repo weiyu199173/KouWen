@@ -283,6 +283,57 @@ def validated_linux_layout(message,placement):
     except (ValueError,TypeError,KeyError):return None
 
 
+_BRIEFING_COUNTS=frozenset(("observations","hostA","projectedA","admittedA","paintedA",
+    "holdHidden","holdPanel","holdHover","holdRail","birthBlocked",
+    "lastCurrentA","lastVisibleA","lastQueued","lastRail","lastPanel"))
+
+def validated_briefing_diagnostic(message):
+    """Local aggregate renderer evidence only. Never accept content or authority."""
+    if type(message) is not str or len(message)>1024:return None
+    def unique(pairs):
+        value=dict(pairs)
+        if len(value)!=len(pairs):raise ValueError("duplicate field")
+        return value
+    try:row=json.loads(message,object_pairs_hook=unique)
+    except (ValueError,TypeError):return None
+    if (type(row) is not dict or set(row)!=_BRIEFING_COUNTS|{"schema"}
+            or type(row["schema"]) is not int or row["schema"]!=1
+            or any(type(row[k]) is not int or not 0<=row[k]<=1000000 for k in _BRIEFING_COUNTS)):
+        return None
+    return row
+
+class _BriefingDiagnosticSampler:
+    """One asynchronous own-renderer read, only on opt-in aggregate timing."""
+    SCRIPT="JSON.stringify(window.XukongPet?.briefingDiagnostic?.()??null)"
+    def __init__(self,GLib,core,view,current):
+        self._glib,self._core,self._view,self._current=GLib,core,view,current
+        self._closed=False;self._pending=False
+        self._timer=GLib.timeout_add(2000,self.sample)
+    def sample(self):
+        if self._closed:return False
+        if self._pending or not self._current():return True
+        self._pending=True
+        try:self._view.run_javascript(self.SCRIPT,None,self._received,None)
+        except Exception:self._pending=False
+        return True
+    def _received(self,view,result,_):
+        self._pending=False
+        if self._closed or view is not self._view or not self._current():return
+        try:row=validated_briefing_diagnostic(view.run_javascript_finish(result).get_js_value().to_string())
+        except Exception:return
+        if row is not None:self._core._native_briefing_diagnostic=row
+    def close(self):
+        self._closed=True
+        if self._timer is not None:
+            if self._glib.MainContext.default().find_source_by_id(self._timer):
+                self._glib.source_remove(self._timer)
+            self._timer=None
+
+def start_briefing_diagnostic(GLib,core,view,current):
+    if getattr(core,"_measure_native_first",False) is not True:return None
+    return _BriefingDiagnosticSampler(GLib,core,view,current)
+
+
 def compact_keyboard_origin(work,center,size):
     """Place only our own compact native editor clear of the measured ball."""
     l,t,w,h=work;cx,cy,oh=center;aw,ah=size
@@ -1433,10 +1484,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         return fail('原生浮球尚未核实居中或有效点击区域，已关闭。'+json.dumps(diagnostic,separators=(',',':')))
     timer=GLib.timeout_add(150,check)
     mic_timer=GLib.timeout_add(150,native_mic.refresh) if native_mic is not None else None
+    briefing_sampler=start_briefing_diagnostic(GLib,core,view,
+        lambda:revealed and not failure and window.get_mapped() and local_page(view.get_uri(),server.origin))
     signals=[GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,n,lambda:(window.destroy(),False)[1])
              for n in (signal.SIGINT,signal.SIGTERM)]
     try:Gtk.main()
     finally:
+        if briefing_sampler is not None:briefing_sampler.close()
         for source in [timer,*([mic_timer] if mic_timer is not None else []),*([layout_probe] if layout_probe else []),*([motion_poll] if motion_poll else []),*signals]:
             if GLib.MainContext.default().find_source_by_id(source):GLib.source_remove(source)
         try:

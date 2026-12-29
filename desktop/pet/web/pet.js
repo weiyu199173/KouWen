@@ -229,6 +229,43 @@
   let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, nativeMicControl=false, nativeFirstControls=null;
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
+  // Local anonymous diagnostic only; no text, key, ID, coordinates or
+  // permission is exported. Bounded distinct sets stay inside this page.
+  const diagnosticSets={host:new Set(),projected:new Set(),admitted:new Set(),painted:new Set()};
+  const briefDiagnostic={schema:1,observations:0,hostA:0,projectedA:0,admittedA:0,paintedA:0,
+    holdHidden:0,holdPanel:0,holdHover:0,holdRail:0,birthBlocked:0,
+    lastCurrentA:0,lastVisibleA:0,lastQueued:0,lastRail:0,lastPanel:0};
+  let receiptLatestKey=null;
+  function incBriefDiagnostic(k){briefDiagnostic[k]=Math.min(1000000,briefDiagnostic[k]+1);}
+  function rememberDiagnostic(set,key){
+    const a=diagnosticSets[set];
+    if(typeof key==='string'&&a.size<256)a.add(key);
+  }
+  const isOrdinaryFirstA=c=>c?.firstInput===true&&c.status==='first-answer';
+  function updateReceiptLatest(records){
+    const panel=$('panel'),button=$('receipt-latest');
+    const selected=detailCardKey&&briefModel?.select(detailCardKey);
+    let next=null;
+    if(!panel.hidden&&petView==='receipt'&&selected?.firstInput===true){
+      for(const c of records)if(isOrdinaryFirstA(c)&&c.current&&c.ordinal>selected.ordinal&&
+          (!next||c.ordinal>next.ordinal))next=c;
+    }
+    receiptLatestKey=next?.key||null;
+    button.hidden=!receiptLatestKey;
+  }
+  function briefingDiagnostic(){
+    try{
+      for(const [key,row] of briefNodes){
+        const c=briefModel?.select(key),node=row.item;
+        if(!isOrdinaryFirstA(c)||!node.isConnected||$('task-briefs').hidden)continue;
+        const q=node.getBoundingClientRect(),style=getComputedStyle(node),railStyle=getComputedStyle($('task-briefs'));
+        if(q.width>0&&q.height>0&&q.right>0&&q.bottom>0&&q.left<innerWidth&&q.top<innerHeight&&
+           style.display!=='none'&&style.visibility!=='hidden'&&railStyle.display!=='none')rememberDiagnostic('painted',key);
+      }
+    }catch{}
+    return {...briefDiagnostic,hostA:diagnosticSets.host.size,projectedA:diagnosticSets.projected.size,
+      admittedA:diagnosticSets.admitted.size,paintedA:diagnosticSets.painted.size};
+  }
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
   const briefNodes=new Map();
   let briefFrame=null;
@@ -671,8 +708,22 @@
     if(!briefModel)return;
     const parent=$('task-briefs'),now=performance.now();
     const m=briefMetrics(),reduced=reducedBriefMotion();
-    const hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within')||
-      Boolean(m.pinned&&parent.dataset.kwPinnedEmpty==='true');
+    const panelOpen=!$('panel').hidden,railEmpty=Boolean(m.pinned&&parent.dataset.kwPinnedEmpty==='true');
+    const readerBeside=panelOpen&&petView==='receipt'&&m.pinned&&
+      $('panel').dataset.kwPinnedReader==='true'&&!railEmpty;
+    // Native toolbar focus handover or an old fixed reply under the cursor
+    // must not indefinitely prevent a new ordinary answer being admitted.
+    // An open reader retains its exact old content; its header signals any
+    // new answer even where the physical rail has no available space.
+    const hovering=parent.matches(':hover, :focus-within');
+    const hold=document.hidden||(panelOpen&&!readerBeside)||railEmpty||
+      (nativeFirstControls===null&&hovering);
+    if(!frameOnly){
+      if(document.hidden)incBriefDiagnostic('holdHidden');
+      if(panelOpen&&!readerBeside)incBriefDiagnostic('holdPanel');
+      if(hovering)incBriefDiagnostic('holdHover');
+      if(railEmpty)incBriefDiagnostic('holdRail');
+    }
     if(m.pinned&&parent.style.getPropertyValue('--kw-brief-cap')!==m.cap+'px')parent.style.setProperty('--kw-brief-cap',m.cap+'px');
     let v=briefModel.view(now,{hold}),structural=false;
     const variable=m.pinned||plainRealMode||v.visible.some(bodyOnly)||bodyOnly(v.next)||bodyOnly(v.blockedFixed);
@@ -813,7 +864,7 @@
           if(parking!==null){candidate=v.blockedFixed;birth=parking;blocked=true;}
         }
       }
-      if(birth===null)break;
+      if(birth===null){if(!frameOnly)incBriefDiagnostic("birthBlocked");break;}
       const key=candidate.key;
       planned.set(key,birth);
       const admitted=blocked?briefModel.admitBlockedFixed(key,now):briefModel.admit(key,now);
@@ -821,7 +872,17 @@
       v=briefModel.view(now,{hold});reconcile(v.visible);
     }
     if(!v.next)nextBriefMeasure=null;
-    const hidden=!$('panel').hidden||v.visible.length===0;
+    if(!frameOnly){
+      for(const c of v.records)if(isOrdinaryFirstA(c)&&c.current)rememberDiagnostic("projected",c.key);
+      briefDiagnostic.lastCurrentA=v.records.filter(c=>isOrdinaryFirstA(c)&&c.current).length;
+      briefDiagnostic.lastVisibleA=v.visible.filter(isOrdinaryFirstA).length;
+      briefDiagnostic.lastQueued=Math.min(1000000,v.queued);
+      briefDiagnostic.lastRail=Math.round(m.rail);
+      briefDiagnostic.lastPanel=panelOpen?1:0;
+      updateReceiptLatest(v.records);
+    }
+    for(const c of v.visible)if(isOrdinaryFirstA(c))rememberDiagnostic("admitted",c.key);
+    const hidden=(panelOpen&&!readerBeside)||v.visible.length===0;
     structural=structural||queuedBriefs!==v.queued||parent.hidden!==hidden;
     queuedBriefs=v.queued;
     if(parent.hidden!==hidden)parent.hidden=hidden;
@@ -936,6 +997,12 @@
         listSignature='';
       }else if(!label&&nativeTextSummary?.natural===true){nativeTextSummary=null;listSignature='';}
     }else if(nativeTextSummary?.natural===true){nativeTextSummary=null;listSignature='';}
+    incBriefDiagnostic("observations");
+    const currentFirst=snapshot.nativeFirstDecision;
+    if(typeof currentFirst?.scope==='string'&&Array.isArray(currentFirst.records)){
+      for(const r of currentFirst.records)if(r?.status==='answer'&&r.route==='A'&&typeof r.requestId==='string')
+        rememberDiagnostic("host",currentFirst.scope+":"+r.requestId);
+    }
     briefModel.ingest(snapshot,{scope:'this-window',sequence:++observationSequence},performance.now());
     revealTextBrief();
     paintBriefs();
@@ -1590,6 +1657,12 @@
     }
     syncShortcuts();
   };
+  $('receipt-latest').onclick=e=>{
+    if(!e.isTrusted||!receiptLatestKey||$('panel').hidden||petView!=='receipt')return;
+    const next=briefModel?.select(receiptLatestKey),previous=detailCardKey&&briefModel?.select(detailCardKey);
+    if(isOrdinaryFirstA(next)&&next.current&&previous?.firstInput===true&&next.ordinal>previous.ordinal)
+      inspectCard(next.key);
+  };
   $('close-panel').onclick=()=>panel(false,true);
   $('snooze-reminder').onclick=snooze;
   $('snooze-reminder').addEventListener('keydown',e=>{
@@ -2187,7 +2260,7 @@
     };
   }
   window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,refreshScopeBrief,
-    observeHost:hostObservation, forgetObservation,applyQuickAppearance,
+    observeHost:hostObservation, forgetObservation,applyQuickAppearance,briefingDiagnostic,
     open:()=>split?showMode('detail',false):panel(true),
     openTasks:()=>showMode('tasks'),openSettings:()=>showMode('settings'),
     close:()=>panel(false)});

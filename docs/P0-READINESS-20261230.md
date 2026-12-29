@@ -96,3 +96,9 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 真实文字未进入 Host；启动计数 scopeAccepted=3、newOwnerAttempt=2、reuseOwnerAttempt=1，却仅 generationLaunched=1/typedGateReady=1。第一次键盘冷启在原生 owner 准备阶段未成功，实际具体失败类别此前未留证，不能声称已证明唯一原因。增加固定匿名 owner 启动阶段计数。仅独立只读 P0 中收到原 OwnerGeneration 的明确 typed early-exit（真实 brain 已回收并 drain、尚未创建原生客户端，也未提交模型）且原授权仍当前时，允许一次全新代次的安全恢复；任意 RuntimeError/超时或未核实状态不重试，撤权仍拒绝。源码 94/94 回归，新测试覆盖真实惰性子进程退出证明、冷键盘恢复、无证据失败不重试、撤权不恢复。离线重建已安装引擎轮与上一轮比仅 owner_generation.py 及 RECORD 不同，SHA256 3efa6c146ac2761b3bacfa6f44b2d5dc34b9b14703cc0b57023153b935000aa9，实际 import 已核对一致。真实下一次冷启动待复验。
 
 02:10 实际安装版复跑 116/116 通过（原冷启动/权限、直连 ASR、停顿、实际离屏 WebKit、新回复窗口）。新版向导已启动等待真人先冷键盘再开麦，不自动开启或执行。用户询问语音直接答复；已核实官方公开 ASR 文档为整段音频转写，Flash 文档为文本+图像，暂未公开同一音频+图像推理接口，保留可替换传输边界不臆造能力。
+
+## 02:16 第二轮独立语音 · 重复问题定位
+
+负责人确认冷键盘仍弹未接纳；语音只出现第一次输出，关麦再开、同一普通问题仍没有新气泡。匿名退出再次确证语音 9 接纳/9 真实首模型 POST/9 严格 A 终稿和发布，文本 0 接纳，0 DSH、输入操作或 D；本轮实际键盘启动分类 ownerLaunchOtherFailed=1、ownerLaunchSafeRetry=0，其余早退/超时/配置/OS 类型为零，需细分实际启动中的 RuntimeError，不猜测重试。最新开麦 1/1 ASR（1.412 s）、封口 800 ms；全部语音末有声→A P50 4.638s、P95 6.494s。无逐句归属或正文证明。
+
+显示独立整改：真实渲染代码仍可能在旧气泡 hover/焦点残留、已打开详情时长期停止任何新 A 卡准入。native 首决策路径不再因 hover/focus 冻结新 A；有空间时详情窗与气泡并列使用已核验 rail，无空间时详情顶部显示「新答复」，只在本人主动点击后切换到新的精确回执，不抢走正在阅读的正文，不影响 C/D 停止与固定事件。新增 opt-in 2s 单次异步 native own-page 诊断，严格整数白名单：Host 可见 A/投影 A/已实际准入/已绘制及冻结原因计数；不含 requestId、正文、坐标、密钥或原音。102/102 Node、22/22 本机离屏 WebKit/原生几何回归；实际 WebKit 混合九次语音 listening/ASR busy/waiting/provisional/A、长短答复和 sticky hover 测试 host/projected/admitted/painted=9/9/9/9，打开旧详情后第十次提示并可打开新完整正文。不把软件证据冒充真人闭环。

@@ -2095,3 +2095,47 @@ test('Horizon nine sequential native answers keep latest bubble accessible witho
  assert.equal($('receipt-input').textContent,'问题 9');assert.equal($('task-bound-summary').textContent,'答复 9');
  assert.equal($('task-briefs').children.length,2);assert.equal(f.commands.length,0);
 });
+
+test('native mic focus and hover never freeze new ordinary A answers, including provisional updates',()=>{
+ const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0');
+ const base={phase:'done',receiptCurrent:false,taskId:null,replySource:'local_chat',nativeMicControl:true,
+   nativeFirstControls:{text:true,stop:false},voice:{available:true,active:true,stage:'instruction',captureRevision:9,hint:'正在聆听。',asrBusy:false,notice:null}};
+ const rec=(n,status='answer')=>({requestId:id(n),taskId:id(n+100),revision:1,status,route:'A',
+   inputText:'同一个测试问题',text:status==='waiting'?'':('第'+n+'次答复。'+(status==='answer'?'详细正文。'.repeat(36):''))});
+ let latest=[];
+ for(let n=1;n<=9;n++){
+  for(const status of ['waiting','provisional','answer']){
+   const records=[...latest,rec(n,status)].slice(-3);
+   // Same native input / repeated identical mic state; the pointer or
+   // retained editor focus remains on the prior brief throughout.
+   $('task-briefs').held=true;
+   f.observe({...base,detail:records.at(-1).text,nativeFirstDecision:{scope:id(999),records}});
+   f.step(300);
+  }
+  latest=[...latest,rec(n)].slice(-3);
+  assert.ok($('task-briefs').children.some(x=>x.children[0].children[1].textContent.startsWith('第'+n+'次答复')),'round '+n);
+  assert.ok($('task-briefs').children.length<=3);
+ }
+ const d=f.api.briefingDiagnostic();assert.equal(d.hostA,9);assert.equal(d.projectedA,9);assert.equal(d.admittedA,9);assert.ok(d.holdHover>0);
+ assert.equal(f.commands.length,0);
+});
+
+test('new reply indicator preserves the open reader until user explicitly selects latest',()=>{
+ const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0');
+ const rec=n=>({requestId:id(n),taskId:id(n+100),revision:1,status:'answer',route:'A',
+   inputText:'问题 '+n,text:'响应 '+n});
+ const show=(records,scope=id(999))=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,nativeFirstControls:{text:true,stop:false},nativeFirstDecision:{scope,records}});
+ show([rec(1)]);
+ $('task-briefs').children[0].children[0].onclick({isTrusted:true});
+ assert.equal($('task-bound-summary').textContent,'响应 1');
+ for(let n=2;n<=5;n++){
+   show(Array.from({length:Math.min(3,n)},(_,i)=>rec(Math.max(1,n-2)+i)));
+   assert.equal($('task-bound-summary').textContent,'响应 1');
+   assert.equal($('receipt-latest').hidden,false);
+ }
+ $('receipt-latest').onclick({isTrusted:false});assert.equal($('task-bound-summary').textContent,'响应 1');
+ $('receipt-latest').onclick({isTrusted:true});assert.equal($('task-bound-summary').textContent,'响应 5');
+ assert.equal($('receipt-input').textContent,'问题 5');assert.equal($('receipt-latest').hidden,true);
+ show([rec(6)],id(1000));assert.equal($('receipt-latest').hidden,true);assert.equal($('task-bound-summary').textContent,'这条回复已不可用。');
+ assert.equal(f.commands.length,0);
+});
