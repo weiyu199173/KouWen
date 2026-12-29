@@ -297,6 +297,93 @@ class GuideTests(unittest.TestCase):
         for key in ("","x","sk-test\nsecret","sk-test secret",None,"超长密钥测试"):
             self.assertFalse(valid_key(key))
         self.assertTrue(valid_key("sk-test-placeholder"))
+    def test_explicit_key_check_only_contacts_official_https_read_endpoint(self):
+        from desktop.qa.native_startup_guide import check_key_connection
+        from unittest.mock import MagicMock
+        import ssl
+        key="sk-test-fixture-never-real"
+        for status,body,expected in (
+            (200,b'{"is_available":true,"balance_infos":[{"total_balance":"fixture-sensitive"}]}',"verified"),
+            (200,b'{"is_available":false}',"unavailable"),
+            (200,b'{"is_available":1}',"unconfirmed"),
+            (200,b'{"is_available":"true"}',"unconfirmed"),
+            (200,b'{"is_available":true,"is_available":false}',"unconfirmed"),
+            (200,b'{"error":"fixture"}',"unconfirmed"),
+            (200,b"x"*16385,"unconfirmed"),
+            (200,b"not json","unconfirmed"),
+            (200,b"\xff","unconfirmed"),
+            (401,b"never read","unauthorized"),
+            (402,b"never read","insufficient_balance"),
+            (429,b"never read","rate_limited"),
+            (503,b"never read","service_busy"),
+            (302,b"never follow","unconfirmed"),
+            (307,b"never follow","unconfirmed"),
+            (500,b"never read","unconfirmed"),
+        ):
+            with self.subTest(status=status,expected=expected),patch("http.client.HTTPSConnection") as make:
+                client=make.return_value;response=MagicMock();response.status=status
+                response.read.return_value=body;client.getresponse.return_value=response
+                self.assertEqual(check_key_connection(key),expected)
+                make.assert_called_once()
+                self.assertEqual(make.call_args.args,("api.deepseek.com",443))
+                self.assertEqual(make.call_args.kwargs["timeout"],8)
+                context=make.call_args.kwargs["context"]
+                self.assertTrue(context.check_hostname);self.assertEqual(context.verify_mode,ssl.CERT_REQUIRED)
+                client.request.assert_called_once_with("GET","/user/balance",
+                    headers={"Authorization":"Bearer "+key,"Accept":"application/json"})
+                client.getresponse.assert_called_once_with();client.close.assert_called_once_with()
+                if status==200:response.read.assert_called_once_with(16385)
+                else:response.read.assert_not_called()
+        with patch("http.client.HTTPSConnection") as make:
+            self.assertEqual(check_key_connection(""),"unconfirmed")
+            make.assert_not_called()
+        with patch("http.client.HTTPSConnection") as make:
+            make.return_value.getresponse.side_effect=OSError(key)
+            self.assertEqual(check_key_connection(key),"network_error")
+            make.return_value.close.assert_called_once_with()
+        with patch("http.client.HTTPSConnection",side_effect=OSError(key)) as make:
+            self.assertEqual(check_key_connection(key),"network_error")
+    def test_key_review_exact_bad_key_and_stale_async_generation(self):
+        from desktop.qa.native_startup_guide import KeyConnectionReview
+        r=KeyConnectionReview();first="sk-first-fixture";second="sk-second-fixture"
+        self.assertFalse(r.blocked);self.assertFalse(r.busy)
+        r.edit(first);self.assertTrue(r.status=="unchecked")
+        ticket=r.begin(first);self.assertTrue(r.checking)
+        self.assertIsNone(r.begin(first)) # only one in-flight verification
+        r.edit(second);self.assertFalse(r.checking);self.assertTrue(r.busy)
+        self.assertIsNone(r.begin(second))
+        self.assertFalse(r.complete(ticket,"unauthorized"))
+        self.assertFalse(r.blocked);self.assertFalse(r.busy);self.assertEqual(r.status,"unchecked")
+        ticket=r.begin(second)
+        self.assertTrue(r.complete(ticket,"unauthorized"));self.assertTrue(r.blocked)
+        self.assertFalse(r.complete(ticket,"verified"));self.assertTrue(r.blocked)
+        r.edit(first);self.assertFalse(r.blocked)
+        r.edit(second);self.assertTrue(r.blocked)
+        self.assertIn("401",r.message())
+        self.assertTrue(r.complete(r.begin(second),"rate_limited"));self.assertTrue(r.blocked)
+        self.assertIn("429",r.message())
+        self.assertTrue(r.complete(r.begin(second),"verified"));self.assertFalse(r.blocked)
+        self.assertTrue(r.complete(r.begin(second),"unavailable"));self.assertTrue(r.blocked)
+        # No raw key is persisted or placed in UI/status or the state record.
+        self.assertNotIn(first,repr(vars(r)));self.assertNotIn(second,repr(vars(r)))
+        self.assertNotIn(first,r.message());self.assertNotIn(second,r.message())
+    def test_key_review_is_optional_but_known_bad_key_cannot_skip_or_launch(self):
+        key="sk-test-fixture"
+        ok=dict(key=key,environment_ok=True,detected=True,permission=True)
+        for step in (4,5):
+            with self.subTest(step=step):
+                self.assertTrue(navigation_gates(step,**ok)["next"])
+                self.assertTrue(navigation_gates(step,**ok)["skip"])
+                for condition in ("key_blocked","key_checking"):
+                    g=navigation_gates(step,**ok,**{condition:True})
+                    self.assertFalse(g["next"])
+                    self.assertEqual(g["skip"],step==5) # final step skip is offline only
+                    self.assertTrue(g["skip_all"])
+                    self.assertTrue(g["back"])
+                    self.assertFalse(step_allowed(step,key=key,environment_ok=True,permission=True,
+                                                 **{condition:True}))
+        self.assertTrue(navigation_gates(4,design_preview=True)["next"])
+
     def test_preview_canonical_four_palettes_no_key_or_network(self):
         h=preview_html()
         for key,name in PALETTES:self.assertIn(name,h);self.assertIn(key,h)

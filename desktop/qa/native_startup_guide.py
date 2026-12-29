@@ -55,6 +55,92 @@ def display_choices(raw):
 def valid_key(v):
     return isinstance(v,str) and 8<=len(v)<=2048 and all(33<=ord(c)<=126 for c in v)
 
+# Read-only official credential availability, not a model/ASR smoke test.
+# The GUI calls this ONLY on the explicit “验证连接” click. http.client
+# never follows redirects or obtains credentials from its environment.
+_BALANCE_HOST="api.deepseek.com"
+_BALANCE_PATH="/user/balance"
+_KEY_HTTP={401:"unauthorized",402:"insufficient_balance",429:"rate_limited",503:"service_busy"}
+_KEY_BAD=frozenset(("unauthorized","insufficient_balance","unavailable"))
+_KEY_MESSAGES={
+    "unchecked":"可选验证 · 仅查询官方 API 可用状态，不调用模型。",
+    "checking":"正在验证官方连接…",
+    "verified":"连接验证通过 · 官方账户可用。",
+    "unauthorized":"密钥未获官方认证（401），请更换或重新验证。",
+    "insufficient_balance":"官方账户余额不足（402），请处理后重新验证。",
+    "unavailable":"官方账户当前不可用于 API 调用，请处理后重新验证。",
+    "rate_limited":"官方请求受限（429），稍后重试。",
+    "service_busy":"官方服务繁忙（503），稍后重试。",
+    "network_error":"未能连接官方服务，请检查网络后重试。",
+    "unconfirmed":"官方返回未获确认，请重试。",
+}
+def check_key_connection(key):
+    """Return a fixed outcome only; never emit body, key, balance or exception."""
+    import http.client
+    import ssl
+    if not valid_key(key):return "unconfirmed"
+    conn=None
+    try:
+        conn=http.client.HTTPSConnection(_BALANCE_HOST,443,timeout=8,context=ssl.create_default_context())
+        conn.request("GET",_BALANCE_PATH,headers={"Authorization":"Bearer "+key,"Accept":"application/json"})
+        response=conn.getresponse()
+        if response.status!=200:return _KEY_HTTP.get(response.status,"unconfirmed")
+        raw=response.read(16385)
+        if len(raw)>16384:return "unconfirmed"
+        def unique(pairs):
+            value=dict(pairs)
+            if len(value)!=len(pairs):raise ValueError("duplicate field")
+            return value
+        row=json.loads(raw,object_pairs_hook=unique)
+        if type(row) is not dict or type(row.get("is_available")) is not bool:return "unconfirmed"
+        return "verified" if row["is_available"] else "unavailable"
+    except (OSError,http.client.HTTPException):return "network_error"
+    except (ValueError,TypeError,RecursionError):return "unconfirmed"
+    finally:
+        if conn is not None:
+            try:conn.close()
+            except (OSError,http.client.HTTPException):pass
+
+class KeyConnectionReview:
+    """In-memory only: identify the exact edited key, no raw key retention.
+    One outstanding worker, no stale callback may change current admission.
+    A transient error cannot remove a previous definitive bad-key outcome."""
+    def __init__(self):
+        import secrets
+        self._salt=secrets.token_bytes(32);self._identity=None
+        self._revision=0;self._serial=0;self._pending=None
+        self._bad={};self.status="unchecked"
+    def edit(self,key):
+        import hmac
+        identity=hmac.digest(self._salt,key.encode("ascii"),"sha256") if valid_key(key) else None
+        if identity==self._identity:return
+        self._identity=identity;self._revision+=1
+        self.status=self._bad.get(identity,"unchecked")
+    @property
+    def busy(self):return self._pending is not None
+    @property
+    def checking(self):return self.busy and self._pending[0]==self._revision
+    @property
+    def blocked(self):return self._identity in self._bad
+    def begin(self,key):
+        self.edit(key)
+        if not valid_key(key) or self.busy:return None
+        self._serial+=1;self._pending=(self._revision,self._serial);self.status="checking"
+        return self._pending
+    def complete(self,ticket,outcome):
+        if ticket is None or ticket!=self._pending:return False
+        self._pending=None
+        if ticket[0]!=self._revision:return False
+        self.status=outcome if type(outcome) is str and outcome in _KEY_MESSAGES and outcome not in ("checking","unchecked") else "unconfirmed"
+        if self.status in _KEY_BAD:self._bad[self._identity]=self.status
+        elif self.status=="verified":self._bad.pop(self._identity,None)
+        return True
+    def message(self):
+        result=_KEY_MESSAGES[self.status]
+        if self.blocked and self.status not in _KEY_BAD and self.status!="checking":
+            result+=" 此密钥此前已确认不可用。"
+        return result
+
 @dataclass(frozen=True)
 class Installed:
     root:Path
@@ -269,17 +355,19 @@ STEP_LABELS=("欢迎","外观","环境","安装","API","授权")
 from desktop.qa.native_official_companion_text import APPIMAGE_VERSION as PINNED_DSH_VERSION
 OFFICIAL_FEED="https://download.deepseek.com/dsh-desk/feeds/linux-x64/stable-linux.yml"
 
-def step_allowed(step, *, environment_ok=False, install_confirmed=False, key="", permission=False):
+def step_allowed(step, *, environment_ok=False, install_confirmed=False, key="", permission=False,
+                 key_blocked=False,key_checking=False):
     if step in (0,1):return True
     if step==2:return environment_ok is True
     if step==3:return environment_ok is True and install_confirmed is True
-    if step==4:return valid_key(key)
-    if step==5:return (environment_ok is True and valid_key(key) and permission is True)
+    key_ok=valid_key(key) and not key_blocked and not key_checking
+    if step==4:return key_ok
+    if step==5:return (environment_ok is True and key_ok and permission is True)
     return False
 
 def navigation_gates(step, *, environment_ok=False, detected=False, detecting=False,
                      checking_update=False, running=False, design_preview=False,
-                     install_confirmed=False,key="",permission=False):
+                     install_confirmed=False,key="",permission=False,key_blocked=False,key_checking=False):
     """Shared button sensitivity and event dispatch. The environment page
     cannot be skipped, including in visual-only review. Offline exit is
     separate and cannot interrupt an in-progress check."""
@@ -289,8 +377,11 @@ def navigation_gates(step, *, environment_ok=False, detected=False, detecting=Fa
         skip=False
     else:
         forward=not busy and (design_preview or step_allowed(step,environment_ok=environment_ok,
-                     install_confirmed=install_confirmed,key=key,permission=permission))
-        skip=not busy
+                     install_confirmed=install_confirmed,key=key,permission=permission,
+                     key_blocked=key_blocked,key_checking=key_checking))
+        # Optional verification can be skipped, but a confirmed bad key
+        # cannot advance via the secondary API-step Skip control.
+        skip=not busy and (step!=4 or design_preview or not (key_blocked or key_checking))
     return {"next":bool(forward),"back":step>0 and not busy,"skip":bool(skip),
             "skip_all":not busy and (step!=2 or detected is True)}
 
@@ -563,6 +654,9 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     remember=Gtk.CheckButton(label="记住密钥");remember.set_sensitive(schema is not None);add(row,remember)
     load=Gtk.Button(label="使用已存密钥");load.set_sensitive(schema is not None);add(row,load)
     forget=Gtk.Button(label="清除");forget.set_sensitive(schema is not None);add(row,forget)
+    review_row=box(Gtk.Orientation.HORIZONTAL,8);add(api,review_row)
+    verifybutton=Gtk.Button(label="验证连接");add(review_row,verifybutton)
+    review_info=label(_KEY_MESSAGES["unchecked"],"secondary",True);add(review_row,review_info,True)
     add(api,label("密钥默认仅本次使用，不保存明文。模型调用可能计费。","secondary",True))
     platform_link=Gtk.LinkButton.new_with_label("https://platform.deepseek.com/","获取 API Key");add(api,platform_link)
     add(permission,label("准备启动","title"))
@@ -579,17 +673,27 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     skipstep=Gtk.Button(label="跳过");skipstep.get_style_context().add_class("quiet");add(foot,skipstep)
     nextbtn=Gtk.Button(label="开始 →");nextbtn.get_style_context().add_class("suggested-action");add(foot,nextbtn)
     state={"step":0,"running":False,"detecting":False,"checking_update":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False,"native_review":None}
+    key_review=KeyConnectionReview()
     def say(s,error=False):
         status.set_text(s);ctx=status.get_style_context()
         if error:ctx.add_class("error")
         else:ctx.remove_class("error")
     def gates():
+        key=entry.get_text().strip();key_review.edit(key)
         return navigation_gates(state["step"],environment_ok=state["ok"],detected=state["detected"],
             detecting=state["detecting"],checking_update=state["checking_update"],running=state["running"],
             design_preview=design_preview,install_confirmed=installconfirm.get_active(),
-            key=entry.get_text().strip(),permission=consent.get_active())
+            key=key,permission=consent.get_active(),key_blocked=key_review.blocked,key_checking=key_review.checking)
+    def paint_key_review():
+        verifybutton.set_sensitive(not design_preview and state["step"]==4 and not state["running"]
+                                   and not key_review.busy and valid_key(entry.get_text().strip()))
+        verifybutton.set_label("验证中…" if key_review.busy else "验证连接")
+        review_info.set_text(key_review.message())
+        ctx=review_info.get_style_context();ctx.remove_class("error");ctx.remove_class("done")
+        if key_review.blocked:ctx.add_class("error")
+        elif key_review.status=="verified":ctx.add_class("done")
     def gate(*_):
-        i=state["step"];g=gates()
+        i=state["step"];g=gates();paint_key_review()
         back.set_sensitive(g["back"]);nextbtn.set_sensitive(g["next"])
         skipstep.set_sensitive(g["skip"]);skipall.set_sensitive(g["skip_all"])
         ctx=nextbtn.get_style_context()
@@ -680,6 +784,24 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
             Secret.password_clear_sync(schema,attrs,None);entry.set_text("");remember.set_active(False);say("已清除本安装档案保存的密钥。")
         except Exception:say("无法清除系统密钥环记录。",True)
     load.connect("clicked",use_saved);forget.connect("clicked",clear_saved)
+    def connection_result(ticket,outcome):
+        if state["closed"]:return False
+        # The worker never reads GTK, private profile or the current entry.
+        # Only the matching in-memory edit generation can update admission.
+        key_review.complete(ticket,outcome);gate()
+        return False
+    def verify_connection(*_):
+        if design_preview or state["step"]!=4 or state["running"] or state["closed"]:return
+        key=entry.get_text().strip();ticket=key_review.begin(key)
+        if ticket is None:return
+        gate()
+        def worker():
+            try:outcome=check_key_connection(key)
+            except Exception:outcome="unconfirmed"
+            GLib.idle_add(connection_result,ticket,outcome)
+        try:threading.Thread(target=worker,daemon=True).start()
+        except RuntimeError:connection_result(ticket,"unconfirmed")
+    verifybutton.connect("clicked",verify_connection)
     def finish(code,user_exit=False):
         state["running"]=False
         if not reopen_after_child_exit(code,user_exit):state["closed"]=True;Gtk.main_quit()
@@ -702,9 +824,10 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         GLib.idle_add(finish,code,user_exit)
     def launch():
         if design_preview:state["closed"]=True;Gtk.main_quit();return
-        key=entry.get_text().strip()
+        key=entry.get_text().strip();key_review.edit(key)
         if not step_allowed(5,environment_ok=state["ok"],install_confirmed=installconfirm.get_active(),
-                            key=key,permission=consent.get_active()) or state["step"]!=5:return
+                            key=key,permission=consent.get_active(),key_blocked=key_review.blocked,
+                            key_checking=key_review.checking) or state["step"]!=5:return
         try:
             ready(installed.port,direct_only=installed.audio_transport=="direct")
             display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
@@ -790,6 +913,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     win.connect("delete-event",close)
     if design_preview:
         entry.set_sensitive(False);remember.set_sensitive(False);load.set_sensitive(False);forget.set_sensitive(False)
+        verifybutton.set_sensitive(False)
         platform_link.set_sensitive(False);updatebutton.set_sensitive(False)
         entry.set_placeholder_text("仅外观预览，不填写密钥")
         consent.set_sensitive(False);timings.set_sensitive(False)
