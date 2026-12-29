@@ -853,6 +853,45 @@ class StandaloneVoiceC2Integration(StandaloneVoiceC1Integration):
     """
     from desktop.assistant.native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION as c_trial
 
+    def test_exact_quiescent_c2_terminal_releases_only_new_user_request(self):
+        from dataclasses import asdict,replace
+        from computer_engine.runtime.c_scheduler import NativeCTaskRef
+        self.guide_review()
+        self.native_send("initial")
+        self.eventually(lambda:self.answered("initial"))
+        app=self.h._native_first_application;writer=self.processes[0].writer
+        writer.hold=True
+        self.native_send("first pending")
+        self.eventually(lambda:writer.pending is not None)
+        with self.h.lock:
+            active=app.ingress._active_turn;ticket=active.ticket;p=ticket.selection.target
+            self.assertTrue(app.authorize(ticket,dict(route="C",relation="new",target_alias="new"),active.reserved))
+            ref=replace(NativeCTaskRef.from_binding(ticket.binding,11),phase="scheduled")
+            # An authenticated native peer fixture—not a physical effect—
+            # supplies the same exact scheduled identity/terminal envelope.
+            x=asdict(ref);x.pop("phase");evidence=(active.header["target_set_hash"],"e"*64,"new",x)
+            app._c_observed=(p.profile,p.project,p.selection,p.consent,p.scope,p.consent_revision,ref,
+                active.reserved["nonce"],active.reserved["header_hash"],"running",evidence,"")
+            self.assertEqual(app.native_c_prior(),ref)
+            receipt=dict(v=2,nonce=active.reserved["nonce"],header_hash=active.reserved["header_hash"],
+                native_ref=asdict(ref),target_set_hash=evidence[0],receipt_hash=evidence[1],
+                target_alias=evidence[2],execution_ref=evidence[3],status="retired_unknown")
+            self.assertFalse(app.report_c_state(dict(receipt,nonce="0"*64)))
+            self.assertFalse(app._fresh_c_permitted(ref,c_trial=self.c_trial))
+            self.assertTrue(app.report_c_state(receipt))
+            self.assertEqual(app._c_observed[9],"retired_unknown")
+            self.assertTrue(app._fresh_c_permitted(ref,c_trial=self.c_trial))
+            self.assertFalse(app._fresh_c_permitted(ref))
+            self.assertFalse(app._trial_fresh_c_permitted(ref,"new",c_trial=self.c_trial)) # active reservation
+        writer.hold=False
+        self.launcher.loop.call_soon_threadsafe(writer._reply,writer.pending)
+        self.eventually(lambda:app.ingress._active_turn is None)
+        self.native_send("explicit next command")
+        self.eventually(lambda:self.answered("explicit next command"))
+        self.assertEqual([(t["alias"],t["allowed"]) for t in list(writer.headers.values())[-1]["targets"]],
+                         [("new",[["C","new"]])])
+        self.assertEqual(len(self.processes),1)
+
 
 class StandaloneEntry(unittest.TestCase):
     def test_trusted_main_without_dsh_never_spawns_or_pairs(self):

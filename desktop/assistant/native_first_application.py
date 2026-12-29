@@ -295,7 +295,7 @@ class NativeFirstApplication:
             # revision, D or second outstanding C. Old keyboard-only
             # trial never widens to voice. A remains available.
             if (c_trial_source_allowed(cap.c_trial,admission.source) and h._dsh_task is None
-                    and self._trial_fresh_c_permitted(c_prior,admission.request_id)):
+                    and self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial)):
                 fresh.add(("C","new"))
         elif scope.input!="none" and cap.inline_image:
             if self._fresh_c_permitted(c_prior):fresh.add(("C","new"))
@@ -328,26 +328,34 @@ class NativeFirstApplication:
               cap.provider_name,None,allowed,cap.max_tokens,context_allowed=True,want_frame=scope.screen!="none",
               targets=targets)
 
-    def _trial_fresh_c_permitted(self,prior,request_id):
+    def _trial_fresh_c_permitted(self,prior,request_id,*,c_trial=None):
         # Actual existing Host ingress owns candidate identities. Reserve
         # at most one potentially executable C1; queued ordinary answers
         # do not consume it. A missing claim/ACK/readback is not a terminal
         # and must not silently make another input candidate executable.
-        if not self._fresh_c_permitted(prior):return False
+        if not self._fresh_c_permitted(prior,c_trial=c_trial):return False
         if self._c_trial_claim is not None:
             if (prior is None or prior.request_id!=self._c_trial_claim
-                    or self._c_observed is None or self._c_observed[9]!="verified"):return False
+                    or self._c_observed is None or not self._trial_terminal_releases(self._c_observed,c_trial)):return False
         return not any(rid!=request_id and ("C","new") in turn.ticket.selection.allowed
                        for rid,turn in self.ingress._turns.items())
 
-    def _fresh_c_permitted(self,prior):
+    @staticmethod
+    def _trial_terminal_releases(entry,c_trial):
+        # Only fresh independently submitted C2 commands may follow an
+        # explicitly quiescent original owner terminal. The old action
+        # stays unverified and is never automatically retried or resumed.
+        return (entry[9]=="verified" or (c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+                and entry[4].c_trial==c_trial and entry[9]=="retired_unknown"))
+
+    def _fresh_c_permitted(self,prior,*,c_trial=None):
         # A bounded old-task manifest does not monopolize all later C.
         # Only genuine verified original native terminal frees the fresh
         # candidate alongside that old task; unknown/active stays old-only.
         actual=self.native_c_prior()
         if prior is None:return actual is None
         entry=self._c_observed
-        return (actual==prior and entry is not None and entry[6]==prior and entry[9]=="verified")
+        return (actual==prior and entry is not None and entry[6]==prior and self._trial_terminal_releases(entry,c_trial))
 
     def _dsh_target_live(self,ticket,target,task=None,*,before=False):
         h=self.host;p=ticket.selection.target
@@ -465,7 +473,7 @@ class NativeFirstApplication:
             if ((r,rel)!=("C","new") or not c_trial_source_allowed(p.capability.c_trial,ticket.input.source)
                     or ticket.binding.source!=ticket.input.source or ticket.scope.c_trial!=p.capability.c_trial
                     or (p.targets is None or h._dsh_task is not None
-                    or not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id))):return False
+                    or not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id,c_trial=p.capability.c_trial))):return False
         selected=None;d_prior=p.d_prior
         if p.targets is not None:
             if r=="A":
@@ -476,7 +484,7 @@ class NativeFirstApplication:
                 if r=="C":
                     actual=self.native_c_prior()
                     if selected.alias=="new":
-                        if rel!="new" or not self._fresh_c_permitted(p.c_prior):return False
+                        if rel!="new" or not self._fresh_c_permitted(p.c_prior,c_trial=p.capability.c_trial):return False
                     elif (p.c_prior is None or actual!=p.c_prior or rel not in ("continue","revise")
                             or (selected.task_id,selected.prior_revision,selected.native_task_id)!=(
                                 p.c_prior.task_id,p.c_prior.revision,p.c_prior.native_task_id)
@@ -642,6 +650,7 @@ class NativeFirstApplication:
             elif (receipt.get("v")!=2 or (receipt.get("target_set_hash"),receipt.get("receipt_hash"),
                         receipt.get("target_alias"),receipt.get("execution_ref"))!=evidence):return False
             old,new=entry[9],receipt["status"]
+            if new=="retired_unknown" and (receipt.get("v")!=2 or entry[4].c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION):return False
             if old not in ("scheduled","running") or new==old:return True
             if self._display_key!=(entry[0],entry[2],entry[1],entry[3],entry[5]):return True
             # This is the existing scoped three-record projection. A final
@@ -654,8 +663,8 @@ class NativeFirstApplication:
                                "route":"C","status":"computer_scheduled","text":""}
                 while len(rows)>3:rows.popitem(last=False)
             if row is not None and (row["taskId"],row["revision"],row.get("route"))==(ref.task_id,ref.revision,"C"):
-                row.update(status="computer_"+new,text="")
-            self.projection.conversation_status(rid,ref.task_id,ref.revision,"computer_"+new)
+                row.update(status="computer_"+("unknown" if new=="retired_unknown" else new),text="")
+            self.projection.conversation_status(rid,ref.task_id,ref.revision,"computer_"+("unknown" if new=="retired_unknown" else new))
             self._c_observed=(*entry[:9],new,*entry[10:])
             return True
 
