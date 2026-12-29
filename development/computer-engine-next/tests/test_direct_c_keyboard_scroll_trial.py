@@ -30,7 +30,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         self.config.max_turns=4;self.config.replan_check=True
         self.lanes=[];self.states=[];self.stamps={}
         self.proposal="scroll 750 500 0 120";self.whole_done=.99;self.effect=VERIFIED
-        self.first_http_status=200;self.first_wire_override=None
+        self.first_http_status=200;self.first_wire_override=None;self.first_complete=True
         self.omit_clock=False;self.wait_verify=None
         self.verify_started=asyncio.Event()
         receive=self.s.receive;original_send=self.ws.send
@@ -83,7 +83,8 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
             else:
                 self.lanes.append("unexpected continuation")
                 text="scroll 750 500 0 120\n"
-            return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text))
+            return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text,
+                complete=self.first_complete if isinstance(data,dict) and "utterance" in data else True))
         client=httpx.AsyncClient(transport=httpx.MockTransport(http));self.addAsyncCleanup(client.aclose)
         self.enterContext(patch.object(_http,"client",return_value=client))
 
@@ -187,6 +188,29 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
         self.assertEqual(counts["strictVerified"],1);self.assertEqual(counts["exhausted"],1)
         self.assertEqual(self.lanes,["first"]*3);self.assertFalse(self.physical())
+
+    async def test_complete_c_object_without_final_newline_uses_same_strict_owner(self):
+        self.first_wire_override=json.dumps(dict(v=2,route="C",target="new",relation="new",
+            goal="synthetic goal",proposal=self.proposal))
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"C")
+        self.assertFalse(self.physical())
+        await self.accept(h,tx,r);await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.lanes,["first","verify"])
+        self.assertEqual(self.states,["running","verified"])
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["firstCObjectNoLF"],1)
+
+    async def test_c_object_without_lf_cannot_execute_without_strict_sse_terminal(self):
+        self.first_wire_override=json.dumps(dict(v=2,route="C",target="new",relation="new",
+            goal="synthetic goal",proposal=self.proposal))
+        self.first_complete=False
+        h,tx=self.transaction();_,r=await self.submit(h,tx)
+        self.assertEqual(r["status"],"unknown");self.assertFalse(self.physical())
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["strictVerified"],0)
+        self.assertNotIn("firstCObjectNoLF",counts)
 
     async def test_parser_stays_strict_and_distinguishes_bad_header_and_trailing_body(self):
         valid=dict(v=2,route="C",target="new",relation="new",goal="synthetic goal",proposal=self.proposal)

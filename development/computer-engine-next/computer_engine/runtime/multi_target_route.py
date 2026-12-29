@@ -207,8 +207,15 @@ class MultiTargetDecisionTurn:
     content to the original strict parser. No additional model call, no
     post-output Binding substitution, no fallback to an unbound target.
     """
-    def __init__(self,envelope:TargetSet):
-        if type(envelope) is not TargetSet:raise ValueError("authenticated v2 envelope required")
+    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False):
+        if type(envelope) is not TargetSet or type(allow_c_object_end) is not bool:
+            raise ValueError("authenticated v2 envelope required")
+        if allow_c_object_end and (envelope.request.source!="text" or envelope.request.frame_identity is None
+                or len(envelope.targets)!=1 or envelope.targets[0].alias!="new"
+                or envelope.targets[0].allowed!=frozenset({("C","new")})):
+            raise ValueError("single exact new computer target required")
+        self._allow_c_object_end=allow_c_object_end
+        self.c_object_without_newline=False
         self.envelope=envelope;self._legacy=DecisionTurn(envelope.request)
         self._lock=threading.Lock();self._provider=self._timing=None
         self._header="";self._header_seen=False;self._alias=None
@@ -271,9 +278,27 @@ class MultiTargetDecisionTurn:
                     prefix,sep,tail=delta.partition("\n");self._header+=prefix
                     self.diagnostic="firstHeaderBounds"
                     if _size(self._header)>MAX_HEADER_BYTES:raise ValueError("header bound")
-                    if not sep:return ""
-                    delta=self._normalize_header(self._header)+tail
+                    if not sep:
+                        # C has no answer body. The strict provider may finish
+                        # immediately after its one complete JSON object.
+                        # Recognize only exact JSON C under the trusted trial;
+                        # every later non-whitespace byte is still rejected by
+                        # the original DecisionTurn. Completion/claim still
+                        # waits for the same authenticated strict SSE terminal.
+                        if not self._allow_c_object_end:return ""
+                        raw=self._header.rstrip(" \t\r")
+                        if not raw.startswith("{") or not raw.endswith("}"):return ""
+                        try:obj=json.loads(raw,object_pairs_hook=_pairs,parse_constant=_nonfinite)
+                        except (ValueError,TypeError,RecursionError,UnicodeError):return ""
+                        if type(obj) is not dict or obj.get("route")!="C":return ""
+                        tail=self._header[len(raw):]
+                        self.c_object_without_newline=True
+                        delta=self._normalize_header(raw)+tail
+                    else:
+                        delta=self._normalize_header(self._header)+tail
                     self._header="";self._header_seen=True
+                elif self.c_object_without_newline and "\n" in delta:
+                    self.c_object_without_newline=False
                 self.diagnostic="firstHeaderOrBodyRejected" if self._legacy.route_hint is None else "firstBodyRejected"
                 body=self._legacy.feed(provider,delta)
                 if self._legacy.failure:self._failure=self._legacy.failure;return ""
@@ -288,10 +313,13 @@ class MultiTargetDecisionTurn:
             self._finished=True
             if self._failure:return None
             if not self._header_seen or not self._live_provider(provider,finishing=True):
+                self.diagnostic="firstTerminalMissingHeader" if not self._header_seen else "firstTerminalStreamRejected"
                 self._failure="unknown_v2_terminal";return None
             result=self._legacy.finish(provider,exhausted=exhausted)
             if result is None:
-                self._failure=self._legacy.failure or "unknown_v2_terminal";return None
+                self._failure=self._legacy.failure or "unknown_v2_terminal"
+                self.diagnostic="firstTerminalBodyRejected" if self._failure=="missing_answer" else "firstTerminalStreamRejected"
+                return None
             # Original request Binding remains the very same object.
             self._proposal=TargetProposal(self.envelope,result,self._alias)
             return self._proposal

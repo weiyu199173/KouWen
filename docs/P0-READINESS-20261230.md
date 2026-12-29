@@ -259,3 +259,8 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 - 本人确认 04:34 两次文字分别为普通问候成功、明确网页向下滚动指令未执行。匿名 firstParserRejected 证明首模型已有返回 delta 但 v2 严格解析失败；未保留返回原文，无法认定确实输出有效 C 提议或断言具体格式错误。未获真人 C route/ACK/效果证据，禁止自动重试、改写模型坐标或跳过原 gate。
 - 对显式 C1 键盘有真实 scroll grammar 分支，删除通用 D、continue/revise 与占位目标别名矛盾，给出 A/C 单行 JSON 精确字段、C target/new、relation/new、原模型画面决定 X/Y、竖直单刻度、换行结束不附加解释。普通 A 无视觉输入语法路径不改；仍用同一次首模型 SSE，不新增请求、不默认放宽 parser。不硬编码坐标或用户自然话语。新固定匿名 v2 header format/JSON/version/fields/target/route/bounds/provider/header-body/body 分类进入原白名单汇总，保持原拒绝与未知；无模型原文或媒体、凭据。
 - 源码软件 39/39，实际安装版原初次/多目标/IPC/原执行器 75/75 通过；合成异常 JSON、错误版本、目标、额外字段和尾部说明仍全部禁止执行，正确 A 后续可答，严格 C1 仍一次 first、一次输入、真实同钟合成 ACK、独立效果和验证、无 continuation。新 wheel SHA256 c977f3d7182dfaf5f194d6ebc10e7ac8a2216f033a3a7ec96a3b61e042782940，仅 direct_timing、first_decision、multi_target_route 与 RECORD 变更，实际安装字节确认，旧轮保留。实际服务的接受率和真实输入后核验仍须真人设备重测。
+
+### 04:42 真人复测：完整流而终稿拒绝
+- 04:41 正常退出。text 两次提交/两次真实 POST、完整 strict SSE/exhausted 均2，A 发布1（接纳到发布2440ms）、C routeHint/claim/input/ACK全0，firstParserRejected=0、firstTerminalRejected=1。协议提示收敛后不再中途拒绝，但未获取有效 C 终稿。无原返回内容，故完整单对象未加终末换行是强线索并非已证实这次模型原文。
+- 使用实际 C1 原 owner/MockTransport 构造完全合法单 C 对象无终末 LF，旧版返回 unknown（新专项红），修后同一条确切提议原样通过：一个首模型、一次合成输入、同钟 ACK、独立效果及一次核验、无 continuation。只在显式 C1、真实键盘/单一预绑定 C/new/有原屏幕时识别严格完整 C JSON 对象的闭合，不要求冗余最后换行；A 必须换行后非空答复，普通 v1/v2 与 D 默认旧契约不变。此处不修补字段、不填坐标、不放宽目标绑定，双对象/后续正文/未完结 SSE/重复键/错误别名/未闭对象皆拒绝。解析提议仍非真实操作许可，原同源 SSE 正常终态、作用域/时间/帧/映射/原命令解析/Stop/独立核验均保留。新增匿名终稿缺 header/流/正文分类与成功无末 LF 计数，以便重测直接验证线索。
+- 源码软件42/42，实际安装78/78；新轮包 SHA256 84279f35282d6e52d1daf45d84d89de64cc4a3571a5273cc21beaba2372efa6d 与前轮仅 direct_timing、first_decision、multi_target_route 与 RECORD 变更，实装字节一致，旧轮保留。等待同一自然话语真实复验，未宣称完成 C。

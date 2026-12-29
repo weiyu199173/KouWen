@@ -164,6 +164,34 @@ class MultiTargetRouteTests(unittest.TestCase):
                               context="x"*3900)):
             with self.assertRaises(ValueError):replace(m,targets=(*m.targets,extra))
 
+    def test_c1_object_end_only_for_exact_c_and_verified_stream(self):
+        b=replace(binding(frame()),source="text")
+        env=TargetSet(b,(ExecutionTarget("new",b.task_id,1,frozenset({("C","new")})),))
+        raw=header("C","new","new").rstrip("\n")
+        # The original general route contract is unchanged.
+        t,p=receive(env,raw);self.assertIsNone(p)
+        for suffix in (""," ","\n"):
+            t=MultiTargetDecisionTurn(env,allow_c_object_end=True);p=Provider()
+            for ch in raw+suffix:t.feed(p,ch)
+            self.assertEqual(t.route_hint,"C")
+            self.assertIsNone(t.claim(grant(env,"new","C","new",computer_allowed=True,input_allowed=True),
+                now_ns=50,target_current=lambda *_:True,frame_current=lambda *_:True))
+            p.complete();d=t.finish(p,exhausted=True)
+            self.assertIsNotNone(d);self.assertIs(d.envelope,env)
+            self.assertEqual(t.c_object_without_newline,suffix!="\n")
+        for chunks,valid,exhausted in (
+            ([raw," another command"],True,True),([raw,raw],True,True),
+            ([raw[:-1]],True,True),([raw],False,True),([raw],True,False),
+            ([raw.replace('"target":"new"','"target":"t1"')],True,True),
+            ([raw.replace('"route":"C"','"route":"C","route":"C"')],True,True),
+            ([header("A").rstrip("\n")],True,True),
+            ([header("D","new","new").rstrip("\n")],True,True)):
+            t=MultiTargetDecisionTurn(env,allow_c_object_end=True);p=Provider()
+            for chunk in chunks:t.feed(p,chunk)
+            p.complete(valid);self.assertIsNone(t.finish(p,exhausted=exhausted))
+        with self.assertRaises(ValueError):
+            MultiTargetDecisionTurn(targets(),allow_c_object_end=True)
+
     def test_requires_actual_complete_terminal_and_exact_provider_for_split_header(self):
         m=targets()
         for valid,exhausted in ((False,True),(True,False)):
