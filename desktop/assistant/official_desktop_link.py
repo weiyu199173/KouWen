@@ -96,14 +96,20 @@ class OfficialDesktopLink:
     is_team_fixture=False
     is_team_mode=False
     restarted=False
-    def __init__(self,root,secret,process,*,fixture=False,voice_preview=False,listening_native=False):
+    def __init__(self,root,secret,process,*,fixture=False,voice_preview=False,listening_native=False,
+                 native_d_only=False,d_scope_sha256=None):
         self.root=Path(root);self.secret=secret;self.process=process
         if not _kept_dir(self.root) or not _HEX64.fullmatch(secret):raise ValueError("Invalid private pairing")
         if (type(voice_preview) is not bool or type(listening_native) is not bool
-                or listening_native and (fixture is True or voice_preview)):
-            raise ValueError("Invalid companion voice mode")
+                or type(native_d_only) is not bool
+                or listening_native and (fixture is True or voice_preview)
+                or native_d_only and (fixture is not False or voice_preview or listening_native)
+                or d_scope_sha256 is not None and (not native_d_only or type(d_scope_sha256) is not str
+                                                   or not _HEX64.fullmatch(d_scope_sha256))):
+            raise ValueError("Invalid companion mode")
         self.is_loopback_fixture=fixture is True
         self.voice_preview=voice_preview;self.listening_native=listening_native
+        self.native_d_only=native_d_only;self.d_scope_sha256=d_scope_sha256
         self._lock=threading.Lock();self._cancel=threading.Event();self._listener=self._peer=None
         self._scope=None;self.used=False;self.session_id=None;self.model_posts=0;self.diagnostic=None
         self._voice_approval=self._voice_owner=None
@@ -116,7 +122,8 @@ class OfficialDesktopLink:
         # Creating this access object never starts a device/task or opens a socket.
         from .official_owner_access import OfficialOwnerAccess
         with self._lock:
-            if not self.listening_native or self.voice_preview or self.is_loopback_fixture or self._cancel.is_set():return None
+            if (not (self.listening_native or self.native_d_only) or self.voice_preview
+                    or self.is_loopback_fixture or self._cancel.is_set()):return None
             if self._native_owner_access is None:self._native_owner_access=OfficialOwnerAccess(self)
             return self._native_owner_access
 
@@ -172,10 +179,10 @@ class OfficialDesktopLink:
         except (OSError,RuntimeError,ValueError):return False
     def can_accept(self):
         """Local unused one-shot grant; never evidence of provider readiness."""
-        with self._lock:return not self.voice_preview and not self.listening_native and not self.used and not self._cancel.is_set()
+        with self._lock:return not self.voice_preview and not self.listening_native and not self.native_d_only and not self.used and not self._cancel.is_set()
     def reserve(self):
         with self._lock:
-            if self.voice_preview or self.listening_native or self.used or self._cancel.is_set():return False
+            if self.voice_preview or self.listening_native or self.native_d_only or self.used or self._cancel.is_set():return False
             self.used=True;return True
     def reserve_voice(self,receipt):
         from .ordinary_asr_official import OrdinaryAudioTranscript
@@ -210,7 +217,7 @@ class OfficialDesktopLink:
         with self._lock:matches=self._scope==(task_id,revision)
         if matches:self.reset()
     def ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,**other):
-        if (other or not callable(admit) or not callable(current) or not callable(on_progress)
+        if (self.native_d_only or other or not callable(admit) or not callable(current) or not callable(on_progress)
                 or type(text) is not str or not 0<len(text)<=2000 or text.strip()!=text or "\x00" in text
                 or not _TASK.fullmatch(task_id or "") or not _REQUEST.fullmatch(request_id or "") or revision!=1):
             raise ValueError("Exact one fresh text task required")

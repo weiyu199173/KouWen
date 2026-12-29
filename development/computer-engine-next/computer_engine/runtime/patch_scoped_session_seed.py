@@ -296,6 +296,47 @@ EDITS += [('freefall/brain/loop.py',
   '            if prepared is not None or seed is not None and seed.pending_effect():\n'
   '                checked=seed')]
 
+# Actual C3 native multiline document proof: original generic Return floors only.
+EDITS += [('freefall/safety/gate.py',
+  '        scoped = getattr(self, "_kouwen_scope_admit", None)\n'
+  '        if scoped is not None:\n'
+  '            if scoped(cmd,frame) is not True:',
+  '        scoped = getattr(self, "_kouwen_scope_admit", None)\n'
+  '        native_document_return = False\n'
+  '        if scoped is not None:\n'
+  '            if scoped(cmd,frame) is not True:'),
+ ('freefall/safety/gate.py',
+  '                if native_target is not None:\n'
+  '                    targets = [native_target]\n'
+  '        if (system := self.system_check',
+  '                if native_target is not None:\n'
+  '                    targets = [native_target]\n'
+  '            document = getattr(self, "_kouwen_c3_document_target", None)\n'
+  '            if (document is not None and not targets and not focus and not under\n'
+  '                    and (cmd.verb == "type" or cmd.verb == "press" and cmd.as_written == "press return")\n'
+  '                    and not held and document(cmd,frame) is True):\n'
+  '                # Real native positive document-editable proof, not a fake\n'
+  '                # app name/navigation element. Never replace known AX facts.\n'
+  '                targets = [{"role":"AXTextArea","kouwen_native_document_attested":True}]\n'
+  '                native_document_return = cmd.verb == "press"\n'
+  '        if (system := self.system_check'),
+ ('freefall/safety/gate.py',
+  '        if v is not None and v.reason == MULTILINE_REASON and self._inserts_lines(cmd, targets, app, '
+  'held):',
+  '        if v is not None and v.reason == MULTILINE_REASON and (\n'
+  '                native_document_return or self._inserts_lines(cmd, targets, app, held)):'),
+ ('freefall/safety/gate.py',
+  '                field = next((el for el in els if return_may_send(el, editor)), None)\n'
+  '                term = next',
+  '                document = getattr(self, "_kouwen_c3_document_target", None)\n'
+  '                native_document_return = (document is not None and not under and not focus and not held\n'
+  '                    and cmd.verb == "press" and cmd.as_written == "press return"\n'
+  '                    and els == [{"role":"AXTextArea","kouwen_native_document_attested":True}]\n'
+  '                    and document(cmd,frame) is True)\n'
+  '                field = next((el for el in els if not native_document_return and return_may_send(el, '
+  'editor)), None)\n'
+  '                term = next')]
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name

@@ -180,6 +180,7 @@ class NativeFrameReceipt:
     portal_diagnostic:PortalBufferDiagnostic|None=None
     target_signature:str|None=None
     focus:NativeFocusReceipt|None=None
+    document_focus:object|None=None # exact NativeDocumentFocus typed sidecar parsed below
     def mapping(self):
         return FrameMapping(str(self.display),self.layout_revision,*self.source_size,*self.frame_size,self.region)
     def epoch(self,generation):
@@ -260,9 +261,11 @@ def parse_geometry(owner,raw,event):
             portal_diagnostic=parse_portal_diagnostic(g["portal_diagnostic"])
     else:raise ValueError("unknown native frame source")
     focus=parse_native_focus(owner,d,g,target_signature,now)
+    from .native_document_focus import parse_native_document_focus
+    document_focus=parse_native_document_focus(owner,d,g,target_signature,now)
     receipt=NativeFrameReceipt(g["native_session"],g["seq"],g["display"],g["scope_kind"],g["scope_ref"],g["source_ref"],
         g["source_kind"],g["clock_ref"],g["capture_epoch"],g["layout_revision"],tuple(g["source_size"]),tuple(g["frame_size"]),
-        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic,target_signature,focus)
+        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic,target_signature,focus,document_focus)
     receipt.mapping() # actual dimensions/aspect/region, independently checked
     return frame,receipt
 
@@ -465,6 +468,11 @@ class NativeFrameFactory:
         from .chained_trial import C2_FOCUS_CAPABILITY
         r=self.receipt_for(frame)
         return r.focus if r is not None and C2_FOCUS_CAPABILITY in self.owner.capabilities else None
+
+    def document_focus_for(self,frame):
+        from .native_document_focus import C3_DOCUMENT_CAPABILITY,NativeDocumentFocus
+        r=self.receipt_for(frame)
+        return r.document_focus if r is not None and C3_DOCUMENT_CAPABILITY in self.owner.capabilities and type(r.document_focus) is NativeDocumentFocus else None
 
     def _c2_source_allowed(self,binding):
         from .chained_trial import is_chain_trial,direct_trial_source_allowed

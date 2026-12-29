@@ -311,6 +311,7 @@ class SelectedPause(SelectedGoal):
         self.assertEqual(self.states,["running","verified"]);self.assertFalse(handoffs(self.s))
 
 class MissingPointerCapability(SelectedGoal):
+    test_c3_feedback_only_after_whole_goal_proof=None
     fixture_pointer_capability=False
     test_real_selected_c3_goal_exceeds_dormant_ceiling_without_extra_first_request=None
     test_c3_native_pointer_profile_multiple_primitives=None

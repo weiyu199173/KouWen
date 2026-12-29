@@ -10,6 +10,7 @@ import asyncio,hashlib,hmac,json,os,re,secrets,socket,stat,threading,time
 
 from .official_desktop_link import OfficialDesktopLink,_kept_dir,_json,_mac,_pairs
 from .official_dsh_observation import checked_scope,checked_observation,unavailable
+from .dsh_reviewed_descriptor import reviewed_d_descriptor_sha256,scope_d_descriptor_sha256
 
 _MAX=131072
 _FIELDS=("kind","nonce","expiresAtMs","requestId","op","payloadHash")
@@ -31,6 +32,14 @@ def owner_ready(secret,g):
     return dict(kind="owner-ready",protocol="kouwen-native-owner-v3",nonce=g["nonce"],
                 requestId=g["requestId"],op=g["op"],
                 proof=_mac(secret,["kouwen-owner-ready-v3",g["nonce"],g["requestId"],g["op"],g["payloadHash"]]))
+
+def owner_d_only_ready(secret,g,scope_sha256):
+    if scope_sha256 is not None and (type(scope_sha256) is not str or not _HEX.fullmatch(scope_sha256)):
+        raise ValueError("Invalid D-only reviewed descriptor")
+    return dict(kind="owner-ready",protocol="kouwen-native-owner-d-only-v1",nonce=g["nonce"],
+                requestId=g["requestId"],op=g["op"],scopeSha256=scope_sha256,
+                proof=_mac(secret,["kouwen-d-only-ready-v1",g["nonce"],g["requestId"],g["op"],
+                                   g["payloadHash"],scope_sha256]))
 
 def owner_payload(secret,g,payload):
     if _digest(payload)!=g["payloadHash"]:raise ValueError("Owner payload changed")
@@ -112,10 +121,27 @@ class OfficialOwnerAccess:
     here asserts native first readiness or invents a workspace selection.
     """
     def __init__(self,link):
-        if (type(link) is not OfficialDesktopLink or not link.listening_native
+        if (type(link) is not OfficialDesktopLink or link.listening_native==link.native_d_only
                 or link.voice_preview or link.is_loopback_fixture or not _kept_dir(link.root)):
             raise ValueError("Exact paired native official link required")
         self.link=link;self._lane=threading.Lock();self._state_lock=threading.Lock();self._state=None
+        self._d_only=link.native_d_only;self._reviewed_d=link.d_scope_sha256
+
+    def _d_only_current(self):
+        # Legacy callers remain the original exact paired link. The D-only
+        # mode is fixed at actual pairing, never a per-request fallback.
+        if not getattr(self,"_d_only",False):return True
+        return self.link.native_d_only is True and self.link.listening_native is False and self.link.d_scope_sha256==self._reviewed_d
+
+    def _d_only_allows(self,op,payload):
+        if not getattr(self,"_d_only",False):return True
+        if not self._d_only_current():return False
+        if op in ("status","describe-d"):return True
+        if op not in ("d","d-status","d-stop") or self._reviewed_d is None:return False
+        # Before even publishing a grant, the local approved descriptor
+        # must match the exact official scope. The bridge independently
+        # verifies live official recipient/workspace/preset after ready.
+        return scope_d_descriptor_sha256(payload.get("scope"),execution=op=="d")==self._reviewed_d
     def retire(self,request_id,*,op):
         """Close only this transaction's bridge peer, never ASR or another D."""
         with self._state_lock:
@@ -127,7 +153,7 @@ class OfficialOwnerAccess:
     def _wire(self,op,payload,request_id,current,admit,sent,terminal,stop=None):
         link=self.link
         if (op not in _OPS or not callable(current) or not callable(admit) or not callable(sent)
-                or type(payload) is not dict):
+                or type(payload) is not dict or not self._d_only_allows(op,payload)):
             raise RuntimeError("Native owner busy or unbound")
         if not self._lane.acquire(blocking=False):
             # Actual D submission/explicit Stop takes priority over
@@ -147,7 +173,7 @@ class OfficialOwnerAccess:
         deadline=time.monotonic()+65.
         def valid():
             try:return (not stop.is_set() and not link._cancel.is_set() and
-                        _kept_dir(link.root) and current() is True and time.monotonic()<deadline)
+                        _kept_dir(link.root) and self._d_only_current() and current() is True and time.monotonic()<deadline)
             except Exception:return False
         try:
             if not valid() or any(os.path.lexists(p) for p in (path,grant_path,temp)):
@@ -183,7 +209,8 @@ class OfficialOwnerAccess:
             if not link._same_peer(peer):raise RuntimeError("Foreign official owner peer")
             lines=_Lines(peer,valid)
             ready=lines.take(deadline)
-            expected=owner_ready(link.secret,g)
+            expected=(owner_d_only_ready(link.secret,g,self._reviewed_d)
+                      if getattr(self,"_d_only",False) else owner_ready(link.secret,g))
             if (set(ready)!=set(expected) or any(ready[k]!=v for k,v in expected.items() if k!="proof")
                     or not isinstance(ready.get("proof"),str)
                     or not hmac.compare_digest(ready["proof"],expected["proof"])):
@@ -221,6 +248,7 @@ class OfficialOwnerAccess:
                 kind,data=next(wire)
                 if kind!="status" or set(data)!={"first","dService","dReceiver"} or type(data["dService"]) is not bool:return None
                 f=data["first"]
+                if getattr(self,"_d_only",False) and f is not None:return None
                 if f is not None and (type(f) is not dict or set(f)!={"provider","model","reasoningEffort","endpoint","configuration","text","inlineImage"}
                     or f["provider"]!="deepseek-official" or f["model"]!="deepseek-flash" or f["reasoningEffort"]!="off"
                     or f["endpoint"]!="https://api.deepseek.com/anthropic/v1/messages"
@@ -245,6 +273,9 @@ class OfficialOwnerAccess:
                 if (type(d) is not dict or set(d)!=set(selection)|{"configuration","endpoint"} or
                         any(d[k]!=v for k,v in selection.items()) or d["endpoint"]!="https://api.deepseek.com/anthropic/v1/messages"
                         or not _HEX.fullmatch(d["configuration"] or "")):return None
+                if getattr(self,"_d_only",False):
+                    digest=reviewed_d_descriptor_sha256(d)
+                    if digest is None or self._reviewed_d is not None and digest!=self._reviewed_d:return None
                 return d
         except Exception:return None
 
@@ -254,7 +285,7 @@ class OfficialOwnerAccess:
         The caller owns the true one-use original FirstDecision reservation
         and typed final receipt. No frame is downgraded to this carrier.
         """
-        if (type(binding) is not dict or binding.get("want_frame") is not False
+        if (getattr(self,"_d_only",False) or type(binding) is not dict or binding.get("want_frame") is not False
                 or binding.get("provider_name")!=owner_provider_name):raise ValueError("No authorized inline image carrier")
         p=dict(binding=dict(binding),ownerProviderName=owner_provider_name,configuration=configuration,
                maxTokens=max_tokens,system=system,text=text)

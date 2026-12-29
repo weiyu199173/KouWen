@@ -119,6 +119,7 @@ class SessionSeed:
         self._effect_pin=None # one active historical action pair, never an input frame/lease
         self._c2=False;self._c2_plan=None;self._c2_action_cmd=None;self._c2_action_key=None
         self._c2_focus=None;self._c2_candidate_focus=None
+        self._c3_document_focus=None
         self._c3_goal=None # selected C3 or dormant explicit fixture only
         self._c3_paused_stop=None
         self._c3_progress_memory=None;self._c3_progress_turn=None
@@ -133,6 +134,7 @@ class SessionSeed:
         self._c3_progress_turn=None;self._c3_noninput=None
         if self._c3_goal is not None:self._c3_goal.stop_local()
         self._effect_pin=None;self._c2_plan=None;self._c2_focus=None;self._c2_candidate_focus=None
+        self._c3_document_focus=None
         detail=getattr(self,"_kouwen_native_detail_slot",None)
         if detail is not None:detail.retire()
         self.lease.cancel()
@@ -165,6 +167,8 @@ class SessionSeed:
         brain._kouwen_session_seed=self
         brain.gate._kouwen_scope_admit=self.gate_scope
         if self._c2:brain.gate._kouwen_c2_navigation_target=self.c2_navigation_target
+        if self._c3_goal is not None and self._c3_goal.selection is not None:
+            brain.gate._kouwen_c3_document_target=self.c3_document_target
 
     def plan_request(self, owner, task):
         """Only the original Session.plan may use the verified Host final.
@@ -263,6 +267,50 @@ class SessionSeed:
             return source
         except Exception:return None
 
+    def _c3_document_after_click(self,focus):
+        try:
+            cmd=self._c2_action_cmd
+            if (cmd is None or cmd.verb!="click" or cmd.args["button"]!="left" or cmd.args["count"]!=1
+                    or self._action is None or self._proof is None or self._proof.command_id!=self._action.cmd_id
+                    or self._proof.ack_clock is None or focus.observed_mono_ns<self._proof.ack_clock.mono_ns
+                    or focus.frame_seq<self._proof.identity.frame_seq):return False
+            x,y=self._action.identity.mapping.to_region(cmd.args["x"],cmd.args["y"])
+            l,t,w,h=focus.rect
+            return l<=x<l+w and t<=y<t+h
+        except Exception:return False
+
+    def _c3_document_for(self,frame,cmd=None):
+        from .native_frame_factory import native_factory
+        from .native_document_focus import C3_DOCUMENT_CAPABILITY,NativeDocumentFocus
+        from .c2_quiescence import held_issue
+        try:
+            o=self._owner;f=native_factory(o)
+            if (not self.c3_pointer_profile() or not self._task_current()
+                    or C3_DOCUMENT_CAPABILITY not in o.capabilities or f is None
+                    or held_issue(o) is not None or not self.action_ledger.ready
+                    or cmd is not None and (cmd.verb not in ("type","press")
+                        or cmd.verb=="press" and cmd.as_written!="press return")):return None
+            current=f.latest_fresh(self.lease._age);source=f.document_focus_for(frame);latest=f.document_focus_for(f.latest_frame)
+            if current is None or type(source) is not NativeDocumentFocus or not source.same_field(latest):return None
+            anchor=self._c3_document_focus
+            # A positive native AT-SPI field may arrive a frame after the
+            # first mechanical click observation. Bind only the exact last
+            # settled single-left click inside this actual attested field.
+            if anchor is None and self._c3_document_after_click(source):
+                self._c3_document_focus=anchor=source
+            return source if source.same_field(anchor) else None
+        except Exception:return None
+
+    def scoped_focus_for(self,frame,cmd=None):
+        document=self._c3_document_for(frame,cmd)
+        return document if document is not None else self._c2_focus_for(frame,cmd)
+
+    def c3_document_target(self,cmd,frame):
+        # Exact trusted native semantic adapter for original SafetyGate;
+        # does not change/apply any model or user permission.
+        return ((cmd.verb=="type" or cmd.verb=="press" and cmd.as_written=="press return")
+                and self.c2_target_current(frame,cmd) and self._c3_document_for(frame,cmd) is not None)
+
     def c2_navigation_target(self,cmd,frame):
         """Adapt *only* a positively proved navigation-field capability.
 
@@ -273,13 +321,17 @@ class SessionSeed:
         """
         if (not self._c2 or cmd.verb!="press" or not self.c2_target_current(frame,cmd)):
             return None
-        focus=self._c2_focus_for(frame,cmd)
-        if focus is None or focus.navigation is not True:return None
+        from .native_frame_factory import NativeFocusReceipt
+        focus=self.scoped_focus_for(frame,cmd)
+        if type(focus) is not NativeFocusReceipt or focus.navigation is not True:return None
         return {"role":"AXSearchField"} # normalized search/address navigation semantic only
 
     def c2_continuation_context(self,frame):
-        focus=self._c2_focus_for(frame)
+        from .native_document_focus import NativeDocumentFocus
+        focus=self.scoped_focus_for(frame)
         goal=self._c3_goal.prompt_context() if self._c3_goal is not None else ""
+        if type(focus) is NativeDocumentFocus:
+            return "\nActual native same nonsecure multiline document field attested: short printable type or plain press return for a document newline; no other keys."+goal
         if focus is None:return "\nNo native editable focus attested for this observation: only pointer actions now."+goal
         return ("\nActual native verified editable focus present; navigation Return is "
                 +("attested." if focus.navigation else "not attested."))+goal
@@ -375,7 +427,7 @@ class SessionSeed:
                 if not callable(witness):return reject("c2TargetRejected")
                 focus=None
             else:
-                focus=self._c2_focus_for(frame,cmd)
+                focus=self.scoped_focus_for(frame,cmd)
                 if focus is None:return reject("c2FocusUnavailable")
                 witness=None
             self._c2_plan=(frame,i,self.scoped_action_key(cmd),witness,focus)
@@ -404,7 +456,7 @@ class SessionSeed:
             latest=f.latest_fresh(self.lease._age)
             if latest is None or i.mapping!=latest.mapping:return False
             if p[3] is not None:return p[3](i,latest) is True
-            return p[4] is not None and self._c2_focus_for(frame,cmd)==p[4]
+            return p[4] is not None and self.scoped_focus_for(frame,cmd)==p[4]
         except Exception:return False
 
     def _c2_wire_current(self,cmd,frame,item):
@@ -414,13 +466,15 @@ class SessionSeed:
         if cmd.verb in (C3_POINTER_VERBS if self.c3_pointer_profile() else ("click","scroll")):
             expected={"x":cmd.args.get("x",cmd.args.get("x1")),
                       "y":cmd.args.get("y",cmd.args.get("y1")),"display":frame.meta.get("display",0)}
-            return (item.get("target")==expected and "kouwen_focus" not in item
+            return (item.get("target")==expected and "kouwen_focus" not in item and "kouwen_document_focus" not in item
                     and str(expected["display"])==self.binding.frame_identity.mapping.display_ref)
-        focus=self._c2_focus_for(frame,cmd)
-        if focus is None or "kouwen_focus" in item or item.get("target") is not None:return False
+        from .native_document_focus import NativeDocumentFocus
+        focus=self.scoped_focus_for(frame,cmd)
+        if (focus is None or "kouwen_focus" in item or "kouwen_document_focus" in item
+                or item.get("target") is not None):return False
         # Native owner consumes the exact original retained sidecar and
         # independently rechecks its real local focus immediately before keys.
-        item["kouwen_focus"]=focus.wire()
+        item["kouwen_document_focus" if type(focus) is NativeDocumentFocus else "kouwen_focus"]=focus.wire()
         return True
 
     def _pin_current_action(self,cmd):
@@ -779,6 +833,17 @@ class SessionSeed:
         f=native_factory(self._owner);after=self._c2_candidate_focus
         actual=f.focus_for(f.latest_frame) if f is not None else None
         valid=after is not None and after.same_field(actual);cmd=self._c2_action_cmd
+        # Actual document latch after the settled ACK/current frame, not a
+        # semantic model verdict. Only one exact click can arm it; typing or
+        # newline refresh requires the same positively observed native field.
+        doc=f.document_focus_for(frame) if f is not None else None
+        current_doc=f.document_focus_for(f.latest_frame) if f is not None else None
+        if doc is not None and doc.same_field(current_doc):
+            if self._c3_document_after_click(doc):self._c3_document_focus=doc
+            elif cmd.verb in ("type","press") and doc.same_field(self._c3_document_focus):
+                self._c3_document_focus=doc
+            else:self._c3_document_focus=None
+        else:self._c3_document_focus=None
         if cmd.verb=="click" and valid and cmd.args["button"]=="left" and cmd.args["count"]==1:
             x,y=self._action.identity.mapping.to_region(cmd.args["x"],cmd.args["y"]);l,t,w,h=after.rect
             self._c2_focus=after if l<=x<l+w and t<=y<t+h else None

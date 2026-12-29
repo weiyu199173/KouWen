@@ -143,7 +143,7 @@ C3_CONTINUE_PROMPT=(
     "scroll X Y DX DY (nonzero multiples of 120, combined magnitude at most 480). "
     "All use current visible coordinates. No held input, hotkeys, open, clipboard, element IDs, scripts, "
     "or batches. A short printable type line or press return is allowed only with current positively "
-    "attested native same safe editable focus (Return requires navigation). Every action requires actual "
+    "attested native same safe editable focus (Return requires native navigation or positive multiline document proof). Every action requires actual "
     "native acknowledgement and independently verified visual effect before the next. Never assert "
     "whole goal completion merely because a planning slice ended."
 )

@@ -63,7 +63,10 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
                         self.frame_color="red" if not self.commands else "green"
                     if cmd["line"].startswith(("type","press")):
                         # Synthetic native endpoint must receive original exact sidecar.
-                        self.assertIn(cmd.get("kouwen_focus"),self.focus_rows)
+                        if getattr(self,"fixture_document",False):
+                            self.assertIn(cmd.get("kouwen_document_focus"),self.document_rows)
+                            self.assertNotIn("kouwen_focus",cmd)
+                        else:self.assertIn(cmd.get("kouwen_focus"),self.focus_rows)
             await original_send(raw)
             if m["type"]=="computer.commands":
                 for cmd in d["cmds"]:

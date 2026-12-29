@@ -84,5 +84,9 @@ def prepare(dest):
  prepare_c3_pointer(stage)
  from computer_engine.native.linux.patch_c3_handoff_new import prepare_c3_handoff_new
  prepare_c3_handoff_new(stage)
+ from computer_engine.native.linux.patch_c3_document import prepare_c3_document
+ prepare_c3_document(stage)
+ from computer_engine.native.linux.patch_c3_pointer_failure import prepare_c3_pointer_failure
+ prepare_c3_pointer_failure(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))
