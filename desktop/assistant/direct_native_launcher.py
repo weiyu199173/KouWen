@@ -17,13 +17,21 @@ from .native_first_application import NativeFirstApplication, NativeFirstCapabil
 from computer_engine.runtime.direct_first_provider import DirectFirstReceiver, KEY_SLOT, NAME
 from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection
 from computer_engine.runtime.native_frame_factory import local_clock_ref
-from computer_engine.runtime.owner_generation import OwnerGeneration, _check_python
-from computer_engine.runtime.native_owner_process import verify_native_executable
+from computer_engine.runtime.owner_generation import OwnerGeneration, BrainStartupExited, OwnerLaunchStageError, _check_python
+from computer_engine.runtime.native_owner_process import verify_native_executable, NativeOwnerLaunchError
 
 def direct_keyboard_scope(screen,signature=None,label=None):
     """The exact no-audio/no-input/no-D scope used by the native guide and Host."""
     r=DirectFirstReceiver()
     return InteractionScope(None,InteractionReceiver(r.provider,r.endpoint,r.configuration),screen,"none",
+                            target_signature=signature,target_label=label)
+
+
+def direct_voice_scope(screen,signature=None,label=None):
+    """Independent P0 voice + text scope; never starts DSH or native input."""
+    from .direct_listening_asr import direct_recipient
+    r=DirectFirstReceiver()
+    return InteractionScope(direct_recipient(),InteractionReceiver(r.provider,r.endpoint,r.configuration),screen,"none",
                             target_signature=signature,target_label=label)
 
 
@@ -46,6 +54,7 @@ class InstalledDirectSelection:
     target_label:str|None=None
     dsh_enabled:bool=True
     audio_enabled:bool=True
+    audio_transport:str="paired"
     def __post_init__(self):
         # Explicit installed paths/digests and user-selected official workspace.
         # No search for a running brain, key, private DSH files or workspace.
@@ -54,6 +63,8 @@ class InstalledDirectSelection:
                 or not self.runtime_home.is_dir() or self.runtime_home.stat().st_uid!=os.getuid()
                 or stat.S_IMODE(self.runtime_home.stat().st_mode)&0o077 or type(self.port) is not int or not 1<=self.port<=65535
                 or type(self.dsh_enabled) is not bool or type(self.audio_enabled) is not bool
+                or self.audio_transport not in ("paired","direct")
+                or self.audio_transport=="direct" and (not self.audio_enabled or self.dsh_enabled or self.input!="none")
                 or not self.audio_enabled and (self.dsh_enabled or self.input!="none")
                 or type(self.tokens) is not int or not 1<=self.tokens<=16384
                 or not ((not self.dsh_enabled and (self.workspace_id,self.workspace_path,self.agent_preset)==(None,None,None))
@@ -97,10 +108,13 @@ class DirectNativeLauncher:
         if (type(config) is not InstalledDirectSelection or host.dsh is not gateway
                 or config.runtime_home==host.assistant.path.parent.resolve()):
             raise ValueError("installed original paired Host required")
+        direct=config.audio_transport=="direct"
+        if direct!=(gateway is None and getattr(host,"_native_direct_only",False) is True):
+            raise ValueError("exact direct-only or paired Host required")
         self.host,self.gateway,self.config=host,gateway,config
-        self.official_process=gateway.process
+        self.official_process=None if direct else gateway.process
         self.profile=host.assistant;self.project=host.dsh_project
-        self.owner=object();self.access=OfficialOwnerAccess(gateway)
+        self.owner=object();self.access=None if direct else OfficialOwnerAccess(gateway)
         self.lock=threading.RLock();self.state=None;self.closed=False;self._loop_stop_requested=False
         self._meta=None;self._meta_at=0.
         self.loop=asyncio.new_event_loop()
@@ -125,8 +139,10 @@ class DirectNativeLauncher:
     def _base_current(self):
         h=self.host
         if (self.closed or h._closing or h.dsh is not self.gateway
-                or h.assistant is not self.profile or h.dsh_project!=self.project
-                or self.gateway.process is not self.official_process):return False
+                or h.assistant is not self.profile or h.dsh_project!=self.project):return False
+        if self.config.audio_transport=="direct":
+            return self.gateway is None and h._native_direct_only is True
+        if self.gateway.process is not self.official_process:return False
         # Signed ASR status may survive an abrupt process death. A cached
         # descriptor never proves that a dead/replaced official pair is live.
         try:return self.official_process.poll() is None
@@ -176,6 +192,8 @@ class DirectNativeLauncher:
             return self._meta if self._base_current() and time.monotonic()-self._meta_at<self.METADATA_TTL else None
     def selected(self):
         if not self._base_current() or not os.environ.get(KEY_SLOT) or not local_clock_ref():return None
+        if self.config.audio_transport=="direct":
+            return direct_voice_scope(self.config.screen,self.config.target_signature,self.config.target_label)
         asr=OfficialListeningAsrAccess.native_recipient(self.gateway) if self.config.audio_enabled else None
         # Scope preserves the last *actual positively verified* recipient;
         # describe_d() separately expires authorization for D submissions.
@@ -216,7 +234,7 @@ class DirectNativeLauncher:
         return NativeFirstCapability(s.selection,s.generation,s.scope.model_receiver,NAME,s.scope.screen,s.scope.input,
             True,self.config.tokens,dsh_receiver=s.scope.dsh_receiver,
             target_signature=s.scope.target_signature,target_label=s.scope.target_label,
-            context_allowed=True,multi_target=True,audio_enabled=self.config.audio_enabled)
+            context_allowed=True,multi_target=True,audio_enabled=self.config.audio_enabled,audio_transport=self.config.audio_transport)
     def _current_capability(self,s,value):
         return value is not None and self._capability(s)==value and value.selection is s.selection
     def _authorize(self,s,ticket,proposal,reserved,c_prior,d_prior):
@@ -275,38 +293,62 @@ class DirectNativeLauncher:
                 return
             await asyncio.sleep(.15)
     async def _prepare(self,a):
-        if not a.starting_current() or self.selected()!=a.scope:return False
         metric=getattr(a,"startup_trace",None)
+        def failed(reason):
+            if metric is not None:metric.owner_failure(reason)
+            return False
+        if not a.starting_current() or self.selected()!=a.scope:return failed("ownerPreflightRejected")
         with self.lock:
             old=self.state
             if old is not None:
                 if metric is not None:metric.owner_attempt(reused=True)
                 ok=bool(not old.retiring and old.scope==a.scope and self.ready(a.scope))
                 if ok and metric is not None:metric.owner_ready()
-                return ok
+                return ok if ok else failed("ownerReuseRejected")
             s=self.state=_Owned(a,a.scope,secrets.randbits(62) or 1)
             if metric is not None:metric.owner_attempt(reused=False)
+        stage="selection"
         try:
-            clock=local_clock_ref()
-            selected=DirectOwnerSelection(s.generation,clock,self.config.tokens)
-            receiver=DirectFirstReceiver()
-            review=dict(receiver=dict(provider=receiver.provider,provider_name=receiver.provider_name,
-                endpoint=receiver.endpoint,configuration=receiver.configuration,owner_generation=s.generation),
-                scope_revision=a.revision,screen=a.scope.screen,input=a.scope.input,target_signature=self.config.target_signature)
-            # Only after reviewed current activation resolve the explicitly
-            # configured independent key, never copy the official DSH key.
-            if not a.starting_current() or s.retiring:return False
-            key=os.environ.get(KEY_SLOT)
-            if not key:return False
-            try:
-                g=await OwnerGeneration.launch(python=self.config.python,python_sha256=self.config.python_sha256,
-                    native=self.config.native,native_sha256=self.config.native_sha256,runtime_home=self.config.runtime_home,
-                    desktop_env=os.environ,provider=NAME,decider="local",provider_env={KEY_SLOT:key},
-                    port=self.config.port,mode="dry-run" if a.scope.screen=="none" else ("drive" if a.scope.input=="selected-display" else "guide"),
-                    drive_selected=a.scope.input=="selected-display",display=self.config.display,
-                    direct_selection=selected,direct_review=review,direct_activation_current=a.starting_current,
-                    local_timing_sink=self.host.record_native_timing if getattr(self.host,"_measure_native_first",False) else None)
-            finally:del key
+            # Recovery is limited to one *proved* pre-native brain exit in
+            # the direct-only P0. No fresh scope, no new gesture, no provider
+            # or media transmission, no existing owner replacement.
+            for attempt in range(2):
+                stage="selection"
+                clock=local_clock_ref()
+                selected=DirectOwnerSelection(s.generation,clock,self.config.tokens)
+                receiver=DirectFirstReceiver()
+                review=dict(receiver=dict(provider=receiver.provider,provider_name=receiver.provider_name,
+                    endpoint=receiver.endpoint,configuration=receiver.configuration,owner_generation=s.generation),
+                    scope_revision=a.revision,screen=a.scope.screen,input=a.scope.input,target_signature=self.config.target_signature)
+                if not a.starting_current() or s.retiring:return failed("ownerActivationRetired")
+                key=os.environ.get(KEY_SLOT)
+                if not key:return failed("ownerKeyUnavailable")
+                stage="launch"
+                try:
+                    try:
+                        g=await OwnerGeneration.launch(python=self.config.python,python_sha256=self.config.python_sha256,
+                            native=self.config.native,native_sha256=self.config.native_sha256,runtime_home=self.config.runtime_home,
+                            desktop_env=os.environ,provider=NAME,decider="local",provider_env={KEY_SLOT:key},
+                            port=self.config.port,mode="dry-run" if a.scope.screen=="none" else ("drive" if a.scope.input=="selected-display" else "guide"),
+                            drive_selected=a.scope.input=="selected-display",display=self.config.display,
+                            direct_selection=selected,direct_review=review,direct_activation_current=a.starting_current,
+                            local_timing_sink=self.host.record_native_timing if getattr(self.host,"_measure_native_first",False) else None)
+                    except BrainStartupExited:
+                        failed("ownerLaunchBrainExited")
+                        with self.lock:
+                            recover=(attempt==0 and self.config.audio_transport=="direct" and a.scope.input=="none"
+                                     and self.state is s and not s.retiring and s.process is None
+                                     and s.application is None and not s.input_possible)
+                        if not recover or not a.starting_current() or self.selected()!=a.scope:return False
+                        # OwnerGeneration attests that it actually reaped
+                        # the original brain BEFORE any native client. Give
+                        # the replacement its own fresh generation identity.
+                        s.generation=(s.generation%(2**62-1))+1
+                        if metric is not None:metric.owner_launch_retry()
+                        continue
+                finally:del key
+                break
+            stage="gate"
             s.process=g;s.launching=False
             if metric is not None:metric.generation_launched()
             pipe=g.owner
@@ -325,8 +367,9 @@ class DirectNativeLauncher:
                     if event["type"]=="ready":return self._evidence(s) is not None
                     if event["type"] in ("error","stopped"):return False
                 return False
-            if not await asyncio.wait_for(await_ready(),60.) or not a.starting_current():return False
+            if not await asyncio.wait_for(await_ready(),60.) or not a.starting_current():return failed("ownerGateRejected")
             if metric is not None:metric.owner_ready()
+            stage="attach"
             app=NativeFirstApplication(self.host,self.gateway,pipe=pipe,loop=self.loop,owner_generation=s.generation,
                 clock_ref=clock,ttl_ns=60_000_000_000,capability=lambda:self._capability(s),
                 capability_current=lambda c:self._current_capability(s,c),os_permission=self.os_permission,
@@ -337,10 +380,22 @@ class DirectNativeLauncher:
                 dsh_dispatch=self.access.dispatch if self.config.dsh_enabled else None,
                 dsh_owner_access=self.access if self.config.dsh_enabled else None)
             s.application=app
-            if not self.host.attach_prepared_native_first_application(self.owner,a,app):return False
+            if not self.host.attach_prepared_native_first_application(self.owner,a,app):return failed("ownerAttachRejected")
             s.poller=asyncio.create_task(self._poll(s));s.monitor=asyncio.create_task(self._monitor(s))
             return True
-        except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):return False
+        except (OSError,ValueError,RuntimeError,asyncio.TimeoutError) as exc:
+            if stage=="launch":
+                if isinstance(exc,(OwnerLaunchStageError,NativeOwnerLaunchError)):
+                    # Both types expose only a checked fixed stage, no
+                    # exception text, paths, key, screen or task identity.
+                    reason="ownerLaunch"+exc.stage[0].upper()+exc.stage[1:]
+                elif isinstance(exc,asyncio.TimeoutError):reason="ownerLaunchTimedOut"
+                elif isinstance(exc,ValueError):reason="ownerLaunchConfigRejected"
+                elif isinstance(exc,OSError):reason="ownerLaunchOSFailed"
+                else:reason="ownerLaunchOtherFailed"
+            else:reason={"selection":"ownerSelectionFailed","gate":"ownerGateRejected",
+                         "attach":"ownerAttachRejected"}.get(stage,"ownerPrepareFailed")
+            return failed(reason)
         finally:
             s.launching=False
             if s.poller is None:
@@ -352,7 +407,12 @@ class DirectNativeLauncher:
     def prepare(self,a):
         try:
             return asyncio.run_coroutine_threadsafe(self._prepare(a),self.loop).result(timeout=80.) is True
-        except (RuntimeError,concurrent.futures.TimeoutError):return False
+        except (RuntimeError,concurrent.futures.TimeoutError) as exc:
+            metric=getattr(a,"startup_trace",None)
+            if metric is not None:
+                metric.owner_failure("ownerPrepareTimedOut" if isinstance(exc,concurrent.futures.TimeoutError)
+                                     else "ownerPrepareFailed")
+            return False
     async def _release(self,s):
         if s.released:return True
         if s.reaped:return False # physical input release unknown; no fake success
@@ -454,7 +514,7 @@ class DirectNativeLauncher:
             # and the same selected signed ASR receiver on EVERY call;
             # preflight() independently checks exactly the same selection.
             # Only periodic authoritative reads use these combined checks.
-            current_ready_scope=self.ready,current_preflight_scope=self.preflight,audio_enabled=self.config.audio_enabled),self.close)
+            current_ready_scope=self.ready,current_preflight_scope=self.preflight,audio_enabled=self.config.audio_enabled,audio_transport=self.config.audio_transport),self.close)
 
 def installed_factory(config):
     if type(config) is not InstalledDirectSelection:raise ValueError("installed configuration required")

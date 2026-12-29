@@ -19,8 +19,14 @@ MAX_BODY_BYTES = 16384
 MAX_GOAL_BYTES = 4096
 MAX_PROPOSAL_BYTES = 2048
 RELATIONS = frozenset(("new", "continue", "revise"))
+NATURAL_UTTERANCE = (
+    '自然话语可能有口头禅、无意义重复及自我纠正；在本次决策内理解并整理明确目标，'
+    '同一句中明确改口以最后明确表达为准，保留否定、数字、时间、人名及约束；'
+    '不擅自补全不清楚的信息，影响目标时澄清。'
+)
 ROUTE_CONTRACT = (
     '根据已完成的话语、最少同任务上下文和获准的当前图像理解用户目标。'
+    + NATURAL_UTTERANCE +
     '首行必须为一个完整JSON对象，随后换行。'
     'A: {"v":1,"route":"A","disposition":"ready"} 后接自然语言答案；'
     '歧义时 disposition=clarify。'

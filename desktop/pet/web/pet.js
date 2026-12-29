@@ -229,6 +229,95 @@
   let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, nativeMicControl=false, nativeFirstControls=null;
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
+  // Local anonymous diagnostic only; no text, key, ID, coordinates or
+  // permission is exported. Bounded distinct sets stay inside this page.
+  const diagnosticSets={host:new Set(),projected:new Set(),admitted:new Set(),painted:new Set()};
+  const briefDiagnostic={schema:1,observations:0,hostA:0,projectedA:0,admittedA:0,paintedA:0,
+    holdHidden:0,holdPanel:0,holdHover:0,holdRail:0,birthBlocked:0,
+    lastCurrentA:0,lastVisibleA:0,lastQueued:0,lastRail:0,lastPanel:0};
+  let receiptLatestKey=null;
+  let conversationReading=false,nativeConversation=null,conversationScope=null,conversationUnread=false;
+  const conversationNodes=new Map();
+  const ordinaryA=c=>c?.firstInput===true&&c.firstRoute==='A'&&['first-waiting','first-queued','first-provisional','first-answer'].includes(c.status);
+  function paintNativeConversation(forceBottom=false){
+    const section=$('native-conversation'),list=$('native-conversation-list'),empty=$('native-conversation-empty'),
+      scroll=$('panel-scroll'),show=conversationReading&&petView==='receipt'&&!$('panel').hidden;
+    section.hidden=!show;
+    const view=nativeConversation;
+    if(conversationScope!==(view?.scope||null)){
+      conversationScope=view?.scope||null;conversationNodes.clear();list.replaceChildren();conversationUnread=false;
+    }
+    if(!view){empty.hidden=false;put('native-conversation-empty','当前对话记录暂不可用。');return;}
+    if(!show)return;
+    const nearBottom=forceBottom||(scroll.scrollHeight||0)-(scroll.clientHeight||0)-(scroll.scrollTop||0)<44;
+    const rows=[],live=new Set();
+    for(const r of view.records){
+      live.add(r.requestId);
+      let entry=conversationNodes.get(r.requestId);
+      if(!entry||entry.record.question!==r.question||entry.record.route!==r.route||entry.record.status!==r.status||
+         entry.record.reply!==r.reply||entry.record.label!==r.label||entry.record.summary!==r.summary||
+         entry.record.elapsedMs!==r.elapsedMs||entry.workbench!==finalWorkbenchAvailable){
+        const item=document.createElement('article');item.className='conversation-turn';
+        item.dataset.route=r.route;
+        if(r.question){const q=document.createElement('p');q.className='conversation-message conversation-user';q.textContent=r.question;item.append(q);}
+        const a=document.createElement('p');a.className='conversation-message '+(r.route==='A'?'conversation-assistant':'conversation-status');
+        if(r.route==='A')a.textContent=r.reply;
+        else if(r.route==='C'){
+          // No estimated or reconstructed elapsed time. State only when
+          // the Host did not supply its real measured terminal duration.
+          a.textContent=r.label+(r.elapsedMs===undefined?'':' · 用时 '+(r.elapsedMs<1000?r.elapsedMs+' ms':(r.elapsedMs/1000).toFixed(1)+' 秒'));
+        }else a.textContent=r.label;
+        item.append(a);
+        if(r.route==='D'&&finalWorkbenchAvailable){
+          const scope=view.scope,link=document.createElement('button');link.type='button';link.className='conversation-dsh';
+          link.textContent='在 DSH 中查看';
+          link.onclick=e=>{if(e.isTrusted&&conversationReading&&nativeConversation?.scope===scope&&
+            nativeConversation.records.some(x=>x.requestId===r.requestId&&x.route==='D')&&finalWorkbenchAvailable)openFinalWorkbench();};
+          item.append(link);
+        }
+        entry={record:r,item,workbench:finalWorkbenchAvailable};conversationNodes.set(r.requestId,entry);
+      }
+      rows.push(entry.item);
+    }
+    for(const key of conversationNodes.keys())if(!live.has(key))conversationNodes.delete(key);
+    const changed=list.children.length!==rows.length||rows.some((node,i)=>list.children[i]!==node);
+    if(changed){list.replaceChildren(...rows);if(!nearBottom)conversationUnread=true;}
+    empty.hidden=rows.length>0;put('native-conversation-empty','暂无对话。');
+    if(nearBottom){scroll.scrollTop=scroll.scrollHeight;conversationUnread=false;}
+  }
+  function incBriefDiagnostic(k){briefDiagnostic[k]=Math.min(1000000,briefDiagnostic[k]+1);}
+  function rememberDiagnostic(set,key){
+    const a=diagnosticSets[set];
+    if(typeof key==='string'&&a.size<256)a.add(key);
+  }
+  const isOrdinaryFirstA=c=>c?.firstInput===true&&c.status==='first-answer';
+  function updateReceiptLatest(records){
+    const panel=$('panel'),button=$('receipt-latest');
+    if(conversationReading&&petView==='receipt'&&!panel.hidden){
+      receiptLatestKey=null;button.hidden=!conversationUnread;return;
+    }
+    const selected=detailCardKey&&briefModel?.select(detailCardKey);
+    let next=null;
+    if(!panel.hidden&&petView==='receipt'&&selected?.firstInput===true){
+      for(const c of records)if(isOrdinaryFirstA(c)&&c.current&&c.ordinal>selected.ordinal&&
+          (!next||c.ordinal>next.ordinal))next=c;
+    }
+    receiptLatestKey=next?.key||null;
+    button.hidden=!receiptLatestKey;
+  }
+  function briefingDiagnostic(){
+    try{
+      for(const [key,row] of briefNodes){
+        const c=briefModel?.select(key),node=row.item;
+        if(!isOrdinaryFirstA(c)||!node.isConnected||$('task-briefs').hidden)continue;
+        const q=node.getBoundingClientRect(),style=getComputedStyle(node),railStyle=getComputedStyle($('task-briefs'));
+        if(q.width>0&&q.height>0&&q.right>0&&q.bottom>0&&q.left<innerWidth&&q.top<innerHeight&&
+           style.display!=='none'&&style.visibility!=='hidden'&&railStyle.display!=='none')rememberDiagnostic('painted',key);
+      }
+    }catch{}
+    return {...briefDiagnostic,hostA:diagnosticSets.host.size,projectedA:diagnosticSets.projected.size,
+      admittedA:diagnosticSets.admitted.size,paintedA:diagnosticSets.painted.size};
+  }
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
   const briefNodes=new Map();
   let briefFrame=null;
@@ -371,14 +460,16 @@
     if(!split)return;
     const card=detailCardKey&&briefModel?.select(detailCardKey), proof=detailEvidence;
     let owner='current', text='';
-    const reading=petView==='receipt', matched=reading&&card?.firstInput===true;
+    const reading=petView==='receipt', conversation=reading&&conversationReading,matched=reading&&!conversation&&card?.firstInput===true;
     $('receipt-title').hidden=!reading;
     put('receipt-title',matched?(card.status==='first-answer'?'对话详情':card.title):'对话详情');
     $('receipt-question').hidden=!(matched&&card.firstQuestion);
     put('receipt-input',matched?card.firstQuestion||'':'');
     $('receipt-output-label').hidden=!matched;
     put('receipt-output-label',matched&&['first-answer','first-provisional'].includes(card.status)?'叩问':'状态');
-    if(reading){
+    if(conversation){
+      owner='conversation';
+    }else if(reading){
       // Read only the selected in-memory receipt. A changed scope or vanished
       // key cannot switch this panel to the next user's reply or task.
       owner='stale';
@@ -400,8 +491,9 @@
     const leftReview=$('panel').dataset.detailOwner!=='stale'&&owner==='stale'&&!$('panel').hidden;
     $('panel').dataset.detailOwner=owner;
     if(leftReview)window.XukongTaskReview?.leaveDshPreview?.();
-    $('task-bound-summary').hidden=owner==='current';
-    put('task-bound-summary',owner==='current'?'':text);
+    $('task-bound-summary').hidden=owner==='current'||conversation;
+    put('task-bound-summary',owner==='current'||conversation?'':text);
+    paintNativeConversation();
     paintTeamDetail(owner==='current'&&proof?.team&&(!card||card.team&&card.teamSource===proof.team.source&&sameTextTurn(card,proof.team))?proof.team:null,card);
     paintSdkProgress(!plainRealMode&&owner==='current'&&petView==='detail'&&!$('panel').hidden&&proof?.sdkObservation&&!sameDsh(proof.sdkObservation,sdkDetailStopVeto)&&
       (!card||sameTextTurn(card,proof.sdkObservation))?proof.sdkObservation:null);
@@ -477,7 +569,7 @@
       if(outcome!=='accepted')notice('未能确认打开官方 DSH 工作台。');
     });
   }
-  function showMode(mode,focus=true){
+  function showMode(mode,focus=true,conversation=false){
     if(finalVisual()&&(mode==='settings'||mode==='tasks')){
       if(!$('panel').hidden&&(petView==='tasks'||petView==='settings'))panel(false,false);
       openFinalWorkbench();return;
@@ -489,6 +581,7 @@
     }
     if(plainVoiceMode&&mode==='keyboard')return;
     if(mode==='settings'&&['awaiting_approval','stopping'].includes(phase)){mode='detail';}
+    conversationReading=mode==='receipt'&&conversation===true;
     detailCardKey=null;paintBoundDetail();
     const old=petView;
     // Opening the text-only editor dismisses only a previous optional
@@ -599,10 +692,42 @@
     if(!shownHistory()?.records.some(r=>r.key===key))return;
     showMode('tasks');historySelected=key;paintHistoryDetail();
   }
+  function nativeConversationView(){
+    // Read-only projection of the already validated Host snapshot. A
+    // separate native reader never starts a new Host, poll or provider.
+    if(!nativeConversation)return null;
+    return {scope:nativeConversation.scope,records:nativeConversation.records.map(r=>({
+      requestId:r.requestId,route:r.route,status:r.status,question:r.question,reply:r.reply,label:r.label,
+      ...(r.elapsedMs===undefined?{}:{elapsedMs:r.elapsedMs})})),workbenchAvailable:finalWorkbenchAvailable};
+  }
+  function openConversationWorkbench(scope,requestId){
+    if(!nativeConversation||nativeConversation.scope!==scope||!finalWorkbenchAvailable||
+       !nativeConversation.records.some(r=>r.route==='D'&&r.requestId===requestId))return false;
+    openFinalWorkbench();return true;
+  }
+  function openConversation(){
+    if(!split)return false;
+    // Linux's authenticated local native shell owns the independent
+    // read-only window. Other platforms retain their existing reader
+    // until they supply their own native presentation adapter.
+    const external=window.webkit?.messageHandlers?.xukongConversationOpen;
+    if(external){
+      if(conversationReading&&!$('panel').hidden)panel(false,false);
+      external.postMessage('open');return true;
+    }
+    showMode('receipt',false,true);
+    conversationUnread=false;paintBoundDetail();paintNativeConversation(true);paintBriefs();
+    return true;
+  }
   function inspectCard(key){
     const card=briefModel?.select(key);
     if(!card)return;
     if(card.plainText&&plainRealMode)return;
+    if(ordinaryA(card)){
+      openConversation();briefModel.dismiss(key,performance.now());paintBriefs();return;
+    }
+    if(card.firstInput===true&&nativeConversation&&['C','D'].includes(card.firstRoute)&&
+       nativeConversation.records.some(r=>r.requestId===card.taskId&&r.route===card.firstRoute)){openConversation();return;}
     if(card.firstInput===true){
       // Open the exact local first-input receipt, never the currently
       // selected unrelated DSH/native task. Text remains literal.
@@ -671,8 +796,22 @@
     if(!briefModel)return;
     const parent=$('task-briefs'),now=performance.now();
     const m=briefMetrics(),reduced=reducedBriefMotion();
-    const hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within')||
-      Boolean(m.pinned&&parent.dataset.kwPinnedEmpty==='true');
+    const panelOpen=!$('panel').hidden,railEmpty=Boolean(m.pinned&&parent.dataset.kwPinnedEmpty==='true');
+    const readerBeside=panelOpen&&petView==='receipt'&&m.pinned&&
+      $('panel').dataset.kwPinnedReader==='true'&&!railEmpty;
+    // Native toolbar focus handover or an old fixed reply under the cursor
+    // must not indefinitely prevent a new ordinary answer being admitted.
+    // An open reader retains its exact old content; its header signals any
+    // new answer even where the physical rail has no available space.
+    const hovering=parent.matches(':hover, :focus-within');
+    const hold=document.hidden||(panelOpen&&!readerBeside)||railEmpty||
+      (nativeFirstControls===null&&hovering);
+    if(!frameOnly){
+      if(document.hidden)incBriefDiagnostic('holdHidden');
+      if(panelOpen&&!readerBeside)incBriefDiagnostic('holdPanel');
+      if(hovering)incBriefDiagnostic('holdHover');
+      if(railEmpty)incBriefDiagnostic('holdRail');
+    }
     if(m.pinned&&parent.style.getPropertyValue('--kw-brief-cap')!==m.cap+'px')parent.style.setProperty('--kw-brief-cap',m.cap+'px');
     let v=briefModel.view(now,{hold}),structural=false;
     const variable=m.pinned||plainRealMode||v.visible.some(bodyOnly)||bodyOnly(v.next)||bodyOnly(v.blockedFixed);
@@ -711,7 +850,7 @@
           if(birth===undefined)continue;
           const key=c.key,item=document.createElement('article');
           item.className='pet-brief';item.dataset.briefKey=key;item.dataset.fixed=String(c.fixed);
-          item.dataset.contentOnly=String(bodyOnly(c));
+          item.dataset.contentOnly=String(bodyOnly(c));item.dataset.ordinaryA=String(ordinaryA(c));
           const main=document.createElement(c.plainText?'div':'button');
           if(!c.plainText)main.type='button';
           main.className='pet-brief-main';
@@ -724,7 +863,7 @@
           close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
           close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(key,performance.now());paintBriefs()}};
           item.append(main,close);parent.append(item);
-          row={item,title,summary,rise:birth,origin:birth,progress:c.progress,fixed:c.fixed,h:tall(c),stamp};
+          row={item,title,summary,rise:birth,origin:birth,progress:c.progress,fixed:c.fixed,ordinaryA:ordinaryA(c),h:tall(c),stamp};
           briefNodes.set(key,row);structural=true;
         }
         if(row.fixed!==c.fixed){
@@ -735,6 +874,8 @@
           row.fixed=c.fixed;row.item.dataset.fixed=String(c.fixed);
           row.progress=c.progress;structural=true;
         }
+        const ordinary=ordinaryA(c);
+        if(row.ordinaryA!==ordinary){row.ordinaryA=ordinary;row.item.dataset.ordinaryA=String(ordinary);structural=true;}
         const contentOnly=String(bodyOnly(c));
         if(row.item.dataset.contentOnly!==contentOnly){row.item.dataset.contentOnly=contentOnly;row.stamp=null;}
         const label=bodyOnly(c)?'':bubbleTitle(c),summary=bubbleSummary(c);
@@ -752,14 +893,15 @@
         .sort((a,b)=>b.row.rise-a.row.rise);
       let front=Infinity;
       for(const {c,row} of ordered){
-        const delta=c.fixed||reduced?0:Math.max(0,c.progress-row.progress);
-        if(!c.fixed){
+        const delta=c.fixed||ordinaryA(c)||reduced?0:Math.max(0,c.progress-row.progress);
+        if(!c.fixed&&!ordinaryA(c)){
           const distance=travel(row.origin,row.h);
           const ceiling=Math.min(topLimit(row.h),row.origin+distance,front-extent(row));
           row.rise=Math.max(row.rise,Math.min(row.rise+delta*distance,ceiling));
         }
         row.progress=c.progress;front=row.rise;
-        const move=(-row.rise).toFixed(2)+'px',alpha=(c.fixed?1:1-.96*c.progress).toFixed(3);
+        const move=(-row.rise).toFixed(2)+'px',alpha=(c.fixed?1:ordinaryA(c)?
+          1-.96*Math.max(0,(c.progress-.85)/.15):1-.96*c.progress).toFixed(3);
         if(row.item.style.getPropertyValue('--brief-y')!==move)row.item.style.setProperty('--brief-y',move);
         if(row.item.style.getPropertyValue('--brief-opacity')!==alpha)row.item.style.setProperty('--brief-opacity',alpha);
       }
@@ -770,10 +912,10 @@
       const disjoint=y=>y<=topLimit(h)+.00001&&rows.every(r=>
         y+step<=r.rise+.00001||y>=r.rise+extent(r)-.00001);
       const parking=variable?[0,...rows.map(r=>r.rise+extent(r))].sort((a,b)=>a-b):[0,m.step,2*m.step];
-      if(card.fixed){
+      if(card.fixed||ordinaryA(card)){
         // Fill the genuine lower vacant parking position, never a hole in
         // the moving stream. A fixed card cannot cut in front of a flyer.
-        const lowestFlow=Math.min(Infinity,...rows.filter(r=>!r.fixed).map(r=>r.rise));
+        const lowestFlow=Math.min(Infinity,...rows.filter(r=>!r.fixed&&!r.ordinaryA).map(r=>r.rise));
         for(const y of parking){
           if(y+step<=lowestFlow+.00001&&disjoint(y))return y;
         }
@@ -781,7 +923,7 @@
       }
       // When only transients exist, all are born at exactly zero; a parked
       // fixed region reserves the lower space and changes only NEW births.
-      const origin=Math.max(0,...rows.filter(r=>r.fixed).map(r=>r.rise+extent(r)));
+      const origin=Math.max(0,...rows.filter(r=>r.fixed||r.ordinaryA).map(r=>r.rise+extent(r)));
       if(!reduced&&(variable?travel(origin,h)<m.gap:origin+m.distance>m.max+.00001))return null;
       if(reduced){
         // Accessibility mode is intentionally stationary ordered positions
@@ -791,7 +933,7 @@
         }
         return null;
       }
-      const tail=Math.min(Infinity,...rows.filter(r=>!r.fixed).map(r=>r.rise));
+      const tail=Math.min(Infinity,...rows.filter(r=>!r.fixed&&!r.ordinaryA).map(r=>r.rise));
       return tail>=origin+step-.00001&&disjoint(origin)?origin:null;
     }
     reconcile(v.visible);
@@ -813,7 +955,7 @@
           if(parking!==null){candidate=v.blockedFixed;birth=parking;blocked=true;}
         }
       }
-      if(birth===null)break;
+      if(birth===null){if(!frameOnly)incBriefDiagnostic("birthBlocked");break;}
       const key=candidate.key;
       planned.set(key,birth);
       const admitted=blocked?briefModel.admitBlockedFixed(key,now):briefModel.admit(key,now);
@@ -821,7 +963,17 @@
       v=briefModel.view(now,{hold});reconcile(v.visible);
     }
     if(!v.next)nextBriefMeasure=null;
-    const hidden=!$('panel').hidden||v.visible.length===0;
+    if(!frameOnly){
+      for(const c of v.records)if(isOrdinaryFirstA(c)&&c.current)rememberDiagnostic("projected",c.key);
+      briefDiagnostic.lastCurrentA=v.records.filter(c=>isOrdinaryFirstA(c)&&c.current).length;
+      briefDiagnostic.lastVisibleA=v.visible.filter(isOrdinaryFirstA).length;
+      briefDiagnostic.lastQueued=Math.min(1000000,v.queued);
+      briefDiagnostic.lastRail=Math.round(m.rail);
+      briefDiagnostic.lastPanel=panelOpen?1:0;
+      updateReceiptLatest(v.records);
+    }
+    for(const c of v.visible)if(isOrdinaryFirstA(c))rememberDiagnostic("admitted",c.key);
+    const hidden=(panelOpen&&!readerBeside)||v.visible.length===0;
     structural=structural||queuedBriefs!==v.queued||parent.hidden!==hidden;
     queuedBriefs=v.queued;
     if(parent.hidden!==hidden)parent.hidden=hidden;
@@ -905,6 +1057,8 @@
   function hostObservation(snapshot){
     if(!briefModel)return;
     nextBriefMeasure=null;
+    nativeConversation=window.XukongTaskBriefing.conversationFact(snapshot);
+    paintNativeConversation();
     const nextHistory=window.XukongTaskBriefing.historyFact(snapshot.dshTaskHistory);
     if(persistedHistory?.scope!==nextHistory?.scope||!nextHistory)
       clearHistoryPage(!persistedHistory&&!historyPage&&!historyRequest?historyNote:'');
@@ -936,6 +1090,12 @@
         listSignature='';
       }else if(!label&&nativeTextSummary?.natural===true){nativeTextSummary=null;listSignature='';}
     }else if(nativeTextSummary?.natural===true){nativeTextSummary=null;listSignature='';}
+    incBriefDiagnostic("observations");
+    const currentFirst=snapshot.nativeFirstDecision;
+    if(typeof currentFirst?.scope==='string'&&Array.isArray(currentFirst.records)){
+      for(const r of currentFirst.records)if(r?.status==='answer'&&r.route==='A'&&typeof r.requestId==='string')
+        rememberDiagnostic("host",currentFirst.scope+":"+r.requestId);
+    }
     briefModel.ingest(snapshot,{scope:'this-window',sequence:++observationSequence},performance.now());
     revealTextBrief();
     paintBriefs();
@@ -955,6 +1115,7 @@
     dockVoice=null;drawDockVoice();
     if(split){$('voice-card').dataset.localCaption='false';put('voice-card-text','');$('voice-card').hidden=true;}
     if(briefModel)briefModel.reset();
+    nativeConversation=null;paintNativeConversation();
     shownTask=false;
     detailEvidence=null;
     nativeTextFact=nativeTextSummary=pendingTextBrief=null;plainTextView=null;plainVoiceMode=false;plainTerminalReply=false;
@@ -1160,7 +1321,7 @@
     if(!show)window.XukongTaskReview?.leaveDshPreview?.();
     $('summon').setAttribute('aria-expanded',String(show));
     drawDockVoice();
-    if(split){if(!show){petView='detail';detailCardKey=null;paintBoundDetail();$('panel').dataset.petView='detail';$('task-list-view').hidden=true;}paintBriefs();paintVoiceCard();}
+    if(split){if(!show){petView='detail';conversationReading=false;conversationUnread=false;detailCardKey=null;paintBoundDetail();$('panel').dataset.petView='detail';$('task-list-view').hidden=true;}paintBriefs();paintVoiceCard();}
     if(!focus)return;
     if(!show) $('summon').focus();
     else if(phase==='awaiting_approval'||phase==='stopping')focusReadout();
@@ -1589,6 +1750,14 @@
       shortcuts=!shortcuts;
     }
     syncShortcuts();
+  };
+  $('receipt-latest').onclick=e=>{
+    if(!e.isTrusted||$('panel').hidden||petView!=='receipt')return;
+    if(conversationReading){paintNativeConversation(true);paintBriefs();return;}
+    if(!receiptLatestKey)return;
+    const next=briefModel?.select(receiptLatestKey),previous=detailCardKey&&briefModel?.select(detailCardKey);
+    if(isOrdinaryFirstA(next)&&next.current&&previous?.firstInput===true&&next.ordinal>previous.ordinal)
+      inspectCard(next.key);
   };
   $('close-panel').onclick=()=>panel(false,true);
   $('snooze-reminder').onclick=snooze;
@@ -2187,7 +2356,7 @@
     };
   }
   window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,refreshScopeBrief,
-    observeHost:hostObservation, forgetObservation,applyQuickAppearance,
+    observeHost:hostObservation, forgetObservation,applyQuickAppearance,briefingDiagnostic,openConversation,nativeConversationView,openConversationWorkbench,
     open:()=>split?showMode('detail',false):panel(true),
     openTasks:()=>showMode('tasks'),openSettings:()=>showMode('settings'),
     close:()=>panel(false)});

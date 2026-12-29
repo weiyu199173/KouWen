@@ -16,7 +16,9 @@ class FirstTurnMetrics:
     EVENTS=frozenset(("admitted","drive","reserved","requestWriteStart","requestWritten","submitted","routeHint",
         "terminalA","terminalC","terminalD","claimedA","claimedC","claimedD","scheduledC",
         "deferredC","publishedA","submittedD","unknownD","deniedD","unavailable","nonterminal",
-        "cancelled","queuedRetired","unknown","rejected"))
+        "cancelled","queuedRetired","unknown","rejected","replyDeltaCoalesced","replyQueueFull",
+        "replyWaitRetired","replyWaitDeadline","replyWaitAuthorityLost","replyStreamMismatch",
+        "replyWireRejected","replyBeforeTerminalRetired"))
     SPANS=(("admitted","drive","queue"),("drive","reserved","reserveIPC"),
         ("requestWriteStart","routeHint","requestToRoute"),("requestWriteStart","terminalA","requestToA"),
         ("requestWriteStart","terminalC","requestToC"),("requestWriteStart","terminalD","requestToD"),
@@ -70,10 +72,27 @@ class NativeStartupMetrics:
     original owner is distinct from a freshly launched owner (not an assertion
     about cold OS caches). No authority, media, path, identity, or I/O here.
     """
+    # Fixed coarse startup failures only. No traceback, message, key, target,
+    # text, process identifier or model/provider payload enters telemetry.
+    OWNER_FAILURES=("ownerPreflightRejected","ownerReuseRejected","ownerSelectionFailed",
+                    "ownerActivationRetired","ownerKeyUnavailable","ownerLaunchBrainExited",
+                    "ownerLaunchTimedOut","ownerLaunchConfigRejected","ownerLaunchOSFailed",
+                    "ownerLaunchOtherFailed","ownerLaunchActivationBeforeBrain",
+                    "ownerLaunchActivationBeforeNative","ownerLaunchActivationAfterNative",
+                    "ownerLaunchBrainSpawnRuntime","ownerLaunchBrainWaitRuntime","ownerLaunchBrainDrainRuntime",
+                    "ownerLaunchNativeLaunchRuntime","ownerLaunchNativeSpawnRuntime",
+                    "ownerLaunchNativeConstructRuntime","ownerLaunchNativeOpenRuntime","ownerLaunchNativeCloseRuntime",
+                    "ownerActivationNoPreparation","ownerActivationClosed","ownerActivationDurableUnknown",
+                    "ownerActivationChanged","ownerActivationNotPreparing","ownerActivationVetoed",
+                    "ownerActivationStoreBusy","ownerActivationStoreUnavailable","ownerActivationStoreMismatch",
+                    "ownerActivationScopeRejected","ownerActivationStatusBusy","ownerActivationStatusUnavailable",
+                    "ownerActivationStatusMismatch","ownerActivationLocalMute","ownerActivationShutdown",
+                    "ownerGateRejected","ownerAttachRejected",
+                    "ownerPrepareFailed","ownerPrepareTimedOut")
     COUNTS=("configAttempt","configVerified","companionPreflightAttempt","companionPreflightVerified","officialSpawnAttempt","officialSpawned",
             "pairedDMetadataObserved","pairedScopeObserved","scopeAccepted",
             "newOwnerAttempt","reuseOwnerAttempt","generationLaunched","typedGateReady",
-            "reusedOwnerReady","captureArmedNew","captureArmedReused")
+            "reusedOwnerReady","captureArmedNew","captureArmedReused","ownerLaunchSafeRetry")+OWNER_FAILURES
     SPANS=("directConfigValidation","companionPreflight","officialSpawnToDMetadata","officialSpawnToFirstScopeObservation",
            "scopeAcceptedToGenerationLaunch","scopeAcceptedToTypedGate","generationLaunchToTypedGate",
            "scopeAcceptedToReusedOwner","scopeAcceptedToCaptureNew","scopeAcceptedToCaptureReused",
@@ -133,13 +152,27 @@ class _NativeStartupAttempt:
     """Only attached to the exact post-review activation; no task stored."""
     def __init__(self,metrics,accepted):
         self.metrics=metrics;self.accepted=accepted;self.kind=None
-        self.launched=None;self.gate=None;self.capture=False
+        self.launched=None;self.gate=None;self.capture=False;self._activation_failures=set()
     def owner_attempt(self,reused):
         m=self.metrics
         with m._guard:
             if self.kind is not None:return
             self.kind="reuse" if reused else "new"
             m._count("reuseOwnerAttempt" if reused else "newOwnerAttempt")
+    def owner_failure(self,kind):
+        m=self.metrics
+        if kind not in m.OWNER_FAILURES:return
+        with m._guard:m._count(kind)
+    def activation_failure(self,kind):
+        m=self.metrics
+        if kind not in m.OWNER_FAILURES:return
+        with m._guard:
+            # One fixed observation per activation; repeated failing polls
+            # must not exaggerate how many activation failures occurred.
+            if kind not in self._activation_failures:
+                self._activation_failures.add(kind);m._count(kind)
+    def owner_launch_retry(self):
+        with self.metrics._guard:self.metrics._count("ownerLaunchSafeRetry")
     def generation_launched(self):
         m=self.metrics
         with m._guard:

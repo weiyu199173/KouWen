@@ -58,8 +58,15 @@ def valid_key(v):
 class Installed:
     root:Path
     native_root:Path
-    appimage:Path
+    appimage:Path|None
     port:int=18765
+    # One normal entry: typed and spoken turns are available together.
+    # The explicit CLI-only fallback is for diagnosing the keyboard path.
+    audio_transport:str="direct"
+    def __post_init__(self):
+        if (self.audio_transport not in ("direct","keyboard-only")
+                or self.audio_transport=="keyboard-only" and self.appimage is None):
+            raise ValueError("unknown native guide audio transport or missing paired diagnostic app")
     @property
     def python(self):return self.native_root/"venv/bin/python"
     @property
@@ -89,9 +96,12 @@ class Installed:
             env[KEY_ENV]=key
         return env
     def check(self):
-        for p in (self.root,self.native_root,self.appimage,self.profile):
+        paths=(self.root,self.native_root,self.profile)
+        if self.audio_transport=="keyboard-only":paths+=(self.appimage,)
+        for p in paths:
             if not p.is_absolute() or p.resolve()!=p:raise ValueError("installed path")
-        if not all(os.access(p,os.X_OK) for p in (self.python,self.owner,self.appimage)):
+        executables=(self.python,self.owner) if self.audio_transport=="direct" else (self.python,self.owner,self.appimage)
+        if not all(os.access(p,os.X_OK) for p in executables):
             raise ValueError("executables")
         if not self.profile.is_file() or quick_appearance.read(self.cosmetics) is None:
             raise ValueError("private profile")
@@ -107,53 +117,103 @@ class Installed:
     def command(self,selected,*,consent,timings):
         if consent is not True or type(selected) is not Display:raise ValueError("explicit scope required")
         return [str(self.python),"-B","-m","desktop.qa.native_direct_entry",
-                "--confirmed-native-continuous-preview","--appimage",str(self.appimage),
-                "--official-dsh-home",str(self.root/"official-home"),
-                "--existing-official-app-normally-exited","--assistant-profile",str(self.profile),
+                "--confirmed-native-continuous-preview",
+                *(["--appimage",str(self.appimage),"--official-dsh-home",str(self.root/"official-home"),
+                   "--existing-official-app-normally-exited"] if self.audio_transport=="keyboard-only" else []),
+                "--assistant-profile",str(self.profile),
                 "--native-brain-python",str(self.python),"--native-brain-python-sha256",self.python_sha,
                 "--native-owner-executable",str(self.owner),"--native-owner-executable-sha256",self.owner_sha,
                 "--native-engine-home",str(self.root/"engine-home"),"--native-brain-port",str(self.port),
                 "--native-x11-preview","--native-display",str(selected.id),
-                "--native-display-signature",selected.signature,"--native-view-only","--native-disable-d","--native-keyboard-only",
+                "--native-display-signature",selected.signature,"--native-view-only","--native-disable-d",
+                "--native-direct-asr" if self.audio_transport=="direct" else "--native-keyboard-only",
                 *(["--local-aggregate-timings"] if timings else [])]
 
-class _KeyboardGuideReview:
+def guide_scope(transport,display):
+    """The same recipient/range object as the actual native Host."""
+    from desktop.assistant.persistent_interaction_consent import InteractionScope
+    if type(display) is not Display:raise ValueError("exact native display required")
+    if transport=="direct":
+        from desktop.assistant.direct_native_launcher import direct_voice_scope
+        scope=direct_voice_scope("selected-display",display.signature,display.label)
+    elif transport=="keyboard-only":
+        from desktop.assistant.direct_native_launcher import direct_keyboard_scope
+        scope=direct_keyboard_scope("selected-display",display.signature,display.label)
+    else:raise ValueError("unknown native guide audio transport")
+    if (type(scope) is not InteractionScope or scope.screen!="selected-display"
+            or scope.input!="none" or scope.dsh_receiver is not None
+            or scope.target_signature!=display.signature or scope.target_label!=display.label
+            or (scope.audio_receiver is not None)!=(transport=="direct")):
+        raise ValueError("native P0 scope changed")
+    return scope
+
+def guide_scope_text(scope):
+    lines=["首脑接收端： "+scope.model_receiver.provider+"\n"+scope.model_receiver.endpoint,
+           "仅发送主动提交的文字、必要上下文与获准的最新画面。"]
+    if scope.audio_receiver is not None:
+        lines.extend(("ASR 接收端： "+scope.audio_receiver.provider+"\n"+scope.audio_receiver.endpoint,
+                      "麦克风启动时关闭；仅在你点击开麦后，上传完整的有效语段用于转写。静音不影响键盘。"))
+    else:
+        lines.append("仅键盘诊断：禁用麦克风与 ASR。请先正常退出已打开的 DSH。")
+    lines.extend(("显示器："+str(scope.target_label),
+                  "本轮不允许电脑输入或委托 DSH。系统权限、停止和撤销始终有效。请清理敏感画面；服务可能计费。"))
+    return "\n".join(lines)
+
+class _NativeGuideReview:
     """One exact trusted native checkbox review; never created by argv/renderer.
     The prior durable revision and revocation markers are captured at review,
     then rechecked before committing. It confers no live owner or OS permission.
     """
-    def __init__(self,installed,display):
+    def __init__(self,installed,display,*,transport=None):
         from desktop.assistant.session import Assistant
         from desktop.assistant.persistent_interaction_consent import InteractionScopeStore
-        from desktop.assistant.direct_native_launcher import direct_keyboard_scope
-        if type(display) is not Display or not installed.profile.is_file():raise ValueError("exact keyboard review")
+        if type(display) is not Display or not installed.profile.is_file():raise ValueError("exact native review")
         self.display=display
-        self.scope=direct_keyboard_scope("selected-display",display.signature,display.label)
+        self.transport=installed.audio_transport if transport is None else transport
+        self.scope=guide_scope(self.transport,display)
         self.store=InteractionScopeStore(Assistant(installed.profile))
         self.observed=self.store.observe();self.used=False
     def commit(self,display,*,confirmed):
         from desktop.assistant.persistent_interaction_consent import _NATIVE_REVIEW_MINT
         if self.used or confirmed is not True or display!=self.display:return False
         self.used=True
-        if self.store.observe()!=self.observed:return False
+        if guide_scope(self.transport,display)!=self.scope or self.store.observe()!=self.observed:return False
         if self.store.matches(self.observed,self.scope):
             return self.store.current(self.scope,self.observed.row.revision)
         return self.store._approve(_NATIVE_REVIEW_MINT,self.scope,self.observed) is not None
 
 
-def ready(port):
-    r=subprocess.run(["pgrep","-x","deepseek-harnes"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=3)
-    if r.returncode!=1:raise RuntimeError("请先正常退出已打开的 DeepSeek Harness，再点击启动。")
+class _KeyboardGuideReview(_NativeGuideReview):
+    """Compatibility for the explicit, older keyboard diagnostic."""
+    def __init__(self,installed,display):
+        super().__init__(installed,display,transport="keyboard-only")
+
+def ready(port,*,direct_only=False):
+    if not direct_only:
+        r=subprocess.run(["pgrep","-x","deepseek-harnes"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=3)
+        if r.returncode!=1:raise RuntimeError("请先正常退出已打开的 DeepSeek Harness，再点击启动。")
     try:
         with socket.socket() as s:s.bind(("127.0.0.1",port))
     except OSError as e:raise RuntimeError("已有联调运行或本地端口不可用，请先退出旧叩问。") from e
+
+def user_exit_record(line):
+    if len(line)>128:return False
+    try:v=json.loads(line)
+    except (ValueError,UnicodeError):return False
+    return (type(v) is dict and type(v.get("kouwenLocalLifecycle")) is int
+            and v=={"kouwenLocalLifecycle":1,"event":"user_exit"})
+
+def reopen_after_child_exit(code,user_exit):
+    # A genuine launch error may reopen setup, but an explicitly closed
+    # pet must not reopen it merely because cleanup returned nonzero.
+    return code!=0 and user_exit is not True
 
 def metrics_record(line):
     if len(line)>65536:return None
     try:v=json.loads(line)
     except (ValueError,UnicodeError):return None
     if type(v) is not dict:return None
-    tags={"kouwenLocalTiming":{"first","voiceLatestActivation","startup"},
+    tags={"kouwenLocalTiming":{"first","voiceLatestActivation","startup","briefing"},
           "kouwenLocalResources":{"roots"},"kouwenLocalNativeTiming":{"owner"}}
     tag=[k for k in tags if v.get(k)==1]
     if len(tag)!=1:return None
@@ -295,9 +355,12 @@ def detect_environment(installed):
     try:installed.check();runtime_ok=True
     except (OSError,ValueError,RuntimeError):runtime_ok=False
     rows.append(("叩问原生运行环境","Python、已构建原生引擎、私有档案就绪" if runtime_ok else "运行环境或档案需补齐",runtime_ok))
-    try:image_ok=bool(_image(installed.appimage))
+    try:image_ok=installed.appimage is not None and bool(_image(installed.appimage))
     except (OSError,ValueError,RuntimeError):image_ok=False
-    rows.append(("官方 DSH",PINNED_DSH_VERSION+" · 已校验官包" if image_ok else "官包未通过当前兼容版本校验",image_ok))
+    direct_only=installed.audio_transport=="direct"
+    rows.append(("官方 DSH",PINNED_DSH_VERSION+" · 已校验官包" if image_ok else
+                 "官包待验证 · 不影响本轮问答" if direct_only else "官包未通过当前兼容版本校验",
+                 True if image_ok else None if direct_only else False))
     displays=[]
     if runtime_ok:
         try:displays=installed.metadata()
@@ -309,7 +372,7 @@ def detect_environment(installed):
         if r.returncode==0 and re.search(r"(?m)^card \d+",r.stdout):mic="检测到录音设备 · 未打开麦克风"
     except (OSError,subprocess.SubprocessError):pass
     rows.append(("麦克风",mic,None))
-    return rows,displays,runtime_ok and image_ok and bool(displays)
+    return rows,displays,runtime_ok and (direct_only or image_ok) and bool(displays)
 
 # Shared UI material is sourced from docs/echo/tokens.json by vis_theme.
 def vis_brand_asset(panel):
@@ -482,7 +545,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     grid.attach(label("主体大小 %"),0,0,1,1);grid.attach(size,1,0,1,1);grid.attach(auto_size,2,0,1,1)
     grid.attach(label("动画速度 %"),0,1,1,1);grid.attach(rate,1,1,1,1);grid.attach(auto_rate,2,1,1,1);add(look,grid)
     add(api,label("连接认知","title"))
-    text(api,"DeepSeek API Key","直接连接官方 DeepSeek。专业任务由 DSH 执行。")
+    text(api,"DeepSeek API Key","叩问直接连接官方 DeepSeek，认知和语音使用此密钥。DSH 自己的模型配置独立保留，仅用于专业任务。" if installed.audio_transport=="direct" else "叩问直接连接官方 DeepSeek。本次仅键盘诊断。")
     entry=Gtk.Entry();entry.set_placeholder_text("请输入 DeepSeek API Key");entry.set_visibility(False);entry.set_input_purpose(Gtk.InputPurpose.PASSWORD);add(api,entry)
     row=box(Gtk.Orientation.HORIZONTAL,6);add(api,row)
     remember=Gtk.CheckButton(label="记住密钥");remember.set_sensitive(schema is not None);add(row,remember)
@@ -491,9 +554,11 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     add(api,label("密钥默认仅本次使用，不保存明文。模型调用可能计费。","secondary",True))
     platform_link=Gtk.LinkButton.new_with_label("https://platform.deepseek.com/","获取 API Key");add(api,platform_link)
     add(permission,label("准备启动","title"))
-    text(permission,"选择显示器","首脑接收端：官方 DeepSeek / chat/completions。仅发送主动提交的文字、必要上下文与获准画面。")
+    text(permission,"选择显示器","键盘与语音并行可用，不需要切换模式。" if installed.audio_transport=="direct" else "键盘诊断入口。")
     selected=combo([]);add(permission,selected)
-    text(permission,"本轮 · 键盘问答","本轮仅键盘 · 禁用麦克风与 ASR · 禁止电脑输入 · 不派发 DSH。请清空敏感画面，并退出已打开的 DSH。")
+    add(permission,label("本轮 · 问答","section-title"))
+    scope_lines=label("先完成环境检测并选择显示器。","secondary",True)
+    scope_lines.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);add(permission,scope_lines)
     consent=Gtk.CheckButton(label="同意上述接收方、用途和选定显示器，直至我撤销");add(permission,consent)
     timings=Gtk.CheckButton(label="记录匿名耗时（不含内容）");timings.set_active(True);add(permission,timings)
     foot=box(Gtk.Orientation.HORIZONTAL,9);add(outer,foot)
@@ -501,7 +566,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     back=Gtk.Button(label="上一步");back.get_style_context().add_class("quiet");add(foot,back)
     skipstep=Gtk.Button(label="跳过");skipstep.get_style_context().add_class("quiet");add(foot,skipstep)
     nextbtn=Gtk.Button(label="开始 →");nextbtn.get_style_context().add_class("suggested-action");add(foot,nextbtn)
-    state={"step":0,"running":False,"detecting":False,"checking_update":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False,"keyboard_review":None}
+    state={"step":0,"running":False,"detecting":False,"checking_update":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False,"native_review":None}
     def say(s,error=False):
         status.set_text(s);ctx=status.get_style_context()
         if error:ctx.add_class("error")
@@ -545,7 +610,8 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         selected.remove_all()
         for d in displays:selected.append(str(d.id),f"{d.label}  ·  {d.width} × {d.height}")
         if displays:selected.set_active(0)
-        versionline.set_text("官方 DSH · "+(PINNED_DSH_VERSION+" · 已验证" if ok else "未就绪"))
+        dsh_status=next((value for title,value,_ in rows if title=="官方 DSH"),"未就绪")
+        versionline.set_text("官方 DSH · "+dsh_status)
         installconfirm.set_active(False);consent.set_active(False);retry.set_sensitive(True);gate();return False
     def do_detection(*_):
         if state["detecting"]:return
@@ -602,28 +668,33 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
             Secret.password_clear_sync(schema,attrs,None);entry.set_text("");remember.set_active(False);say("已清除本安装档案保存的密钥。")
         except Exception:say("无法清除系统密钥环记录。",True)
     load.connect("clicked",use_saved);forget.connect("clicked",clear_saved)
-    def finish(code):
+    def finish(code,user_exit=False):
         state["running"]=False
-        if code==0:state["closed"]=True;Gtk.main_quit()
+        if not reopen_after_child_exit(code,user_exit):state["closed"]=True;Gtk.main_quit()
         else:win.show_all();show_step(4);say(f"运行未成功启动（退出码 {code}），请核对设置后重试。",True)
         return False
     def collect(proc):
-        records=[]
+        records=[];user_exit=False
         try:
             for line in proc.stdout:
+                if user_exit_record(line):user_exit=True;continue
                 report=metrics_record(line)
                 if report is not None and len(records)<12:records.append(report)
             code=proc.wait()
+            # Preserve actual child exit code even when the user's exit
+            # intent suppresses reopening; do not equate intent with clean
+            # release. This fixed, content-free event is not model/OS proof.
+            if user_exit:records.append({"kouwenLocalLifecycle":1,"event":"user_exit"})
             if records:save_metrics(installed.profile,records,code)
         except Exception:code=proc.wait()
-        GLib.idle_add(finish,code)
+        GLib.idle_add(finish,code,user_exit)
     def launch():
         if design_preview:state["closed"]=True;Gtk.main_quit();return
         key=entry.get_text().strip()
         if not step_allowed(5,environment_ok=state["ok"],install_confirmed=installconfirm.get_active(),
                             key=key,permission=consent.get_active()) or state["step"]!=5:return
         try:
-            ready(installed.port)
+            ready(installed.port,direct_only=installed.audio_transport=="direct")
             display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
             if display not in installed.metadata():raise RuntimeError("显示器已改变，请重新检测环境。")
             prefs={"orb":orb.get_active_id(),"panel":panel.get_active_id(),
@@ -634,7 +705,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
                 try:saved=schema is not None and Secret.password_store_sync(schema,attrs,Secret.COLLECTION_DEFAULT,"KouWen · DeepSeek 首脑",key,None)
                 except Exception:saved=False
                 if not saved:raise RuntimeError("密钥环保存失败，可取消记住密钥后启动。")
-            review=state["keyboard_review"]
+            review=state["native_review"]
             if review is None or not review.commit(display,confirmed=consent.get_active()):
                 consent.set_active(False)
                 raise RuntimeError("授权范围或本机档案发生变化，请再次确认。")
@@ -679,16 +750,26 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     skipstep.connect("clicked",skip_current);skipall.connect("clicked",offline)
     for w,sig in ((orb,"changed"),(panel,"changed"),(size,"value-changed"),(rate,"value-changed"),(auto_size,"toggled"),(auto_rate,"toggled")):w.connect(sig,update)
     def reviewed(*_):
-        state["keyboard_review"]=None
+        state["native_review"]=None
         if consent.get_active() and not design_preview and state["step"]==5 and state["ok"]:
             try:
                 display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
-                state["keyboard_review"]=_KeyboardGuideReview(installed,display)
+                state["native_review"]=_NativeGuideReview(installed,display)
+                if guide_scope_text(state["native_review"].scope)!=scope_lines.get_text():
+                    # No approval of a recipient not already displayed.
+                    scope_lines.set_text(guide_scope_text(state["native_review"].scope))
+                    consent.set_active(False);say("接收方或范围已变化，请重新阅读并确认。",True)
             except (ValueError,OSError,sqlite3.Error,StopIteration):
                 consent.set_active(False);say("授权档案暂不可用，请重试。",True)
         gate()
     entry.connect("changed",gate);consent.connect("toggled",reviewed);installconfirm.connect("toggled",gate)
-    selected.connect("changed",lambda *_:consent.set_active(False))
+    def display_changed(*_):
+        consent.set_active(False)
+        try:
+            display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
+            scope_lines.set_text(guide_scope_text(guide_scope(installed.audio_transport,display)))
+        except (ValueError,StopIteration):scope_lines.set_text("先完成环境检测并选择显示器。")
+    selected.connect("changed",display_changed)
     preview.connect("load-changed",lambda *_:update())
     nextbtn.connect("clicked",advance);back.connect("clicked",lambda *_:show_step(state["step"]-1) if gates()["back"] else None)
     def close(*_):
@@ -734,11 +815,13 @@ def offline_standby(installed):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--runtime-root",type=Path,required=True);p.add_argument("--native-root",type=Path,required=True)
-    p.add_argument("--appimage",type=Path,required=True);p.add_argument("--port",type=int,default=18765)
+    p.add_argument("--appimage",type=Path,help="可选 DSH 安装检测；仅旧键盘诊断入口必须提供");p.add_argument("--port",type=int,default=18765)
     p.add_argument("--design-preview",action="store_true",help="只查看同一向导的设计，不启动或修改设置")
+    p.add_argument("--native-keyboard-only",action="store_true",help="仅供键盘故障诊断，不开麦；正常默认入口同时支持键盘和语音")
     a=p.parse_args()
     try:
-        installed=Installed(a.runtime_root,a.native_root,a.appimage,a.port)
+        installed=Installed(a.runtime_root,a.native_root,a.appimage,a.port,
+                            audio_transport="keyboard-only" if a.native_keyboard_only else "direct")
         page=0
         while True:
             result=run_gui(installed,initial_step=page,design_preview=a.design_preview)

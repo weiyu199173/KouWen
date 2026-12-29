@@ -283,6 +283,57 @@ def validated_linux_layout(message,placement):
     except (ValueError,TypeError,KeyError):return None
 
 
+_BRIEFING_COUNTS=frozenset(("observations","hostA","projectedA","admittedA","paintedA",
+    "holdHidden","holdPanel","holdHover","holdRail","birthBlocked",
+    "lastCurrentA","lastVisibleA","lastQueued","lastRail","lastPanel"))
+
+def validated_briefing_diagnostic(message):
+    """Local aggregate renderer evidence only. Never accept content or authority."""
+    if type(message) is not str or len(message)>1024:return None
+    def unique(pairs):
+        value=dict(pairs)
+        if len(value)!=len(pairs):raise ValueError("duplicate field")
+        return value
+    try:row=json.loads(message,object_pairs_hook=unique)
+    except (ValueError,TypeError):return None
+    if (type(row) is not dict or set(row)!=_BRIEFING_COUNTS|{"schema"}
+            or type(row["schema"]) is not int or row["schema"]!=1
+            or any(type(row[k]) is not int or not 0<=row[k]<=1000000 for k in _BRIEFING_COUNTS)):
+        return None
+    return row
+
+class _BriefingDiagnosticSampler:
+    """One asynchronous own-renderer read, only on opt-in aggregate timing."""
+    SCRIPT="JSON.stringify(window.XukongPet?.briefingDiagnostic?.()??null)"
+    def __init__(self,GLib,core,view,current):
+        self._glib,self._core,self._view,self._current=GLib,core,view,current
+        self._closed=False;self._pending=False
+        self._timer=GLib.timeout_add(2000,self.sample)
+    def sample(self):
+        if self._closed:return False
+        if self._pending or not self._current():return True
+        self._pending=True
+        try:self._view.run_javascript(self.SCRIPT,None,self._received,None)
+        except Exception:self._pending=False
+        return True
+    def _received(self,view,result,_):
+        self._pending=False
+        if self._closed or view is not self._view or not self._current():return
+        try:row=validated_briefing_diagnostic(view.run_javascript_finish(result).get_js_value().to_string())
+        except Exception:return
+        if row is not None:self._core._native_briefing_diagnostic=row
+    def close(self):
+        self._closed=True
+        if self._timer is not None:
+            if self._glib.MainContext.default().find_source_by_id(self._timer):
+                self._glib.source_remove(self._timer)
+            self._timer=None
+
+def start_briefing_diagnostic(GLib,core,view,current):
+    if getattr(core,"_measure_native_first",False) is not True:return None
+    return _BriefingDiagnosticSampler(GLib,core,view,current)
+
+
 def compact_keyboard_origin(work,center,size):
     """Place only our own compact native editor clear of the measured ball."""
     l,t,w,h=work;cx,cy,oh=center;aw,ah=size
@@ -750,6 +801,26 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     interaction_actions=selected(native_async=True) if callable(selected) else None
     native_user=getattr(core,"native_first_user_actions",None)
     first_actions=native_user() if callable(native_user) else None
+    conversation_reader=None
+    if first_actions is not None:
+        from gi.repository import Pango
+        from .conversation_window import NativeConversationWindow
+        conversation_reader=NativeConversationWindow(Gtk,GLib,Pango,view,
+            lambda:revealed and not failure and window.get_mapped() and not getattr(core,"_closing",False)
+                and local_page(view.get_uri(),server.origin),lambda:quick_preferences)
+        # One real top-level window, never part of the floating XShape.
+        # Local origin change, original renderer loss/unmap or application
+        # shutdown invalidates its private current-session view.
+        window.connect("destroy",lambda *_:conversation_reader.close())
+        window.connect("unmap",lambda *_:conversation_reader.close())
+        view.connect("load-changed",lambda _v,event:conversation_reader.close() if event==Web.LoadEvent.STARTED else None)
+        view.connect("load-failed",lambda *_:(conversation_reader.close(),False)[1])
+        def open_conversation_from_page(_manager,result):
+            try:
+                if result.get_js_value().to_string()=="open":conversation_reader.open()
+            except (ValueError,TypeError,RuntimeError):pass
+        mgr.connect("script-message-received::xukongConversationOpen",open_conversation_from_page)
+        mgr.register_script_message_handler("xukongConversationOpen")
     mic_state=getattr(core,"native_interaction_mic_view",None)
     native_mic=None;mic_overlay=None;mic_area=None
     if interaction_actions is not None and callable(mic_state) and mic_state() is not None:
@@ -767,6 +838,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     pending_move=None;motion_poll=0;motion_deadline=0.;advancing=False
     first_key_area=first_stop_area=();first_pending=None
     layout_frames=0;startup_stage='await_layout';last_probe=0.0;probes=0
+    def user_exit(*_):
+        # Intent is separate from eventual shutdown/owner-release status.
+        # Report only the owned UI's explicit exit action, before teardown.
+        callback=getattr(server,"_native_user_exit",None)
+        if callable(callback):callback()
+        window.destroy()
+        return True
     def fail(reason):
         if not failure:failure.append(reason)
         window.destroy()
@@ -1287,6 +1365,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 native_first_notice("外观设置未能保存；当前偏好保留。");return
             quick_preferences.update(new)
             refresh_material()
+            if conversation_reader is not None:conversation_reader.refresh_theme()
             show_local_view('window.XukongPet?.applyQuickAppearance?.('+json.dumps(quick_preferences,separators=(',',':'))+')')
         def group(parent,label,key,options):
             head=Gtk.MenuItem(label=label);sub=vis_menu()
@@ -1307,6 +1386,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item.connect('activate',lambda *_:show_local_view('window.XukongPet?.openSettings?.()'))
             settings.append(item)
         look.set_submenu(settings);menu.append(look)
+        # One read-only conversation surface, independent of transient
+        # notifications and task permissions. No action ticket is minted.
+        if first_actions is not None:
+            item=Gtk.MenuItem(label="对话详情")
+            item.connect("activate",lambda *_:conversation_reader.open())
+            menu.append(item)
         # Only unconfigured standby installs this local native callback.
         # A user menu click closes the read-only pet before reopening setup.
         startup_settings=getattr(server,"_native_startup_settings",None)
@@ -1337,6 +1422,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 item=Gtk.MenuItem(label=title)
                 def use_native_scope(*_args,action=action):
                     if not local_page(view.get_uri(),server.origin):return
+                    if action=="revoke" and conversation_reader is not None:conversation_reader.close()
                     if interaction_actions[action]() is not True and action=="revoke":
                         d=Gtk.MessageDialog(transient_for=window,modal=True,
                             message_type=Gtk.MessageType.WARNING,buttons=Gtk.ButtonsType.CLOSE,
@@ -1349,7 +1435,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item=Gtk.MenuItem(label='关闭本机语音')
             item.connect('activate',mute_voice);menu.append(item)
         item=Gtk.MenuItem(label='退出虚空叩问')
-        item.connect('activate',lambda *_:window.destroy());menu.append(item);menu.show_all()
+        item.connect('activate',user_exit);menu.append(item);menu.show_all()
         menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
         return True
     view.connect('context-menu',context_menu)
@@ -1382,6 +1468,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             return False
         view.connect('button-press-event',native_context)
     view.connect('web-process-terminated',lambda *_:fail('桌宠界面进程已退出，请手动重新打开。'))
+    window.connect('delete-event',user_exit)
     window.connect('destroy',lambda *_: Gtk.main_quit() if Gtk.main_level() else None)
     window.add(mic_overlay if mic_overlay is not None else view);window.realize();native=window.get_window()
     disp.sync();xid=native.get_xid();shape.set(xid) # initially click-through, even while loading
@@ -1425,10 +1512,14 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         return fail('原生浮球尚未核实居中或有效点击区域，已关闭。'+json.dumps(diagnostic,separators=(',',':')))
     timer=GLib.timeout_add(150,check)
     mic_timer=GLib.timeout_add(150,native_mic.refresh) if native_mic is not None else None
+    briefing_sampler=start_briefing_diagnostic(GLib,core,view,
+        lambda:revealed and not failure and window.get_mapped() and local_page(view.get_uri(),server.origin))
     signals=[GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,n,lambda:(window.destroy(),False)[1])
              for n in (signal.SIGINT,signal.SIGTERM)]
     try:Gtk.main()
     finally:
+        if briefing_sampler is not None:briefing_sampler.close()
+        if conversation_reader is not None:conversation_reader.close()
         for source in [timer,*([mic_timer] if mic_timer is not None else []),*([layout_probe] if layout_probe else []),*([motion_poll] if motion_poll else []),*signals]:
             if GLib.MainContext.default().find_source_by_id(source):GLib.source_remove(source)
         try:

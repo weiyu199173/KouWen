@@ -12,7 +12,8 @@ WINDOW=128
 COUNTS=("postAttempt","responseHeaders","exhausted","strictVerified")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
-FRAME_COUNTS=("prePostFrameMiss","prePostFrameRenewed")
+FRAME_COUNTS=("prePostFrameMiss","prePostFrameRenewed","firstTerminalQueued","firstNonterminalQueued",
+              "firstAuthorityLost","firstReceiptError","firstReplyQueueFull","firstReplySent","firstReplySendError","firstDeltaCoalesced")
 ACTION_SPANS=("reserveFrameAge","reserveToFirstInputIntent","inputIntentToAck","ackToNextInputIntent","ackToIndependentEffect","reserveToVerifiedTask")
 
 class DirectTiming:

@@ -93,6 +93,56 @@ class SourceFixture(unittest.TestCase):
         for name in ("queue","asr","host","sealedToAccepted"):
             self.assertTrue(0<=metrics[name]["p50Ms"]<=metrics[name]["p95Ms"])
         self.assertEqual(set(metrics),{"sampleCount","completedCount","queue","asr","host","sealedToAccepted"})
+    def test_internal_correction_pause_remains_one_final_then_rearms_without_second_gate(self):
+        s=self.open()
+        self.assertTrue(wait(lambda:s.diagnostic_view()["validFrames"]>=self.driver.scheduled))
+        # Same spoken turn: e.g. a short phrase followed by a 240ms thinking
+        # pause and additional speech. No interpretation of the PCM as words.
+        self.driver.utterance(3500,voiced=12,quiet=8)
+        self.driver.utterance(3100,voiced=14,quiet=25)
+        self.assertTrue(wait(lambda:s.diagnostic_view()["validFrames"]>=self.driver.scheduled))
+        self.assertEqual(self.calls,[])
+        d=s.diagnostic_view()
+        self.assertEqual(d["onsets"],1);self.assertEqual(d["segments"],0)
+        self.assertEqual(d["consecutiveQuiet"],25)
+        # Once this within-turn pause is observed, acoustic endpoint
+        # extends to the approved 780ms. Exactly one whole upload follows.
+        self.driver.push(self.driver.frame(0))
+        self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.assertEqual(s.diagnostic_view()["endpointQuietFrames"],26)
+        kept=12+8+14+19  # both speech runs, internal pause, capped quiet tail
+        self.assertLessEqual(kept*960,self.calls[0][3])
+        self.assertLessEqual(self.calls[0][3],(kept+5)*960)
+        # The next short turn requires neither a new mic/open nor another
+        # initial quiet gate and returns to the shorter 570ms endpoint.
+        self.driver.utterance(3300,voiced=10,quiet=19)
+        self.assertTrue(wait(lambda:len(self.admitted)==2))
+        self.assertEqual([r.ordinal for r in self.admitted],[1,2])
+        self.assertEqual(s.diagnostic_view()["endpointQuietFrames"],19)
+        self.assertEqual(s.diagnostic_view()["quietGatePasses"],1)
+        self.assertEqual(self.driver.device.names().count("open"),1)
+
+    def test_pause_longer_than_short_endpoint_keeps_both_ordered_finals_under_asr_delay(self):
+        self.held=threading.Event()
+        s=self.open()
+        # An acoustic pause of 600ms after short speech legitimately seals
+        # a first complete utterance. A new voiced run is not required to
+        # wait for the first network decode or a new wake/activation.
+        self.driver.utterance(3500,voiced=12,quiet=20)
+        self.assertTrue(self.entered.wait(1))
+        self.driver.utterance(3100,voiced=14,quiet=19)
+        self.assertTrue(wait(lambda:s._pending is not None))
+        self.assertEqual(len(self.calls),1);self.assertTrue(self.calls[0][-1]())
+        self.assertEqual(s.diagnostic_view()["quietGatePasses"],1)
+        self.assertEqual(s.diagnostic_view()["segments"],2)
+        self.held.set()
+        self.assertTrue(wait(lambda:s.diagnostic_view()["decodeAccepted"]==2))
+        self.assertEqual([r.ordinal for r in self.admitted],[1,2])
+        self.assertEqual(self.admitted[0].generation,self.admitted[1].generation)
+        self.assertEqual(self.admitted[0].epoch,self.admitted[1].epoch)
+        self.assertEqual(self.driver.device.names().count("open"),1)
+        self.assertIsNone(s.reason)
+
     def test_mute_denies_late_and_resume_requires_both_joins(self):
         self.held=threading.Event()
         s=self.open();self.say();self.assertTrue(self.entered.wait(1))

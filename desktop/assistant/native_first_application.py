@@ -9,7 +9,7 @@ original Host's DSH delegation slot; C remains the original native owner.
 from __future__ import annotations
 import asyncio
 from dataclasses import dataclass,field,replace
-import secrets,threading
+import secrets,sqlite3,threading
 from . import delegation
 from .first_decision_host import HostFirstIngress,HostFirstProjection,HostTaskSelection
 from .official_desktop_link import OfficialDesktopLink
@@ -39,6 +39,7 @@ class NativeFirstCapability:
     target_label:str|None=field(default=None,compare=False,repr=False)
     multi_target:bool=False
     audio_enabled:bool=True
+    audio_transport:str="paired"
     def __post_init__(self):
         if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
                 or type(self.receiver) is not InteractionReceiver
@@ -47,6 +48,8 @@ class NativeFirstCapability:
                 or not self.provider_name or type(self.inline_image) is not bool
                 or type(self.context_allowed) is not bool or type(self.context) is not str
                 or type(self.audio_enabled) is not bool or not self.audio_enabled and (self.input!="none" or self.dsh_receiver is not None)
+                or self.audio_transport not in ("direct","paired")
+                or self.audio_transport=="direct" and (not self.audio_enabled or self.input!="none" or self.dsh_receiver is not None)
                 or type(self.multi_target) is not bool or self.multi_target and self.receiver.provider!="deepseek-direct"
                 or len(self.context.encode())>4096 or "\x00" in self.context
                 or not self.context_allowed and self.context
@@ -100,8 +103,10 @@ class NativeFirstApplication:
         retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,dsh_target_current=None,
         dsh_owner_access=None,
         now_ns=None):
-        if (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
-                or gateway.listening_native is not True or host.dsh is not gateway
+        standalone=(gateway is None and getattr(host,"_native_direct_only",False) is True)
+        if ((not standalone and (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
+                or gateway.listening_native is not True)) or host.dsh is not gateway
+                or standalone and any(x is not None for x in (dsh_describe,dsh_dispatch,dsh_owner_access,first_provider_access,dsh_target_current))
                 or not host._dsh_text_only or type(pipe) is not NativePipeOwner
                 or not all(callable(x) for x in (capability,capability_current,os_permission,
                     authorize_owner,claimed_c_current,retire_input,stop_c,close_owner))
@@ -172,7 +177,13 @@ class NativeFirstApplication:
         if self._closing or self.host._closing or self.host.dsh is not self.gateway:return None
         c=self._cap()
         if c is None:return None
-        audio=OfficialListeningAsrAccess.native_recipient(self.gateway) if c.audio_enabled else None
+        if c.audio_transport=="direct":
+            if self.gateway is not None or not self.host._native_direct_only:return None
+            from .direct_listening_asr import direct_recipient
+            audio=direct_recipient()
+        else:
+            if self.gateway is None:return None
+            audio=OfficialListeningAsrAccess.native_recipient(self.gateway) if c.audio_enabled else None
         if c.audio_enabled and audio is None:return None
         scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver,
                                target_signature=c.target_signature,target_label=c.target_label)
@@ -192,7 +203,7 @@ class NativeFirstApplication:
         try:return self.selected()==scope and self._os(scope) is True
         except Exception:return False
 
-    def _consent(self,scope):
+    def _consent(self,scope,*,display_read=False):
         # Real persisted original profile grant; do not bind accepted task
         # authority to the current microphone activation or its mute veto.
         h=self.host;c=h._interaction_consent
@@ -205,6 +216,14 @@ class NativeFirstApplication:
             with c._lock:
                 if c._closed or c._durable_unknown:return None
             return c,o.row.revision,c.store._bound[2]
+        except sqlite3.OperationalError as exc:
+            # A busy profile read can hide private display data for this
+            # instant, but must not turn uncertainty into durable revocation
+            # or erase the current session history. No authority or cache
+            # is returned on contention; every later read rechecks scope.
+            if display_read and (getattr(exc,"sqlite_errorcode",0)&0xff) in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED):
+                raise
+            return None
         except Exception:return None
 
     def _dsh_scope(self,scope):
@@ -491,7 +510,7 @@ class NativeFirstApplication:
 
     def _display(self,key):
         if key!=self._display_key:
-            self.projection._scope=None;self.projection._items.clear()
+            self.projection.clear()
             self._display_key=key;self._display_scope=None if key is None else secrets.token_hex(16)
 
     def _display_ticket(self,ticket):
@@ -513,6 +532,7 @@ class NativeFirstApplication:
                     or self._display_scope is None):return
             row=self.projection._items.get(k.request_id)
             ref=k.execution_ref or k.binding
+            self.projection.conversation_status(k.request_id,ref.task_id,ref.revision,status)
             if (row is not None and row["status"]=="computer_deferred" and row["taskId"]==ref.task_id
                     and row["revision"]==ref.revision):
                 row.update(status=status,text="")
@@ -601,6 +621,7 @@ class NativeFirstApplication:
                 while len(rows)>3:rows.popitem(last=False)
             if row is not None and (row["taskId"],row["revision"],row.get("route"))==(ref.task_id,ref.revision,"C"):
                 row.update(status="computer_"+new,text="")
+            self.projection.conversation_status(rid,ref.task_id,ref.revision,"computer_"+new)
             self._c_observed=(*entry[:9],new,*entry[10:])
             return True
 
@@ -609,6 +630,10 @@ class NativeFirstApplication:
             return self._display_ticket(ticket) and self.projection.publish_answer(ticket,answer,disposition)
 
     def view(self):
+        return self.views()[0]
+
+    def views(self):
+        """Same authorized sample for notifications and current conversation."""
         # Display-only local scope. Rotation on profile, project, actual
         # selection or durable revoke removes earlier private reply details.
         h=self.host
@@ -617,22 +642,26 @@ class NativeFirstApplication:
             # erase already claimed local text. A real selected-scope change
             # or durable veto still retires the private display immediately.
             scope=self.selected() or self._last_selected
-            g=self._consent(scope) if scope is not None else None
+            try:g=self._consent(scope,display_read=True) if scope is not None else None
+            except sqlite3.OperationalError:return None,None
             key=None if self._closing or g is None else (h.assistant,h._visual_selection,h.dsh_project,g[0],g[1])
             self._display(key)
-            if key is None:return None
+            if key is None:return None,None
             # Same original briefing model (still at most three visual
             # slots). D list/terminal observations come from actual keyed
             # task proof rows, not a second scheduler or foreground slot.
             records={r["requestId"]:r for r in self.projection.view()}
+            dsh_views=()
             if self.dsh is not None:
-                for r in self.dsh.lifecycle_views(profile=h.assistant,project=h.dsh_project,
-                        authority_epoch=g[1],owner_generation=self.generation,receiver=scope.dsh_receiver):
+                dsh_views=self.dsh.lifecycle_views(profile=h.assistant,project=h.dsh_project,
+                        authority_epoch=g[1],owner_generation=self.generation,receiver=scope.dsh_receiver)
+                for r in dsh_views:
                     for old_id,old in tuple(records.items()):
                         if (r["status"]!="dsh_not_admitted" and old.get("route")=="D" and old["taskId"]==r["taskId"]
                                 and old["revision"]<r["revision"]):records.pop(old_id,None)
-                    records[r["requestId"]]=r
-            return {"scope":self._display_scope,"records":tuple(records.values())}
+                    records[r["requestId"]]={**{k:v for k,v in r.items() if k!="inputText"},"text":""}
+            return ({"scope":self._display_scope,"records":tuple(records.values())},
+                    {"scope":self._display_scope,"records":self.projection.conversation(dsh_views)})
 
     def pending_d_targets(self):
         """Exact local D accept before/while the official submission is known."""
@@ -709,6 +738,7 @@ class NativeFirstApplication:
             first=not self._closing
             if first:
                 self._closing=True
+                self.projection.clear()
                 if self._dsh_watch is not None:self._dsh_watch.cancel()
                 for t in self.ingress._turns.values():t.veto.set()
             if retire_dsh and not self._dsh_retired_on_shutdown:

@@ -51,6 +51,47 @@ class Bytes(httpx.AsyncByteStream):
             await asyncio.Event().wait()
     async def aclose(self):self.closed=True
 
+class ReplyQueueTests(unittest.IsolatedAsyncioTestCase):
+    async def test_merge_only_exact_adjacent_text_and_preserve_control_order(self):
+        from computer_engine.runtime.first_decision_ipc import FirstReplyQueue
+        base=dict(v=2,op="provisional",request_id="1"*32,nonce="2"*64,
+                  header_hash="3"*64,target_set_hash="4"*64)
+        q=FirstReplyQueue(maxsize=5)
+        first=dict(base,delta="一")
+        self.assertFalse(q.put_nowait(first))
+        self.assertTrue(q.put_nowait(dict(base,delta="二\n")))
+        # No mutation of the already-validated caller's packet.
+        self.assertEqual(first["delta"],"一")
+        hint=dict(base,route="A")
+        self.assertFalse(q.put_nowait(hint))
+        self.assertFalse(q.put_nowait(dict(base,delta="三")))
+        other=dict(base,nonce="5"*64,delta="四")
+        self.assertFalse(q.put_nowait(other))
+        self.assertTrue(q.put_nowait(dict(other,delta="五")))
+        terminal=dict(base,op="receipt",status="completed",model_terminal=True,route="A",disposition="ready",answer="raw")
+        self.assertFalse(q.put_nowait(terminal))
+        with self.assertRaises(asyncio.QueueFull):q.put_nowait(dict(base,delta="不得跨过终稿合并"))
+        self.assertEqual([await q.get() for _ in range(5)],[dict(base,delta="一二\n"),hint,
+                         dict(base,delta="三"),dict(other,delta="四五"),terminal])
+
+    async def test_no_merge_of_control_or_different_target_or_unbounded_payload(self):
+        from computer_engine.runtime.first_decision_ipc import FirstReplyQueue
+        base=dict(v=2,op="provisional",request_id="1"*32,nonce="2"*64,
+                  header_hash="3"*64,target_set_hash="4"*64)
+        for field,value in (("request_id","5"*32),("nonce","5"*64),("header_hash","5"*64),("target_set_hash","5"*64)):
+            q=FirstReplyQueue(maxsize=1)
+            original=dict(base,delta="x")
+            q.put_nowait(original)
+            with self.assertRaises(asyncio.QueueFull):
+                q.put_nowait({**original,field:value})
+            self.assertEqual(await q.get(),original)
+        q=FirstReplyQueue(maxsize=1)
+        first=dict(base,delta="a"*FirstReplyQueue.MERGE_BYTES)
+        q.put_nowait(first)
+        with self.assertRaises(asyncio.QueueFull):q.put_nowait(dict(base,delta="b"))
+        self.assertEqual(await q.get(),first)
+
+
 class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.no_external=patch.object(httpx.AsyncHTTPTransport,"handle_async_request",

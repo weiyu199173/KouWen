@@ -38,6 +38,40 @@ class Source:
         self.spent.add(receipt)
         return True
 
+class ConversationProjectionBounds(unittest.TestCase):
+    def test_whole_answer_history_bounded_by_count_and_utf8_without_truncation(self):
+        from desktop.assistant.first_decision_host import CONVERSATION_LIMIT,CONVERSATION_BYTES
+        host=SimpleNamespace(lock=threading.RLock(),assistant=object(),dsh_project=None,_closing=False,
+            task=None,_local_reply=None,_dsh_task=None,_task_matches=lambda _:False,phase="done")
+        projection=HostFirstProjection(host)
+        def ticket(i):
+            rid=f"{i:032x}"
+            return SimpleNamespace(profile=host.assistant,project=None,
+                binding=SimpleNamespace(task_id=rid,request_id=rid,revision=1),input=SimpleNamespace(text="合成问题"))
+        for i in range(CONVERSATION_LIMIT+5):
+            t=ticket(i)
+            projection.report(t,"route_hint","A")
+            projection.report(t,"answer_delta","未核实")
+            self.assertFalse(any(r["requestId"]==t.binding.request_id for r in projection.conversation()))
+            self.assertTrue(projection.publish_answer(t,"完整回答","ready"))
+        rows=projection.conversation()
+        self.assertEqual(len(projection.view()),3)
+        self.assertEqual(len(rows),CONVERSATION_LIMIT)
+        self.assertEqual(rows[0]["requestId"],ticket(5).binding.request_id)
+        projection.clear()
+        answer="完整中文"*1000  # 12KiB and never reduced to a recent-context preview
+        for i in range(20):
+            self.assertTrue(projection.publish_answer(ticket(i),answer,"ready"))
+        rows=projection.conversation()
+        self.assertLess(len(rows),20)
+        self.assertEqual(rows[-1]["requestId"],ticket(19).binding.request_id)
+        self.assertTrue(all(r["text"]==answer for r in rows))
+        self.assertLessEqual(len(json.dumps(rows,ensure_ascii=False).encode()),CONVERSATION_BYTES+2)
+        host.assistant=object()
+        self.assertEqual(projection.conversation(),())
+        self.assertTrue(projection.publish_answer(ticket(20),"新作用域","ready"))
+        self.assertEqual(len(projection.conversation()),1)
+
 class HostFirstTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.gateway=SimpleNamespace(is_loopback_fixture=True,voice_preview=False,listening_native=False,

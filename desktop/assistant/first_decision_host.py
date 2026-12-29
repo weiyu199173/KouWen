@@ -8,14 +8,16 @@ capability into the old one-shot D preview.
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field, replace
 import re
 import secrets
 import threading
+import time
 
 from computer_engine.runtime.first_decision_ipc import (
-    EVENT, TEXT_BYTES, MAX_ACTIVE, MAX_TTL_NS, CONTEXT_BYTES, accept_message, cancel_message,
+    EVENT, TEXT_BYTES, MAX_ACTIVE, MAX_TTL_NS, CONTEXT_BYTES, FirstReplyQueue, accept_message, cancel_message,
     digest, request_message, reserve_message, text_hash, valid_reply_wire, direct_grant,
 )
 from computer_engine.runtime.native_control import NativePipeOwner
@@ -139,6 +141,7 @@ class _Turn:
     task:asyncio.Task | None=None
     cancel_sent:bool=False
     request_sent:bool=False
+    terminal_seen:bool=False
     accepted:bool=False
     deferred:bool=False
     stopped_c:bool=False
@@ -442,7 +445,7 @@ class HostFirstIngress:
                 continue
             if t.expiry is not None:t.expiry.cancel();t.expiry=None
             self._active_turn=t
-            t.queue=asyncio.Queue(maxsize=128)
+            t.queue=FirstReplyQueue(maxsize=128)
             if t.queued:
                 try:self._status(t,"waiting")
                 except Exception:pass
@@ -475,7 +478,12 @@ class HostFirstIngress:
         if type(r.get("v")) is int and r["v"]==2:
             from computer_engine.runtime.multi_target_wire import valid_reply_wire as validate
         else:validate=valid_reply_wire
-        if not validate(r):return True
+        if not validate(r):
+            with self.host.lock:
+                active=self._active_turn
+                if active is not None and r.get("request_id")==active.ticket.binding.request_id:
+                    self._mark(active,"replyWireRejected")
+            return True
         if r["op"]=="computer_state":
             with self.host.lock:
                 if self._report_c_state is None:return True
@@ -516,9 +524,12 @@ class HostFirstIngress:
         return True
 
     def _deliver(self,t,r):
-        if t.queue is None:return
-        try:t.queue.put_nowait(r)
-        except asyncio.QueueFull:t.veto.set()
+        if t.queue is None or t.veto.is_set():return
+        try:
+            if t.queue.put_nowait(r):self._mark(t,"replyDeltaCoalesced")
+        except asyncio.QueueFull:
+            self._mark(t,"replyQueueFull")
+            t.veto.set()
 
     async def _send(self,t,message):
         if not self._live(t):raise RuntimeError("retired first request")
@@ -530,6 +541,9 @@ class HostFirstIngress:
             if left<=0:break
             try:return await asyncio.wait_for(t.queue.get(),min(.025,left))
             except asyncio.TimeoutError:pass
+        if not t.terminal_seen:self._mark(t,"replyBeforeTerminalRetired")
+        self._mark(t,"replyWaitRetired" if t.veto.is_set() else
+                   "replyWaitDeadline" if self._now()>=t.ticket.binding.deadline_ns else "replyWaitAuthorityLost")
         raise RuntimeError("first request retired or expired")
 
     def _status(self,t,status,value=None,*,allow_retired=False,after_claim=False):
@@ -662,6 +676,7 @@ class HostFirstIngress:
 
     async def _drive(self,t):
         final=False;kept=None
+        wire_before=getattr(self.pipe,"first_reply_wire_rejected",0)
         self._mark(t,"drive")
         try:
             b,sel=t.ticket.binding,t.ticket.selection
@@ -721,6 +736,7 @@ class HostFirstIngress:
                         self._status(t,"answer_delta",r["delta"])
                     continue
                 if r["op"]!="receipt":raise RuntimeError("unexpected owner receipt")
+                t.terminal_seen=True
                 break
             if r["status"]!="completed":
                 self._mark(t,"nonterminal")
@@ -728,6 +744,7 @@ class HostFirstIngress:
             route=r["route"];rel=r.get("relation")
             self._mark(t,"terminal"+route)
             if hint is not None and hint!=route or provisional and (route!="A" or "".join(provisional)!=r["answer"]):
+                self._mark(t,"replyStreamMismatch")
                 raise RuntimeError("different final stream")
             if t.target_tx is not None:
                 final=await self._complete_multi(t,a,r)
@@ -806,6 +823,7 @@ class HostFirstIngress:
             self._mark(t,"cancelled")
             raise
         except Exception:
+            if getattr(self.pipe,"first_reply_wire_rejected",0)>wire_before:self._mark(t,"replyWireRejected")
             self._mark(t,"unknown" if t.request_sent else "rejected")
             self._status(t,"withdrawn_unknown" if t.veto.is_set() and t.request_sent else
                          "unknown" if t.request_sent else "not_admitted",allow_retired=True)
@@ -918,18 +936,82 @@ class HostFirstIngress:
         await asyncio.gather(*(t.task for t in turns if t.task is not None),return_exceptions=True)
 
 
+CONVERSATION_LIMIT=100
+CONVERSATION_BYTES=128*1024
+
+
 class HostFirstProjection:
     """Transient view records from actual Host receipts, not another task store.
 
     The installed native presenter may read view() for the existing three
     bubbles. Idle direct replies also use the original Host text projection.
     An unrelated live C/D/local task is never hidden or stopped by this view.
-    Persistent memory/history remains the original Host's separate choice.
+    The separate current-scope conversation projection retains up to 100
+    confirmed turns independently of three transient notifications. No
+    private full text is newly persisted to disk; the original task history,
+    memory and execution ownership are unchanged.
     """
     def __init__(self,host):
         self.host=host
         self._scope=None
         self._items=OrderedDict()
+        self._conversation=OrderedDict()
+        self._c_started={}
+
+    def clear(self):
+        # Called under the original Host lock across scope change/revoke.
+        self._scope=None
+        self._items.clear()
+        self._conversation.clear()
+        self._c_started.clear()
+
+    def _conversation_record(self,item):
+        # Only terminal confirmed A and actual accepted C/D states enter
+        # this read-only transcript. Never store provisional model text,
+        # tool output, screen content, provider IDs or guessed links.
+        route,status=item.get("route"),item["status"]
+        if not (route=="A" and status=="answer" or route=="C" and status.startswith("computer_")
+                or route=="D" and status.startswith("dsh_")):return
+        rid=item["requestId"]
+        row=dict(taskId=item["taskId"],revision=item["revision"],requestId=rid,
+                 route=route,status=status,text=item["text"] if route=="A" else "")
+        if route=="A" and item.get("inputText"):row["inputText"]=item["inputText"]
+        prior=self._conversation.get(rid)
+        if prior is not None:
+            if (prior["taskId"],prior["revision"],prior["route"])!=(row["taskId"],row["revision"],row["route"]):return
+            if route=="A" and "inputText" not in row and "inputText" in prior:row["inputText"]=prior["inputText"]
+            if route=="C" and prior["status"] in ("computer_verified","computer_unknown","computer_stopped","computer_handoff"):
+                if prior["status"]!=status:return
+                if "elapsedMs" in prior:row["elapsedMs"]=prior["elapsedMs"]
+            if route=="A":return  # claimed complete answer immutable
+        if route=="C" and status=="computer_scheduled" and rid not in self._c_started:
+            self._c_started[rid]=time.monotonic_ns()
+        if route=="C" and status in ("computer_verified","computer_unknown","computer_stopped","computer_handoff"):
+            start=self._c_started.pop(rid,None)
+            now=time.monotonic_ns()
+            if start is not None and now>=start:
+                row["elapsedMs"]=(now-start)//1_000_000
+        if row==prior:return
+        self._conversation[rid]=row
+        # This history accompanies the existing 300ms loopback state poll.
+        # Bound UTF-8 JSON size as well as count. Only evict whole oldest
+        # records; admitted answer text is never chopped to fit a budget.
+        size=lambda r:len(json.dumps(r,ensure_ascii=False).encode("utf-8"))+2
+        total=sum(map(size,self._conversation.values()))
+        while len(self._conversation)>CONVERSATION_LIMIT or total>CONVERSATION_BYTES:
+            old,expired=self._conversation.popitem(last=False)
+            total-=size(expired)
+            self._c_started.pop(old,None)
+
+    def conversation_status(self,request_id,task_id,revision,status):
+        # Caller already verified actual native C ref/receipt. Never recreate
+        # an unrelated expired history row, or infer elapsed time from text.
+        with self.host.lock:
+            row=self._conversation.get(request_id)
+            if row is not None and (row["taskId"],row["revision"],row["route"])==(task_id,revision,"C"):
+                if status.startswith("computer_update_") or status=="computer_reobserved":
+                    if row["status"]!="computer_deferred":return
+                self._conversation_record(dict(row,status=status))
 
     def _scope_current(self,ticket):
         return (self.host.assistant is ticket.profile and self.host.dsh_project==ticket.project
@@ -938,13 +1020,13 @@ class HostFirstProjection:
     def _entry(self,ticket):
         scope=(ticket.profile,ticket.project)
         if self._scope!=scope:
-            self._items.clear()
+            self.clear()
             self._scope=scope
         b=ticket.binding
         item=self._items.get(b.request_id)
         if item is None:
             item={"taskId":b.task_id,"revision":b.revision,"requestId":b.request_id,
-                  "status":"waiting","text":"","inputText":ticket.input.text}
+                  "status":"waiting","text":""}
             self._items[b.request_id]=item
             while len(self._items)>3:self._items.popitem(last=False)
         return item
@@ -959,6 +1041,7 @@ class HostFirstProjection:
                         or value.execution is None or value.route not in ("C","D")):return
                 item.update(taskId=value.execution.task_id,revision=value.execution.revision,route=value.route,
                             status="dsh_admitted" if value.route=="D" else "computer_admitted")
+                self._conversation_record(item)
             elif status=="answer_delta":
                 candidate=item["text"]+value
                 if len(candidate.encode())>TEXT_BYTES or "\x00" in candidate:raise ValueError("invalid answer")
@@ -967,7 +1050,10 @@ class HostFirstProjection:
                 item["route"]=value  # explicitly provisional, no task effect
             else:
                 item["status"]=status
-                if status=="computer_scheduled":item["route"]="C"
+                if status in ("computer_scheduled","computer_deferred"):item["route"]="C"
+                if status in ("dsh_submitted","dsh_unknown","dsh_not_admitted"):item["route"]="D"
+                if status in ("computer_scheduled","computer_deferred","dsh_submitted","dsh_unknown","dsh_not_admitted"):
+                    self._conversation_record(item)
                 if status in ("unknown","withdrawn_unknown","not_admitted","provider_unavailable",
                               "blocked_visual","route_not_authorized","queue_retired"):item["text"]=""
 
@@ -977,7 +1063,8 @@ class HostFirstProjection:
             text_hash(answer)
             if not answer.strip():return False
             item=self._entry(ticket)
-            item.update(status="answer",route="A",text=answer)
+            item.update(status="answer",route="A",text=answer,inputText=ticket.input.text)
+            self._conversation_record(item)
             h=self.host
             # Reuse the exact existing local chat projection only when no
             # unrelated foreground task/reply is visible. Otherwise retain
@@ -994,4 +1081,23 @@ class HostFirstProjection:
         with self.host.lock:
             if self._scope is None or self._scope!=(self.host.assistant,self.host.dsh_project) or self.host._closing:
                 return ()
-            return tuple(dict(item) for item in self._items.values())
+            # The notification wire is likewise a status-only lane for
+            # C/D. Do not send their prompt or execution output into WebKit.
+            return tuple(dict(item) if item.get("route")=="A" else
+                         {**{k:v for k,v in item.items() if k!="inputText"},"text":""}
+                         for item in self._items.values())
+
+    def conversation(self,dsh_views=()):
+        with self.host.lock:
+            if self._scope is None or self._scope!=(self.host.assistant,self.host.dsh_project) or self.host._closing:
+                return ()
+            # Exact official D lifecycle views were already checked against
+            # profile/project/receiver/owner/authority by the original D
+            # owner. Only update known history identities; no raw result,
+            # session ID, fabricated URL or new task can enter.
+            for view in dsh_views:
+                rid=view["requestId"];prior=self._conversation.get(rid)
+                if (prior is not None and prior["route"]==view.get("route")=="D"
+                        and (prior["taskId"],prior["revision"])==(view["taskId"],view["revision"])):
+                    self._conversation_record(dict(prior,status=view["status"]))
+            return tuple(dict(row) for row in self._conversation.values())

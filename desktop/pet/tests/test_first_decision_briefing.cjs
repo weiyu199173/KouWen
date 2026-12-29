@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {create}=require('../web/task-briefing.js');
+const {create,conversationFact}=require('../web/task-briefing.js');
 const id=n=>n.toString(16).padStart(32,'0');
 const record=(n,status,route,text='')=>({taskId:id(100+n),revision:1,requestId:id(n),status,text,...(route?{route}:{})});
 const snapshot=(records,scope=id(999),old={})=>({...old,nativeFirstDecision:{scope,records}});
@@ -13,9 +13,9 @@ test('first A/C/D receipts coexist and old lane remains genuine; no work complet
  assert.equal(v.records.filter(x=>x.firstInput).length,3);
  assert.equal(v.records.find(x=>x.status==='first-computer_deferred').fixed,false);
  assert.equal(v.records.find(x=>x.status==='first-dsh_submitted').fixed,false);
- const a=v.records.find(x=>x.status==='first-answer');assert.equal(a.fixed,true);assert.equal(a.firstDetail,'完整答复');assert.equal(a.boundTaskId,id(103));
+ const a=v.records.find(x=>x.status==='first-answer');assert.equal(a.fixed,false);assert.equal(a.firstDetail,'完整答复');assert.equal(a.boundTaskId,id(103));
  assert.ok(v.records.some(x=>x.kind==='dsh'&&x.current));
- h.step(100000);assert.ok(h.view().visible.some(x=>x.key===a.key));
+ h.step(100000);assert.ok(!h.view().visible.some(x=>x.key===a.key));assert.equal(h.m.select(a.key).firstDetail,'完整答复');
  h.m.dismiss(a.key,100000);h.feed(snapshot([record(3,'answer','A','完整答复')],id(999),old));assert.ok(!h.view().visible.some(x=>x.key===a.key));
 });
 test('provisional cannot become work proof, genuine terminal replaces expired card, immutable terminal',()=>{
@@ -140,4 +140,65 @@ test('v2 genuine following revision and refused attempt display separately witho
  assert.equal(own.length,2);
  assert.deepEqual(own.map(r=>[r.boundRevision,r.status]),[[1,'first-dsh_running'],[2,'first-dsh_not_admitted']]);
  assert.ok(v.visible.length<=3);
+});
+
+test('nine ordinary A replies each replace the prior notification and expire',()=>{
+ for(const manualAdmission of [false,true]){
+  const m=create({ttl:1000,manualAdmission});let seq=0,now=0,old;
+  const scope='local-page',idScope=id(999);
+  const feed=n=>{
+    const rs=Array.from({length:Math.min(n,3)},(_,i)=>record(Math.max(1,n-2)+i,'answer','A','答复 '+(Math.max(1,n-2)+i)));
+    m.ingest(snapshot(rs,idScope),{scope,sequence:++seq},++now);
+    let v=m.view(now);while(manualAdmission&&v.next&&v.visible.length<3){
+      assert.ok(m.admit(v.next.key,now));v=m.view(now);
+    }
+    return v;
+  }
+  for(let n=1;n<=9;n++){
+    const v=feed(n);if(n===1)old=v.visible[0].key;
+    assert.equal(v.visible.length,1);assert.equal(v.visible[0].firstDetail,'答复 '+n);assert.equal(v.visible[0].fixed,false);
+    assert.ok(v.visible.every(x=>Number(x.firstDetail.slice(3))===n));
+  }
+  assert.equal(m.select(old).firstDetail,'答复 1'); // original receipt evidence retained
+  now+=1001;assert.equal(m.view(now).visible.length,0);
+  m.ingest(snapshot([record(9,'answer','A','答复 9')],idScope),{scope,sequence:++seq},++now);
+  assert.equal(m.view(now).visible.length,0);assert.equal(m.view(now).queued,0);
+ }
+});
+test('older terminal C/D stays fixed while replacing A; hold never preserves old A',()=>{
+ const h=harness(),c=record(60,'computer_verified','C'),d=record(61,'dsh_completed','D','任务终稿');
+ h.feed(snapshot([c,d,record(1,'answer','A','答复一')]));
+ const v=h.view(),old=v.visible.find(r=>r.status==='first-answer');
+ h.m.view(0,{hold:true});
+ h.feed(snapshot([c,d,record(2,'answer','A','答复二')]));
+ assert.ok(!h.view().visible.some(r=>r.key===old.key));
+ h.m.view(0,{hold:false});
+ const final=h.view();assert.equal(final.visible.length,3);
+ assert.ok(final.visible.some(r=>r.status==='first-computer_verified'));
+ assert.ok(final.visible.some(r=>r.status==='first-dsh_completed'));
+ assert.ok(final.visible.some(r=>r.firstDetail==='答复二'));
+ assert.ok(!final.visible.some(r=>r.key===old.key));
+});
+
+test('conversation projection accepts only exact same-scope complete A and status-only C/D',()=>{
+ const a={...record(1,'answer','A','完整 <b>正文</b>'),inputText:'问题'};
+ const c={...record(2,'computer_handoff','C'),elapsedMs:2130};
+ const d=record(3,'dsh_completed','D');
+ const scope=id(999),snap=records=>({...snapshot([a],scope),nativeConversation:{scope,records}});
+ const f=conversationFact(snap([a,c,d]));
+ assert.deepEqual(f.records.map(x=>[x.route,x.question,x.reply,x.elapsedMs]),[
+   ['A','问题','完整 <b>正文</b>',undefined],['C','','',2130],['D','','',undefined]]);
+ for(const bad of [[{...a,status:'provisional'}],[{...a,inputText:''}],[{...a,elapsedMs:0}],
+     [{...c,inputText:'不应传输'}],[{...c,text:'伪造操作正文'}],[{...c,status:'computer_running',elapsedMs:33}],
+     [{...d,elapsedMs:2}],[{...d,officialUrl:'https://example.com/'}],[a,a]])assert.equal(conversationFact(snap(bad)),null);
+ assert.equal(conversationFact({...snap([a]),nativeConversation:{scope:id(777),records:[a]}}),null);
+ assert.equal(conversationFact(snapshot([a],scope)),null);
+});
+test('three pinned safety receipts cannot be evicted by A, and queued A expires',()=>{
+ const h=harness(),c=record(60,'computer_verified','C'),d=record(61,'dsh_completed','D'),d2=record(63,'dsh_stop_unknown','D');
+ h.feed(snapshot([c,d,d2]));h.feed(snapshot([c,d,record(1,'answer','A','新聊天')]));
+ assert.equal(h.view().visible.filter(x=>x.fixed).length,3);
+ assert.ok(!h.view().visible.some(x=>x.status==='first-answer'));
+ h.step(1001);assert.equal(h.view().queued,0);
+ assert.equal(h.view().visible.filter(x=>x.fixed).length,3);
 });

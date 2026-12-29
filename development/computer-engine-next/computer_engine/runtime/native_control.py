@@ -106,6 +106,7 @@ class NativePipeOwner:
         self._direct_review=None;self._direct_display=None;self._direct_pending=None;self._direct_approved=None
         self.stopped_observed=False;self._poll_lock=asyncio.Lock()
         self._portal_diagnostic=None
+        self.first_reply_wire_rejected=0 # numeric local wire boundary only
     async def _write(self,control):
         # One owner event loop: a whole line is written before yielding, with
         # no task scheduler. Stop can write while another drain is waiting.
@@ -191,14 +192,18 @@ class NativePipeOwner:
                     return None  # local QA only; never UI/first-model event
                 if kind=='first_decision':
                     from .first_decision_ipc import strict_pairs
-                    event=json.loads(raw,object_pairs_hook=strict_pairs)
-                    data=event.get('data')
-                    if type(data) is dict and type(data.get("v")) is int and data["v"]==2:
-                        from .multi_target_wire import valid_reply_wire
-                    else:
-                        from .first_decision_ipc import valid_reply_wire
-                    if set(event)!={'type','data'} or not valid_reply_wire(data):
-                        raise ValueError('invalid first decision owner receipt')
+                    try:
+                        event=json.loads(raw,object_pairs_hook=strict_pairs)
+                        data=event.get('data')
+                        if type(data) is dict and type(data.get("v")) is int and data["v"]==2:
+                            from .multi_target_wire import valid_reply_wire
+                        else:
+                            from .first_decision_ipc import valid_reply_wire
+                        if set(event)!={'type','data'} or not valid_reply_wire(data):
+                            raise ValueError('invalid first decision owner receipt')
+                    except Exception:
+                        self.first_reply_wire_rejected+=1
+                        raise # same original whole-channel fail-closed behavior
                     if not self.ready or self.stopping:return None
                 if kind=='first_provider':
                     from .first_decision_ipc import strict_pairs

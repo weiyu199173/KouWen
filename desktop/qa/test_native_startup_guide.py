@@ -1,11 +1,12 @@
 """Software checks for GUI's trusted production handoff, not fake API/device proof."""
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
-from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby,wizard_theme,wizard_css,vis_brand_asset,vis_geometry,navigation_gates,RadioTiles)
+from unittest.mock import AsyncMock,patch
+from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby,wizard_theme,wizard_css,vis_brand_asset,vis_geometry,navigation_gates,RadioTiles,guide_scope,guide_scope_text,ready,detect_environment)
 
 class GuideTests(unittest.TestCase):
     def row(self):
@@ -35,12 +36,26 @@ class GuideTests(unittest.TestCase):
             self.assertNotIn("DEEPSEEK_API_KEY",env)
             self.assertNotIn("DSH_KEY",env)
             cmd=i.command(d,consent=True,timings=True)
-            for flag in ("--native-view-only","--native-disable-d","--native-keyboard-only","--local-aggregate-timings","--native-x11-preview",
-                         "--existing-official-app-normally-exited","--confirmed-native-continuous-preview"):
+            for flag in ("--native-view-only","--native-disable-d","--native-direct-asr","--local-aggregate-timings","--native-x11-preview",
+                         "--confirmed-native-continuous-preview"):
                 self.assertIn(flag,cmd)
+            self.assertNotIn("--native-keyboard-only",cmd)
+            self.assertNotIn("--existing-official-app-normally-exited",cmd)
+            self.assertNotIn("--official-dsh-home",cmd)
+            self.assertNotIn("--appimage",cmd)
             self.assertIn(d.signature,cmd)
             self.assertNotIn(key," ".join(cmd))
             self.assertNotIn("--submit-once",cmd)
+            diagnostic=Installed(root,native,i.appimage,audio_transport="keyboard-only")
+            fallback=diagnostic.command(d,consent=True,timings=False)
+            self.assertIn("--native-keyboard-only",fallback)
+            self.assertIn("--existing-official-app-normally-exited",fallback)
+            self.assertIn("--official-dsh-home",fallback)
+            self.assertIn("--appimage",fallback)
+            self.assertNotIn("--native-direct-asr",fallback)
+            self.assertNotIn("--local-aggregate-timings",fallback)
+            self.assertEqual(Installed(root,native,None).command(d,consent=True,timings=True),cmd)
+            with self.assertRaises(ValueError):Installed(root,native,None,audio_transport="keyboard-only")
     def test_desktop_input_method_survives_isolated_guide_environment(self):
         from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
         from desktop.qa.native_official_companion_text import _WORKBENCH_ENV
@@ -79,6 +94,116 @@ class GuideTests(unittest.TestCase):
             self.assertTrue(store.revoke())
             self.assertFalse(stale.commit(d,confirmed=True))
             self.assertFalse(store.matches(store.observe(),review.scope))
+    def test_direct_review_draws_fresh_scope_from_same_actual_receivers(self):
+        from desktop.assistant.session import Assistant
+        from desktop.assistant.persistent_interaction_consent import InteractionScopeStore,InteractionScope
+        from desktop.assistant.direct_native_launcher import direct_voice_scope
+        from desktop.qa.native_startup_guide import _KeyboardGuideReview,_NativeGuideReview
+        with TemporaryDirectory() as temp:
+            root=Path(temp);i=Installed(root,root/"native",root/"trusted.AppImage")
+            app=Assistant(i.profile);store=InteractionScopeStore(app)
+            d=display_choices(json.dumps([self.row()]))[0]
+            other=display_choices(json.dumps([dict(self.row(),target_signature="e"*64)]))[0]
+            legacy=_KeyboardGuideReview(i,d)
+            self.assertTrue(legacy.commit(d,confirmed=True))
+            previous=store.observe().row.revision
+            new=_NativeGuideReview(i,d)
+            self.assertEqual(new.scope,direct_voice_scope("selected-display",d.signature,d.label))
+            self.assertIsNotNone(new.scope.audio_receiver)
+            self.assertIsNone(new.scope.dsh_receiver)
+            self.assertEqual(new.scope.input,"none")
+            self.assertNotEqual(new.scope.canonical(),legacy.scope.canonical())
+            label=guide_scope_text(new.scope)
+            for receiver in (new.scope.audio_receiver,new.scope.model_receiver):
+                self.assertIn(receiver.provider,label)
+                self.assertIn(receiver.endpoint,label)
+            self.assertIn("麦克风启动时关闭",label);self.assertIn("静音不影响键盘",label)
+            self.assertIn(d.label,label)
+            self.assertFalse(new.commit(other,confirmed=True))
+            self.assertFalse(new.commit(d,confirmed=False))
+            self.assertEqual(store.observe().row.revision,previous)
+            self.assertFalse(store.matches(store.observe(),new.scope))
+            self.assertTrue(new.commit(d,confirmed=True))
+            self.assertFalse(new.commit(d,confirmed=True))
+            self.assertGreater(store.observe().row.revision,previous)
+            self.assertTrue(store.matches(store.observe(),new.scope))
+            self.assertEqual(InteractionScope.parse(new.scope.canonical()),new.scope)
+            self.assertFalse(store.matches(store.observe(),legacy.scope))
+            # An unchanged reviewed recipient doesn't create repeated revisions.
+            revision=store.observe().row.revision
+            self.assertTrue(_NativeGuideReview(i,d).commit(d,confirmed=True))
+            self.assertEqual(store.observe().row.revision,revision)
+            stale=_NativeGuideReview(i,d)
+            self.assertTrue(store.revoke())
+            self.assertFalse(stale.commit(d,confirmed=True))
+            self.assertFalse(store.matches(store.observe(),new.scope))
+            # A wider capability could never silently match the P0 guide text.
+            scope=new.scope
+            wider=InteractionScope(scope.audio_receiver,scope.model_receiver,"selected-display","selected-display",
+                                   target_signature=d.signature,target_label=d.label)
+            with patch("desktop.assistant.direct_native_launcher.direct_voice_scope",return_value=wider):
+                with self.assertRaises(ValueError):guide_scope("direct",d)
+
+    def test_direct_environment_does_not_require_dsh_readiness_or_exit(self):
+        from types import SimpleNamespace as N
+        with patch("desktop.qa.native_startup_guide.subprocess.run",return_value=N(returncode=0,stdout="")) as proc, \
+             patch("desktop.qa.native_startup_guide.socket.socket") as listener:
+            ready(18765,direct_only=True)
+            proc.assert_not_called()
+            listener.return_value.__enter__.return_value.bind.assert_called_once_with(("127.0.0.1",18765))
+            with self.assertRaises(RuntimeError):ready(18765)
+        d=display_choices(json.dumps([self.row()]))[0]
+        for mode,pass_expected in (("direct",True),("keyboard-only",False)):
+            i=N(check=lambda:None,metadata=lambda:[d],appimage=Path("/not-real"),audio_transport=mode)
+            with patch("desktop.qa.native_official_companion_text._image",return_value=False), \
+                 patch("desktop.qa.native_startup_guide.subprocess.run",return_value=N(returncode=0,stdout="card 1")):
+                rows,found,ok=detect_environment(i)
+            self.assertEqual(found,[d])
+            self.assertEqual(ok,pass_expected)
+            self.assertEqual(next(row[2] for row in rows if row[0]=="官方 DSH"),None if pass_expected else False)
+
+    def test_cli_direct_asr_uses_standalone_companion_and_keeps_p0_gates(self):
+        import hashlib
+        from desktop.qa import native_direct_entry
+        from computer_engine.runtime.x11_display_preflight import X11DisplayChoice
+        from io import StringIO
+        from contextlib import redirect_stderr
+        with TemporaryDirectory() as temp:
+            root=Path(temp);native=root/"native";(native/"venv/bin").mkdir(parents=True)
+            i=Installed(root,native,root/"trusted.AppImage")
+            i.python.write_bytes(b"synthetic python")
+            i.owner.parent.mkdir(parents=True);i.owner.write_bytes(b"synthetic owner")
+            (native/"native-x11-verified.sha256").write_text(hashlib.sha256(i.owner.read_bytes()).hexdigest())
+            (root/"engine-home").mkdir(mode=0o700)
+            d=display_choices(json.dumps([self.row()]))[0]
+            choice=X11DisplayChoice(d.id,d.width,d.height,d.scale,(0,0),d.label,d.signature)
+            cmd=i.command(d,consent=True,timings=False)
+            argv=["guide-child",*cmd[4:]]
+            env={"DISPLAY":":99","XDG_SESSION_TYPE":"x11"}
+            with patch.object(sys,"argv",argv),patch.dict(os.environ,env,clear=True), \
+                 patch("computer_engine.runtime.x11_display_preflight.preflight_x11_displays",new_callable=AsyncMock,return_value=(choice,)), \
+                 patch("desktop.qa.native_official_companion_text.main",return_value=0) as companion:
+                self.assertEqual(native_direct_entry.main(),0)
+                kw=companion.call_args.kwargs;cfg=kw["native_x11_selection"]
+                self.assertTrue(kw["native_direct_only"])
+                self.assertTrue(cfg.audio_enabled)
+                self.assertEqual(cfg.audio_transport,"direct")
+                self.assertFalse(cfg.dsh_enabled);self.assertEqual(cfg.input,"none")
+                self.assertEqual(cfg.target_signature,d.signature)
+                self.assertIsNone(cfg.workspace_id)
+            for bad in ([x for x in argv if x!="--native-disable-d"],
+                        [x for x in argv if x!="--native-view-only"],
+                        [x for x in argv if x!="--native-x11-preview"],
+                        [*argv,"--native-official-workspace-id","fixture"],
+                        [*argv,"--native-keyboard-only"]):
+                with patch.object(sys,"argv",bad),patch.dict(os.environ,env,clear=True), \
+                     patch("computer_engine.runtime.x11_display_preflight.preflight_x11_displays",new_callable=AsyncMock,return_value=(choice,)) as metadata, \
+                     patch("desktop.qa.native_official_companion_text.main") as companion,redirect_stderr(StringIO()):
+                    if "--native-keyboard-only" in bad:
+                        with self.assertRaises(SystemExit) as e:native_direct_entry.main()
+                        self.assertEqual(e.exception.code,2)
+                    else:self.assertEqual(native_direct_entry.main(),2)
+                    companion.assert_not_called();metadata.assert_not_called()
     def test_invalid_api_key_is_refused(self):
         for key in ("","x","sk-test\nsecret","sk-test secret",None,"超长密钥测试"):
             self.assertFalse(valid_key(key))
@@ -99,6 +224,20 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(row["first"]["counts"]["admitted"],1)
         self.assertIsNone(row["first"]["unsafe"]);self.assertNotIn("key",row)
         self.assertEqual(row["first"]["clock"],"host.monotonic")
+
+    def test_explicit_native_exit_not_mistaken_for_startup_failure(self):
+        from desktop.qa.native_startup_guide import user_exit_record,reopen_after_child_exit
+        marker='{"kouwenLocalLifecycle":1,"event":"user_exit"}'
+        self.assertTrue(user_exit_record(marker))
+        for invalid in ('{"kouwenLocalLifecycle":true,"event":"user_exit"}',
+                        '{"kouwenLocalLifecycle":1,"event":"failed"}',
+                        '{"kouwenLocalLifecycle":1,"event":"user_exit","extra":1}',"raw text"):
+            self.assertFalse(user_exit_record(invalid))
+        for code in (0,1,2,-15):
+            self.assertFalse(reopen_after_child_exit(code,True))
+        self.assertFalse(reopen_after_child_exit(0,False))
+        self.assertTrue(reopen_after_child_exit(1,False))
+        self.assertTrue(reopen_after_child_exit(2,False))
 
     def test_wizard_progress_and_manual_skip_never_grant_online_authority(self):
         self.assertEqual(STEPS,("认识叩问","个性化","环境检测","安装与版本","连接认知","系统授权"))

@@ -136,10 +136,8 @@ class ContinuousSpeechSource:
                 raise ValueError("exact continuous listening source required")
             listening,listening_owner,stream_transcribe=listening_fixture
             if listening.approval.real:
-                from desktop.assistant.official_desktop_speech import OfficialListeningAsrAccess
-                if (start_capture!=Capture.start or type(stream_transcribe) is not OfficialListeningAsrAccess
-                        or stream_transcribe._approval is not listening.approval
-                        or stream_transcribe._link is not listening.approval.native_link):
+                from desktop.assistant.continuous_listening import exact_native_asr
+                if start_capture!=Capture.start or not exact_native_asr(listening.approval,stream_transcribe):
                     raise ValueError("exact native listening capture and signed adapter required")
             elif start_capture==Capture.start:raise ValueError("explicit synthetic capture factory required")
         direct_real=False

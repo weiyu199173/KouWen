@@ -268,10 +268,12 @@ class Host:
     def __init__(self, assistant, executor=None, *, draft_executor=None, enable_draft=False,
                  external_mock=None, dictation_fixture=None, timeline=False, plan_fixture=None, native_fixture_preview=False,
                  hermes=None, dsh=None, dsh_project_name=None, monitor_stop=False, owned_x11_draft_executor=None, vision_provider=None,
-                 scope_access=None, dsh_text_only=False):
-        if type(dsh_text_only) is not bool:
-            raise ValueError("invalid DSH text-only configuration")
-        if dsh_text_only and (dsh is None or scope_access is not None or hermes is not None
+                 scope_access=None, dsh_text_only=False, native_direct_only=False):
+        if (type(dsh_text_only) is not bool or type(native_direct_only) is not bool
+                or native_direct_only and (not dsh_text_only or dsh is not None)):
+            raise ValueError("invalid isolated text configuration")
+        self._native_direct_only=native_direct_only
+        if dsh_text_only and (dsh is None and not native_direct_only or scope_access is not None or hermes is not None
                 or timeline or monitor_stop or vision_provider is not None or executor is not None
                 or draft_executor is not None or enable_draft or owned_x11_draft_executor is not None
                 or dictation_fixture is not None or external_mock is not None or plan_fixture is not None
@@ -341,7 +343,7 @@ class Host:
         self.cancel = threading.Event()
         self.task = None
         self.detail = (DSH_NATIVE_FIXTURE_TEXT if self._dsh_text_receiver=="local_fixture" else
-                       DSH_TEAM_CLOUD_TEXT if self._dsh_team_mode else DSH_NATIVE_TEXT if self._dsh_text_only else FIRST_USE)
+                       DSH_TEAM_CLOUD_TEXT if self._dsh_team_mode else FIRST_USE if native_direct_only else DSH_NATIVE_TEXT if self._dsh_text_only else FIRST_USE)
         self.phase = "idle"
         self._native_target = None
         self._native_seq = 0
