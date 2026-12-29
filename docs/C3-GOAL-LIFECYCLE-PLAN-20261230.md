@@ -70,3 +70,12 @@ D-only完整官方RC1源代码候选：沿ec71136必要工作区资源适配及�
 07:51 C3 display-only 圈选原完整调度器首次源码回归4/4：独立圈选目标首决策1、后续1、整体独立核验1、实际合成 mapped receipt/settled display1、物理inputIntent/ackTrue/逐步独立效果均0；click→circle→click连续目标物理2+展示1，不借用物理输入额度。错误收据、越界、label、通用draw不发新物理动作。原native完整core27/27与下层Linux软件11/11已通过，实际完整recipe独立release正在编译，旧二进制不修改。原生圈选实际可见仍待真机验证；初始TTL短，另做展示时长与核验适配，不能将映射回执冒充用户已看见。新完整Python prepare已通过；旧C3无圈选的独立wheel安装运行在Python -I，实际123项合成回归仅6项旧进度fixture漏新settled-native-result字段，精确补齐后进度所有15项通过，待最后新的全套安装回归。
 
 07:54 当前完整圈选canonical Python及C3目标/观察/异常/文档相关合并回归64/64；原生展示2.5s可能在真实模型后续判断前消失，已将窄边框、空输入Shape的临时圈选唯一固定显示时长调整为10s，原Stop、撤权、handoff、选屏变化及TTL自动清除完全不变。原生、engine exact receipt、反例同步，旧2.5s回执不可当作新正证，定向24/24软件通过。待新的独立release构建与最后安装回归。之前版本/历史提交/候选均保留。
+
+## 07:58 C3-only 未知持续任务真人验收独立候选
+
+- GitHub 固定源码 `fd09dce9f26523e6e14e2124d6135759b85f3af5`；本地等树commit `4c49113621e41868edadee3c27f83d8770910403`。验收使用固定独立源码工作树及新native/Python运行目录，后续D等开发不改变验收候选。
+- GitHub已验收main仍 `77851257486d259fc99d059f47ec879a9f3237c4`；旧C1、C2真实二进制SHA分别 `d1cd61ca7cacc44bc6c63ae66d2e8f39e2d08e412d13e31d46e835806274017c`、`00c237e5ff73f422fdd6ef914bf37d627642feaa05b6ebc19acf2a75d6cbbb3c` 复验一致。
+- 固定上游全量构建的已安装Python wheel SHA256 `59e98b55186737001735b14d66066cc8df9cedc3b69ffb9c4d6ef8c993443e07`；隔离安装 Python -I 相关原scheduler/旧C1/C2/新C3真实协议合成回归154/154。固定候选Host 49项分批通过（47/49初跑，2项仅fixture导入路径缺失；补齐路径后在实际安装引擎上原Host A/C两项通过），JS50/50和只读native conversation validator2/2之前通过。
+- 从clean原生完整recipe构建10秒圈选x86-64 release，SHA256 `32f7ba530271cad2aeaf97c7f09d6cadafdad39ba158a400a46497b4af652f97`；已复制至独立C3 native目录并校验完全一致。2.5秒独立release作为不同协议历史候选保留，不能与新engine混用。此前组合原生38/38，十秒精确TTL测试尚在收尾。实际 X11 GUI、麦克风、真实模型、真实连续操作时延和未知目标尚未验收。
+- 本轮C3-only是持续电脑目标及A独立问答的真实候选，没有开放尚待实际选定官方workspace/preset、明示D-only独立授权的DSH专业委托。D独立开发与C3真机验收并行，不以未真机验证的D源代码冒充已接通。
+- 当前无叩问或DSH应用启动，不采集用户屏幕/麦克风、不做预设脚本/坐标或固定话术。由负责人下次自然下达未知持续目标；真正验收整体目标、连续观测/规划/执行、自然改口/Stop、真实反馈和A不被破坏，不将单个动作完成视为整个任务。
