@@ -38,6 +38,7 @@ class InstalledDirectSelection:
     target_signature:str|None=None
     target_label:str|None=None
     dsh_enabled:bool=True
+    audio_enabled:bool=True
     def __post_init__(self):
         # Explicit installed paths/digests and user-selected official workspace.
         # No search for a running brain, key, private DSH files or workspace.
@@ -45,7 +46,8 @@ class InstalledDirectSelection:
                 or self.runtime_home.is_symlink() or self.runtime_home.resolve()!=self.runtime_home
                 or not self.runtime_home.is_dir() or self.runtime_home.stat().st_uid!=os.getuid()
                 or stat.S_IMODE(self.runtime_home.stat().st_mode)&0o077 or type(self.port) is not int or not 1<=self.port<=65535
-                or type(self.dsh_enabled) is not bool
+                or type(self.dsh_enabled) is not bool or type(self.audio_enabled) is not bool
+                or not self.audio_enabled and (self.dsh_enabled or self.input!="none")
                 or type(self.tokens) is not int or not 1<=self.tokens<=16384
                 or not ((not self.dsh_enabled and (self.workspace_id,self.workspace_path,self.agent_preset)==(None,None,None))
                     or (all(type(x) is str and x and len(x.encode())<=512 for x in (self.workspace_id,self.agent_preset))
@@ -167,11 +169,11 @@ class DirectNativeLauncher:
             return self._meta if self._base_current() and time.monotonic()-self._meta_at<self.METADATA_TTL else None
     def selected(self):
         if not self._base_current() or not os.environ.get(KEY_SLOT) or not local_clock_ref():return None
-        asr=OfficialListeningAsrAccess.native_recipient(self.gateway)
+        asr=OfficialListeningAsrAccess.native_recipient(self.gateway) if self.config.audio_enabled else None
         # Scope preserves the last *actual positively verified* recipient;
         # describe_d() separately expires authorization for D submissions.
         with self.lock:selected=self._meta
-        if asr is None or self.config.dsh_enabled and selected is None:return None
+        if self.config.audio_enabled and asr is None or self.config.dsh_enabled and selected is None:return None
         r=DirectFirstReceiver()
         scope=InteractionScope(asr,InteractionReceiver(r.provider,r.endpoint,r.configuration),self.config.screen,
             self.config.input,dsh_receiver=InteractionReceiver(selected.provider,selected.endpoint,selected.configuration) if self.config.dsh_enabled else None,
@@ -205,7 +207,7 @@ class DirectNativeLauncher:
         return NativeFirstCapability(s.selection,s.generation,s.scope.model_receiver,NAME,s.scope.screen,s.scope.input,
             True,self.config.tokens,dsh_receiver=s.scope.dsh_receiver,
             target_signature=s.scope.target_signature,target_label=s.scope.target_label,
-            context_allowed=True,multi_target=True)
+            context_allowed=True,multi_target=True,audio_enabled=self.config.audio_enabled)
     def _current_capability(self,s,value):
         return value is not None and self._capability(s)==value and value.selection is s.selection
     def _authorize(self,s,ticket,proposal,reserved,c_prior,d_prior):
@@ -443,7 +445,7 @@ class DirectNativeLauncher:
             # and the same selected signed ASR receiver on EVERY call;
             # preflight() independently checks exactly the same selection.
             # Only periodic authoritative reads use these combined checks.
-            current_ready_scope=self.ready,current_preflight_scope=self.preflight),self.close)
+            current_ready_scope=self.ready,current_preflight_scope=self.preflight,audio_enabled=self.config.audio_enabled),self.close)
 
 def installed_factory(config):
     if type(config) is not InstalledDirectSelection:raise ValueError("installed configuration required")

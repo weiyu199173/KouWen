@@ -224,7 +224,7 @@ class OfficialListeningAsrAccess:
     def provider_ready(self):
         if self._closed:return False
         if self._approval.real:
-            return self.native_recipient(self._link)==self._approval.activation.scope.audio_receiver
+            return self._approval.activation.scope.audio_receiver is not None and self.native_recipient(self._link)==self._approval.activation.scope.audio_receiver
         return self.status_ready(self._link)
 
     @staticmethod

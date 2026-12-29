@@ -1114,7 +1114,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if first_actions is None or not local_page(view.get_uri(),server.origin):return
         ticket=first_actions["begin_text"]()
         if ticket is None:
-            native_first_notice("首决策或语音服务尚未就绪，请检查官方 DSH 的 API 配置后重试。未发送内容，也未开启麦克风。")
+            native_first_notice("首决策或本次授权尚未就绪，请核对当前服务后重试。未发送内容，也未开启麦克风。")
             return
         # The original Stage 9 keyboard is one 280x36 pearl-glass line.
         # Keep the same native trusted text ticket, GTK Entry and submit

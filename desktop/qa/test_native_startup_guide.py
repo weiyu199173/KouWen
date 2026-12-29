@@ -35,7 +35,7 @@ class GuideTests(unittest.TestCase):
             self.assertNotIn("DEEPSEEK_API_KEY",env)
             self.assertNotIn("DSH_KEY",env)
             cmd=i.command(d,consent=True,timings=True)
-            for flag in ("--native-view-only","--native-disable-d","--local-aggregate-timings","--native-x11-preview",
+            for flag in ("--native-view-only","--native-disable-d","--native-keyboard-only","--local-aggregate-timings","--native-x11-preview",
                          "--existing-official-app-normally-exited","--confirmed-native-continuous-preview"):
                 self.assertIn(flag,cmd)
             self.assertIn(d.signature,cmd)

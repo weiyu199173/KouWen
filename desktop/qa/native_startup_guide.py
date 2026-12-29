@@ -112,7 +112,7 @@ class Installed:
                 "--native-owner-executable",str(self.owner),"--native-owner-executable-sha256",self.owner_sha,
                 "--native-engine-home",str(self.root/"engine-home"),"--native-brain-port",str(self.port),
                 "--native-x11-preview","--native-display",str(selected.id),
-                "--native-display-signature",selected.signature,"--native-view-only","--native-disable-d",
+                "--native-display-signature",selected.signature,"--native-view-only","--native-disable-d","--native-keyboard-only",
                 *(["--local-aggregate-timings"] if timings else [])]
 
 def ready(port):
@@ -466,7 +466,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     add(permission,label("准备启动","title"))
     text(permission,"选择显示器","向官方 DeepSeek 发送必要文字与获准画面。")
     selected=combo([]);add(permission,selected)
-    text(permission,"本轮 · 键盘问答","麦克风关闭 · 禁止电脑输入 · 不派发 DSH。请清空敏感画面，并退出已打开的 DSH。")
+    text(permission,"本轮 · 键盘问答","本轮仅键盘 · 禁用麦克风与 ASR · 禁止电脑输入 · 不派发 DSH。请清空敏感画面，并退出已打开的 DSH。")
     consent=Gtk.CheckButton(label="同意使用已校验环境及上述范围");add(permission,consent)
     timings=Gtk.CheckButton(label="记录匿名耗时（不含内容）");timings.set_active(True);add(permission,timings)
     foot=box(Gtk.Orientation.HORIZONTAL,9);add(outer,foot)

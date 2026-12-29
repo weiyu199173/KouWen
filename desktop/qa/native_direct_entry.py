@@ -46,6 +46,7 @@ def main():
     scope.add_argument("--native-view-only",action="store_true")
     scope.add_argument("--native-no-screen",action="store_true")
     p.add_argument("--native-first-max-tokens",type=int,default=600)
+    p.add_argument("--native-keyboard-only",action="store_true",help="P0：明确排除麦克风和 ASR；只允许限权键盘，须同时禁 D 与电脑输入")
     p.add_argument("--native-disable-d",action="store_true",help="限权联调：Host 不提供 D 路、DSH 派发或会话续接；不改变官方工作台自己的工具权限")
     args,rest=p.parse_known_args()
     if "--confirmed-native-continuous-preview" not in rest:
@@ -55,6 +56,8 @@ def main():
         from desktop.assistant.first_turn_metrics import NativeStartupMetrics
         startup=NativeStartupMetrics();startup.config_attempt()
     try:
+        if args.native_keyboard_only and (not args.native_disable_d or not (args.native_view_only or args.native_no_screen)):
+            raise ValueError("keyboard-only requires no input or D")
         choice=None
         if (args.native_display is None)!=(args.native_display_signature is None):raise ValueError("exact display selection required")
         if args.native_x11_preview and (args.native_no_screen or args.native_display is None
@@ -73,7 +76,7 @@ def main():
             input="none" if args.native_view_only or args.native_no_screen else "selected-display",
             display=args.native_display,tokens=args.native_first_max_tokens,
             target_signature=None if choice is None else choice.target_signature,target_label=None if choice is None else choice.label,
-            dsh_enabled=not args.native_disable_d)
+            dsh_enabled=not args.native_disable_d,audio_enabled=not args.native_keyboard_only)
     except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):
         print("实际已安装原生首脑配置未通过校验；未启动或采集。",file=sys.stderr)
         return 2
