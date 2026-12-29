@@ -14,6 +14,7 @@ from desktop.assistant.official_desktop_link import OfficialDesktopLink
 from desktop.assistant.official_appearance import read_official_appearance
 from desktop.host import Host,make_server,serve_native,_prepare_native,_check_web_assets
 
+APPIMAGE_VERSION="0.4.0-alpha.1"
 SIZE=411320769
 SHA=("08016a7678625a02b691cdc0ca8a6835b361a744697c986bdde653df98bd58f9cd8533865"
      "b4ff2e5ccb0e28ee382f6682b3a5e688eef1ee8ec85480476f014e0")

@@ -55,7 +55,7 @@ class Process:
     async def wait_exit(self):return self.exit_code if self.stopped else None
 
 class InstalledLaunch(unittest.TestCase):
-    screen="selected-display";input="selected-display";display=None;signature=None;label=None;measure_startup=False
+    screen="selected-display";input="selected-display";display=None;signature=None;label=None;measure_startup=False;dsh_enabled=True
     def eventually(self,check,timeout=3.):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -75,7 +75,7 @@ class InstalledLaunch(unittest.TestCase):
         p=t/"verified-python";p.write_bytes(b"synthetic installed interpreter");n=t/"verified-owner";n.write_bytes(b"synthetic installed owner")
         engine=t/"engine";engine.mkdir(mode=0o700)
         self.config=InstalledDirectSelection(p,hashlib.sha256(p.read_bytes()).hexdigest(),n,hashlib.sha256(n.read_bytes()).hexdigest(),
-            engine,8765,"workspace-actual","/synthetic/workspace","agent-default",screen=self.screen,input=self.input,display=self.display,target_signature=self.signature,target_label=self.label)
+            engine,8765,*(("workspace-actual","/synthetic/workspace","agent-default") if self.dsh_enabled else (None,None,None)),screen=self.screen,input=self.input,display=self.display,target_signature=self.signature,target_label=self.label,dsh_enabled=self.dsh_enabled)
         self.enterContext(patch.dict(os.environ,{KEY_SLOT:"synthetic-no-real-key"}))
         self.enterContext(patch("desktop.assistant.direct_native_launcher.local_clock_ref",return_value=CLOCK))
         self.enterContext(patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=CLOCK))

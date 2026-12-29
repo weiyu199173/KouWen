@@ -43,6 +43,8 @@ def prepare_natural_session(core,asr,kws,*,idle_seconds=5.):
 def _key_dialog(Gtk,*,multi_roots=False):
     """A person supplies this session's credential in a masked native dialog."""
     dialog=Gtk.Dialog(title='叩问 · 本次真实语音委托',flags=Gtk.DialogFlags.MODAL)
+    from desktop.native.vis_theme import skin_dialog
+    skin_dialog(Gtk,dialog)
     dialog.add_button('取消',Gtk.ResponseType.CANCEL)
     dialog.add_button('同意本次范围并开始',Gtk.ResponseType.OK)
     scope=('本批可跨新的委托：整个批次最多3个已接受的完整用户轮（包括新委托、改口及已接受后撤回）；不按新委托重新计数。'

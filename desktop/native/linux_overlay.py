@@ -649,8 +649,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     window.set_type_hint(Gdk.WindowTypeHint.UTILITY);window.set_skip_taskbar_hint(True)
     window.set_skip_pager_hint(True);window.set_focus_on_map(False)
     css=Gtk.CssProvider()
-    css.load_from_data(b'#kouwen-pet-float, #kouwen-pet-float decoration {background:transparent; box-shadow:none; border:none;}')
-    Gtk.StyleContext.add_provider_for_screen(screen,css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    from desktop.native.vis_theme import gtk_priority,native_editor_css,native_menu_css,set_native_theme,skin_dialog
+    css.load_from_data(b'#kouwen-pet-float, #kouwen-pet-float.background, #kouwen-pet-float decoration {background-color:transparent; background-image:none; box-shadow:none; border:none;}')
+    Gtk.StyleContext.add_provider_for_screen(screen,css,gtk_priority(Gtk))
     monitor=initial_monitor(disp,screen)
     work=monitor.get_workarea()
     width,height=min(388,work.width-16),min(540,work.height-16)
@@ -688,6 +689,17 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         assistant_path=getattr(getattr(core,"assistant",None),"path",None)
         if isinstance(assistant_path,Path):appearance_path=assistant_path.parent/"quick-appearance.json"
     quick_preferences=quick.read(appearance_path) or dict(quick.DEFAULT)
+    material=Gtk.CssProvider()
+    def refresh_material():
+        orb,panel=quick_preferences["orb"],quick_preferences["panel"]
+        set_native_theme(orb,panel)
+        material.load_from_data(native_editor_css(orb,panel)+native_menu_css(orb,panel))
+    refresh_material()
+    Gtk.StyleContext.add_provider_for_screen(screen,material,gtk_priority(Gtk))
+    window.connect("destroy",lambda *_:Gtk.StyleContext.remove_provider_for_screen(screen,material))
+    window.connect("destroy",lambda *_:Gtk.StyleContext.remove_provider_for_screen(screen,css))
+    def vis_menu():
+        menu=Gtk.Menu();menu.set_name("kw-vis-menu");return menu
     mute_voice=bind_voice_lifecycle(core,window,view,Web.LoadEvent.STARTED)
     selected=getattr(core,"native_interaction_actions",None)
     interaction_actions=selected(native_async=True) if callable(selected) else None
@@ -1090,6 +1102,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if not local_page(view.get_uri(),server.origin) or not window.get_mapped():return
         d=Gtk.MessageDialog(transient_for=window,modal=True,destroy_with_parent=True,
                             message_type=Gtk.MessageType.INFO,buttons=Gtk.ButtonsType.CLOSE,text=message)
+        skin_dialog(Gtk,d)
         try:d.run()
         finally:d.destroy()
 
@@ -1107,7 +1120,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         # gate; this is only compact presentation, not a WebKit grant.
         d=Gtk.Dialog(title="叩问 · 键盘输入",transient_for=window,modal=True,destroy_with_parent=True)
         d.set_decorated(False);d.set_resizable(False);d.set_skip_taskbar_hint(True)
-        d.set_name("kw-native-editor");d.set_default_size(280,36)
+        d.set_name("kw-native-editor");d.set_opacity(1.0);d.set_default_size(280,36)
         box=d.get_content_area();box.set_border_width(0);box.set_spacing(0)
         row=Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL,spacing=0);row.set_name("kw-native-input-line")
         entry=Gtk.Entry();entry.set_name("kw-native-text");entry.set_max_length(2000);entry.set_width_chars(25)
@@ -1115,22 +1128,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         send=Gtk.Button(label="↑");send.set_name("kw-native-send");send.set_tooltip_text("发送 / Enter")
         send.get_accessible().set_name("发送");send.set_sensitive(False)
         row.pack_start(entry,True,True,0);row.pack_end(send,False,False,0);box.pack_start(row,True,True,0)
-        # Provider is scoped to these own widgets, not the user's GTK theme.
-        editor_css=Gtk.CssProvider()
-        editor_material=b'''
-          #kw-native-editor { background-color: #fdfbf9; border-radius: 18px; }
-          #kw-native-input-line { background-color:#fdfbf9; border:1px solid #d5ccd1; border-radius:18px; padding:0 5px 0 0; min-height:34px; }
-          #kw-native-text { background:transparent; color:#29262b; font-size:14px; border:0; outline:none; box-shadow:none; padding:0 13px; min-height:32px; }
-          #kw-native-text:focus { border:0; box-shadow:none; outline:none; }
-          #kw-native-send { background:transparent; color:#906e35; font-size:18px; border:0; box-shadow:none; padding:0; margin:0; border-radius:50%; min-width:26px; min-height:26px; }
-          #kw-native-send:disabled { color:#706d71; }
-        '''
-        if quick_preferences["panel"]=="dark":
-            for light,dark in ((b"#fdfbf9",b"#22252d"),(b"#29262b",b"#f4f3f7"),(b"#d5ccd1",b"#555b68"),(b"#906e35",b"#b8d6ff"),(b"#706d71",b"#cacbd2")):
-                editor_material=editor_material.replace(light,dark)
-        editor_css.load_from_data(editor_material)
-        for widget in (d,row,entry,send):
-            widget.get_style_context().add_provider(editor_css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # Real keyboard uses the shared material; the trusted ticket,
+        # geometry, entry and submit handlers are unchanged.
         def update_send(*_):send.set_sensitive(bool(entry.get_text().strip()))
         def submit_editor(*_):
             if entry.get_text().strip():d.response(Gtk.ResponseType.OK)
@@ -1179,13 +1178,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             native_first_notice("当前没有可核验的电脑或专业任务停止目标。")
         elif len(choices)==1:do_native_stop(choices[0])
         else:
-            menu=Gtk.Menu()
+            menu=vis_menu()
             for choice in choices:
                 item=Gtk.MenuItem(label=choice.label)
                 item.connect("activate",lambda *_,c=choice:do_native_stop(c));menu.append(item)
             menu.show_all();menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
     def context_menu(_view,_menu,event,_hit,qa_menu=False):
-        menu=Gtk.Menu()
+        menu=vis_menu()
         # Local visual preferences: only this own native pet's explicit
         # right-click menu writes the private cosmetic file; all changes are
         # display-only and cannot mint a task or permission.
@@ -1195,15 +1194,16 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             if not quick.write(appearance_path,new):
                 native_first_notice("外观设置未能保存；当前偏好保留。");return
             quick_preferences.update(new)
+            refresh_material()
             show_local_view('window.XukongPet?.applyQuickAppearance?.('+json.dumps(quick_preferences,separators=(',',':'))+')')
         def group(parent,label,key,options):
-            head=Gtk.MenuItem(label=label);sub=Gtk.Menu()
+            head=Gtk.MenuItem(label=label);sub=vis_menu()
             for caption,value in options:
                 item=Gtk.MenuItem(label=("✓ " if quick_preferences[key]==value else "")+caption)
                 item.connect('activate',lambda *_args,k=key,v=value:choose(k,v));sub.append(item)
             head.set_submenu(sub);parent.append(head)
-        look=Gtk.MenuItem(label="外观设置");settings=Gtk.Menu()
-        colors=Gtk.MenuItem(label="配色");color_menu=Gtk.Menu()
+        look=Gtk.MenuItem(label="外观设置");settings=vis_menu()
+        colors=Gtk.MenuItem(label="配色");color_menu=vis_menu()
         group(color_menu,"浮球主体","orb",(("熔金视界","black"),("冰蓝脉冲","white"),("银蓝时痕","silver"),("永恒炼狱","inferno")))
         group(color_menu,"气泡 / 输入底色","panel",(("浅色","light"),("深色","dark")))
         colors.set_submenu(color_menu);settings.append(colors)
@@ -1214,6 +1214,15 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item.connect('activate',lambda *_:show_local_view('window.XukongPet?.openSettings?.()'))
             settings.append(item)
         look.set_submenu(settings);menu.append(look)
+        # Only unconfigured standby installs this local native callback.
+        # A user menu click closes the read-only pet before reopening setup.
+        startup_settings=getattr(server,"_native_startup_settings",None)
+        if callable(startup_settings):
+            item=Gtk.MenuItem(label="启动设置 · 配置 API 与权限")
+            def reopen_setup(*_):
+                if not local_page(view.get_uri(),server.origin):return
+                startup_settings();window.destroy()
+            item.connect("activate",reopen_setup);menu.append(item)
         if risk_qa is not None and qa_menu:
             title,enabled=risk_qa.menu_state(server,window,view)
             item=Gtk.MenuItem(label=title);item.set_sensitive(enabled)
@@ -1239,6 +1248,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                         d=Gtk.MessageDialog(transient_for=window,modal=True,
                             message_type=Gtk.MessageType.WARNING,buttons=Gtk.ButtonsType.CLOSE,
                             text="当前本机授权已阻断，持久撤销尚未确认。请再次撤销。")
+                        skin_dialog(Gtk,d)
                         try:d.run()
                         finally:d.destroy()
                 item.connect("activate",use_native_scope);menu.append(item)

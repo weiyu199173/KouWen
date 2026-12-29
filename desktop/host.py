@@ -60,6 +60,7 @@ ASSETS = {"/": ("index.html", "text/html"), "/pet.css": ("pet.css", "text/css"),
           "/visual-refresh.css": ("visual-refresh.css", "text/css"),
           "/pearl-components.css": ("pearl-components.css", "text/css"),
           "/window-glass.css": ("window-glass.css", "text/css"),
+          "/vis-interface.css": ("vis-interface.css", "text/css"),
           "/horizon.js": ("horizon.js", "text/javascript"),
           "/orb-motion-contract.mjs": ("orb-motion-contract.mjs", "text/javascript")}
 TIMELINE_ASSETS = {"/order-demo.js": ("order-demo.js", "text/javascript"),

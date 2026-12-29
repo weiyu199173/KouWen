@@ -2,6 +2,8 @@
 
 ## 接手与合入职责
 
+**全界面 VIS（2026-12-30）：** 当前原生向导、键盘、权限、菜单与 Web 桌宠表面均消费 [唯一界面 token](docs/echo/tokens.json) 和 [共享界面规范](docs/VIS-INTERFACE-SYSTEM-20261229.md)。仅 `desktop/qa/native_startup_guide.py` 是当前 GUI 引导，不恢复历史单页/旧渲染器或复制私有配色表。原 native_direct_entry 仅为可信执行接缝与开发诊断，不要求普通用户手填长指纹。
+
 先读最新 main 的 [START-HERE](START-HERE.md)、[恢复记录](docs/STAGE9-RECOVERY.md)及[实施计划](docs/UNIFIED-PLAN.md)。开工说明所在批次、真实调用者、现有证据和缺口。新候选必须指出将接入的正式入口和退出条件。优先复用已有提交。
 
 负责人已授权本次接手的主控会话维护 main，并可按后续安排审查其他贡献。该授权不随账号、仓库文件或分支名称转移。下方贡献者分支规则适用于普通 agent。合入前按以下步骤操作：

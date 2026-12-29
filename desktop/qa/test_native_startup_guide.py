@@ -1,0 +1,202 @@
+"""Software checks for GUI's trusted production handoff, not fake API/device proof."""
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby,wizard_theme,wizard_css,vis_brand_asset,vis_geometry,navigation_gates,RadioTiles)
+
+class GuideTests(unittest.TestCase):
+    def row(self):
+        return {"id":1,"label":"eDP-1","width_pt":1440,"height_pt":900,"scale":1.0,
+                "target_signature":"f"*64}
+    def test_display_metadata_strict(self):
+        actual=display_choices(json.dumps([self.row()]))
+        self.assertEqual((actual[0].id,actual[0].width,actual[0].signature),(1,1440,"f"*64))
+        for rows in ([],[self.row(),self.row()],[dict(self.row(),target_signature="bad")],
+                     [dict(self.row(),id=True)],[dict(self.row(),scale=0)],
+                     [dict(self.row(),label="bad\n")]):
+            with self.subTest(rows=rows),self.assertRaises(ValueError):
+                display_choices(json.dumps(rows))
+    def test_handoff_keeps_existing_gates_and_secret_only_in_child_env(self):
+        with TemporaryDirectory() as temp:
+            root=Path(temp);native=root/"native";(native/"venv/bin").mkdir(parents=True)
+            (native/"venv/bin/python").write_bytes(b"fake python bytes")
+            (native/"native-x11-verified.sha256").write_text("a"*64)
+            i=Installed(root,native,root/"trusted.AppImage")
+            d=display_choices(json.dumps([self.row()]))[0]
+            with self.assertRaises(ValueError):i.command(d,consent=False,timings=True)
+            key="sk-fixture-not-real"
+            with patch.dict(os.environ,{KEY_ENV:"old-key","DEEPSEEK_API_KEY":"other-key","DSH_KEY":"other-key"}):
+                env=i.child_env(key);unkeyed=i.child_env()
+            self.assertEqual(env[KEY_ENV],key)
+            self.assertNotIn(KEY_ENV,unkeyed)
+            self.assertNotIn("DEEPSEEK_API_KEY",env)
+            self.assertNotIn("DSH_KEY",env)
+            cmd=i.command(d,consent=True,timings=True)
+            for flag in ("--native-view-only","--native-disable-d","--local-aggregate-timings","--native-x11-preview",
+                         "--existing-official-app-normally-exited","--confirmed-native-continuous-preview"):
+                self.assertIn(flag,cmd)
+            self.assertIn(d.signature,cmd)
+            self.assertNotIn(key," ".join(cmd))
+            self.assertNotIn("--submit-once",cmd)
+    def test_invalid_api_key_is_refused(self):
+        for key in ("","x","sk-test\nsecret","sk-test secret",None,"超长密钥测试"):
+            self.assertFalse(valid_key(key))
+        self.assertTrue(valid_key("sk-test-placeholder"))
+    def test_preview_canonical_four_palettes_no_key_or_network(self):
+        h=preview_html()
+        for key,name in PALETTES:self.assertIn(name,h);self.assertIn(key,h)
+        self.assertIn("function render(w,h,p,out=",h)
+        self.assertIn("default-src 'none'",h)
+        self.assertNotIn(KEY_ENV,h)
+        self.assertNotIn("http://",h)
+        self.assertNotIn("https://",h)
+    def test_metrics_never_persist_arbitrary_text(self):
+        self.assertIsNone(metrics_record("some plaintext status sk-secret"))
+        self.assertIsNone(metrics_record('{"secret":"secret"}'))
+        row=metrics_record(json.dumps({"kouwenLocalTiming":1,"first":{"counts":{"admitted":1},
+            "unsafe":"private literal","clock":"host.monotonic"},"key":"secret"}))
+        self.assertEqual(row["first"]["counts"]["admitted"],1)
+        self.assertIsNone(row["first"]["unsafe"]);self.assertNotIn("key",row)
+        self.assertEqual(row["first"]["clock"],"host.monotonic")
+
+    def test_wizard_progress_and_manual_skip_never_grant_online_authority(self):
+        self.assertEqual(STEPS,("认识叩问","个性化","环境检测","安装与版本","连接认知","系统授权"))
+        self.assertTrue(step_allowed(0))
+        self.assertTrue(step_allowed(1))
+        self.assertFalse(step_allowed(2))
+        self.assertTrue(step_allowed(2,environment_ok=True))
+        self.assertFalse(step_allowed(3,environment_ok=True))
+        self.assertTrue(step_allowed(3,environment_ok=True,install_confirmed=True))
+        self.assertFalse(step_allowed(4,key=""))
+        self.assertTrue(step_allowed(4,key="sk-test-placeholder"))
+        # User may skip the separate install confirmation, but the final
+        # explicit current-environment scope, real env and key are mandatory.
+        for env,key,permission in ((False,"sk-test-placeholder",True),(True,"",True),(True,"sk-test-placeholder",False)):
+            self.assertFalse(step_allowed(5,environment_ok=env,key=key,permission=permission))
+        self.assertTrue(step_allowed(5,environment_ok=True,key="sk-test-placeholder",permission=True))
+    def test_official_feed_parses_version_and_staged_rollout_only(self):
+        self.assertEqual(parse_update_feed(b"version: 0.4.0-rc.2\nstagingPercentage: 10\n"),("0.4.0-rc.2",10))
+        self.assertEqual(parse_update_feed("version: '0.4.0-rc.1'\n"),("0.4.0-rc.1",100))
+        for raw in ("no version","version: 0.4.0-rc.1\nversion: 0.4.0-rc.2",
+                    "version: 0.4.0-rc.2\nstagingPercentage: 101","x"*32769):
+            with self.assertRaises(ValueError):parse_update_feed(raw)
+    def test_skip_all_uses_original_readonly_host_and_native_reopen(self):
+        from urllib.request import Request,urlopen
+        from urllib.error import HTTPError
+        with TemporaryDirectory() as d:
+            root=Path(d);(root/"profile").mkdir(mode=0o700)
+            i=Installed(root,root,root/"official.AppImage")
+            def owned_runner(server):
+                self.assertEqual(server._quick_appearance_path,i.cosmetics)
+                self.assertIn("离线待命",server.core.snapshot()["detail"])
+                with self.assertRaises(HTTPError) as e:
+                    urlopen(Request(server.origin+"/api/command",data=b'{"kind":"anything"}'),timeout=3)
+                self.assertEqual(e.exception.code,409)
+                server._native_startup_settings()
+            with patch("desktop.host._prepare_native",return_value=owned_runner):
+                self.assertTrue(offline_standby(i))
+
+    def test_wizard_all_eight_styles_share_palette_and_readable_contrast(self):
+        from desktop.assistant.quick_appearance import DEFAULT
+        self.assertEqual(DEFAULT["panel"],"light")
+        def luminance(color):
+            rgb=[int(color[i:i+2],16)/255 for i in (1,3,5)]
+            return sum(w*(v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4)
+                       for w,v in zip((.2126,.7152,.0722),rgb))
+        def contrast(a,b):
+            a,b=sorted((luminance(a),luminance(b)))
+            return (b+.05)/(a+.05)
+        accents=set()
+        for orb,_ in PALETTES:
+            for panel in ("light","dark"):
+                bg,surface,ink,muted,border,accent,button,button_ink=wizard_theme(orb,panel)
+                css=wizard_css(orb,panel).decode()
+                self.assertIn(bg,css);self.assertIn(accent,css);self.assertIn(button,css)
+                self.assertGreaterEqual(contrast(bg,ink),4.5)
+                self.assertGreaterEqual(contrast(bg,muted),4.5)
+                self.assertGreaterEqual(contrast(button,button_ink),4.5)
+                self.assertGreaterEqual(contrast(bg,accent),4.5)
+                self.assertGreater(luminance(bg),.85) if panel=="light" else self.assertLess(luminance(bg),.05)
+                accents.add(accent)
+        self.assertEqual(len(accents),8)
+        self.assertEqual(wizard_theme("unknown","bad"),wizard_theme("black","light"))
+
+    def test_actual_vis_identity_and_geometry_not_a_redrawn_logo(self):
+        import xml.etree.ElementTree as ET
+        self.assertEqual(vis_geometry(),(4,(8,14,24)))
+        a,b=vis_brand_asset("light"),vis_brand_asset("dark")
+        self.assertEqual((a.name,b.name),("ink.svg","ice.svg"))
+        ns={"svg":"http://www.w3.org/2000/svg"}
+        one,two=ET.parse(a).getroot(),ET.parse(b).getroot()
+        self.assertEqual(one.find("svg:path",ns).get("d"),two.find("svg:path",ns).get("d"))
+        self.assertTrue(a.is_file() and b.is_file())
+        preview=preview_html()
+        self.assertIn("THE EVENT HORIZON",preview)
+        self.assertIn('width="200" height="160"',preview)
+        self.assertIn("function render(w,h,p,out=",preview)
+        css=wizard_css("black","light").decode()
+        self.assertIn("border-radius:12px",css);self.assertIn("border-radius:24px",css)
+        self.assertIn("#kw-wizard-header",css)
+
+    def test_detection_is_not_skippable_even_in_design_review(self):
+        for preview in (True,False):
+            with self.subTest(preview=preview):
+                for g in (navigation_gates(2,design_preview=preview),
+                          navigation_gates(2,detected=True,environment_ok=True,detecting=True,design_preview=preview)):
+                    self.assertFalse(g["next"])
+                    self.assertFalse(g["skip"])
+                    self.assertFalse(g["skip_all"])
+                g=navigation_gates(2,detected=True,environment_ok=False,design_preview=preview)
+                self.assertFalse(g["next"]);self.assertFalse(g["skip"]);self.assertTrue(g["skip_all"])
+                g=navigation_gates(2,detected=True,environment_ok=True,design_preview=preview)
+                self.assertTrue(g["next"]);self.assertFalse(g["skip"]);self.assertTrue(g["back"])
+                g=navigation_gates(3,detected=True,environment_ok=True,install_confirmed=True,
+                                   checking_update=True,design_preview=preview)
+                self.assertEqual(g,{"next":False,"back":False,"skip":False,"skip_all":False})
+        self.assertTrue(navigation_gates(0)["skip_all"])
+        self.assertTrue(navigation_gates(1)["skip"])
+
+    def test_native_palette_tiles_are_independent_exclusive_groups(self):
+        try:
+            import gi
+            gi.require_version("Gtk","3.0")
+            from gi.repository import Gtk
+            result=Gtk.init_check(None)
+            if not (result[0] if isinstance(result,tuple) else result):self.skipTest("No actual GTK display")
+        except (ImportError,ValueError):self.skipTest("GTK unavailable")
+        one=RadioTiles(Gtk,PALETTES,"black",swatches={k:"swatch-"+k for k,_ in PALETTES})
+        two=RadioTiles(Gtk,(("light","浅色"),("dark","深色")),"light",
+                       swatches={"light":"tone-light","dark":"tone-dark"})
+        changes=[]
+        one.connect("changed",lambda group:changes.append(group.get_active_id()))
+        self.assertEqual(one.get_active_id(),"black")
+        for key,_ in PALETTES[1:]:
+            # Real Gtk radio-button activation; no synthetic duplicate state.
+            one.buttons[key].set_active(True)
+            self.assertEqual(one.get_active_id(),key)
+            self.assertEqual(sum(b.get_active() for b in one.buttons.values()),1)
+            self.assertTrue(one.buttons[key].get_style_context().has_class("choice-selected"))
+            self.assertEqual(two.get_active_id(),"light")
+        two.set_active_id("dark")
+        self.assertEqual(two.get_active_id(),"dark")
+        self.assertEqual(one.get_active_id(),"inferno")
+        self.assertEqual(changes,["white","silver","inferno"])
+        self.assertEqual(len(one.widget.get_children()),4)
+        self.assertEqual(len(two.widget.get_children()),2)
+
+    def test_wizard_label_matches_the_existing_verified_official_lock(self):
+        from desktop.qa.native_official_companion_text import APPIMAGE_VERSION, SIZE, SHA
+        from desktop.qa.native_startup_guide import PINNED_DSH_VERSION
+        self.assertEqual(PINNED_DSH_VERSION,APPIMAGE_VERSION)
+        self.assertEqual(len(SHA),128)
+        if SIZE==411320769:
+            self.assertEqual(APPIMAGE_VERSION,"0.4.0-alpha.1")
+        elif SIZE==411676750:
+            self.assertEqual(APPIMAGE_VERSION,"0.4.0-rc.1")
+        else:
+            self.fail("verified package lock changed; update version evidence")
+
+if __name__=="__main__":unittest.main()

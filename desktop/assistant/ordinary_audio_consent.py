@@ -352,6 +352,8 @@ def present_native_desktop_audio_approval(owner,link):
     if (type(owner) is not object or type(link) is not OfficialDesktopLink
             or link.is_loopback_fixture or link.voice_preview is not True):return None
     dialog=Gtk.Dialog(title="叩问 · 官 DSH 本次语音",flags=Gtk.DialogFlags.MODAL)
+    from desktop.native.vis_theme import skin_dialog
+    skin_dialog(Gtk,dialog)
     dialog.add_button("取消",Gtk.ResponseType.CANCEL)
     dialog.add_button("同意本次语音",Gtk.ResponseType.OK)
     text=("麦克风默认关闭；本人点开后自然说一句，1.5秒安静自动结句，无需手动发送。"
@@ -375,6 +377,8 @@ def _present(Gtk,owner,mint,*,profile="short"):
     if (type(owner) is not object or mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT
             or type(profile) is not str or profile not in _PROFILES):return None
     dialog=Gtk.Dialog(title="叩问 · 本次普通云语音长句测试" if profile=="long" else "叩问 · 本次普通云语音直开测试",flags=Gtk.DialogFlags.MODAL)
+    from desktop.native.vis_theme import skin_dialog
+    skin_dialog(Gtk,dialog)
     dialog.add_button("取消",Gtk.ResponseType.CANCEL)
     dialog.add_button("同意本次新声音范围",Gtk.ResponseType.OK)
     label=Gtk.Label(label=LONG_RISK_TEXT if profile=="long" else RISK_TEXT);label.set_line_wrap(True);label.set_max_width_chars(65);label.set_xalign(0)

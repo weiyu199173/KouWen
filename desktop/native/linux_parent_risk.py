@@ -180,6 +180,8 @@ class LinuxParentRiskPresentation:
         title="叩问 · 本次语音电脑操控风险确认"
         if self._qa_preview is not None:title="叩问 · 风险确认界面演练（不授权）"
         dialog=self._dialog=Gtk.Dialog(title=title,flags=Gtk.DialogFlags.MODAL)
+        from desktop.native.vis_theme import skin_dialog
+        skin_dialog(Gtk,dialog)
         self._dialog_alive=True
         dialog.set_transient_for(self._pet)
         dialog.set_destroy_with_parent(True)

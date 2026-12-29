@@ -14,7 +14,7 @@ _ASSETS = {
     **{_ORIGIN + b"/" + name.encode(): (name, b"text/javascript") for name in
        ("pet.js", "task-review.js", "bridge.js", "horizon.js", "orb-motion-contract.mjs", "task-briefing.js")},
     **{_ORIGIN + b"/" + name.encode(): (name, b"text/css") for name in
-       ("pet.css", "visual-refresh.css", "pearl-components.css", "window-glass.css", "pet-interaction.css")},
+       ("pet.css", "visual-refresh.css", "pearl-components.css", "window-glass.css", "pet-interaction.css", "vis-interface.css")},
 }
 _IDS = frozenset(("QA-ATLAS-01", "QA-ATLAS-02", "QA-SEEDS-01", "QA-SEEDS-02"))
 _MAX_SAFE = (1 << 53) - 1

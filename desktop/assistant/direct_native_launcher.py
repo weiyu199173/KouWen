@@ -28,15 +28,16 @@ class InstalledDirectSelection:
     native_sha256:str
     runtime_home:Path
     port:int
-    workspace_id:str
-    workspace_path:str
-    agent_preset:str
+    workspace_id:str|None
+    workspace_path:str|None
+    agent_preset:str|None
     screen:str="selected-display"
     input:str="selected-display"
     display:int|None=None
     tokens:int=600
     target_signature:str|None=None
     target_label:str|None=None
+    dsh_enabled:bool=True
     def __post_init__(self):
         # Explicit installed paths/digests and user-selected official workspace.
         # No search for a running brain, key, private DSH files or workspace.
@@ -44,10 +45,12 @@ class InstalledDirectSelection:
                 or self.runtime_home.is_symlink() or self.runtime_home.resolve()!=self.runtime_home
                 or not self.runtime_home.is_dir() or self.runtime_home.stat().st_uid!=os.getuid()
                 or stat.S_IMODE(self.runtime_home.stat().st_mode)&0o077 or type(self.port) is not int or not 1<=self.port<=65535
+                or type(self.dsh_enabled) is not bool
                 or type(self.tokens) is not int or not 1<=self.tokens<=16384
-                or not all(type(x) is str and x and len(x.encode())<=512 for x in (self.workspace_id,self.agent_preset))
-                or not isinstance(self.workspace_path,str) or not self.workspace_path.startswith("/")
-                or len(self.workspace_path.encode())>4096
+                or not ((not self.dsh_enabled and (self.workspace_id,self.workspace_path,self.agent_preset)==(None,None,None))
+                    or (all(type(x) is str and x and len(x.encode())<=512 for x in (self.workspace_id,self.agent_preset))
+                        and isinstance(self.workspace_path,str) and self.workspace_path.startswith("/")
+                        and len(self.workspace_path.encode())<=4096))
                 or self.screen not in ("none","selected-display") or self.input not in ("none","selected-display")
                 or self.screen=="none" and (self.input!="none" or self.display is not None)
                 or self.display is not None and (type(self.display) is not int or not 0<self.display<2**32)
@@ -147,6 +150,7 @@ class DirectNativeLauncher:
         return OfficialDshConfiguration(d["workspaceId"],d["workspacePath"],d["agentPreset"],d["provider"],d["model"],
             d["reasoningEffort"],d["configuration"],d["endpoint"])
     async def _metadata_loop(self):
+        if not self.config.dsh_enabled:return
         while self._base_current():
             try:
                 m=await asyncio.to_thread(self._read_metadata)
@@ -158,6 +162,7 @@ class DirectNativeLauncher:
             except Exception:pass # absence/expiry is not a grant
             await asyncio.sleep(15. if self._meta is not None else 2.)
     def describe_d(self):
+        if not self.config.dsh_enabled:return None
         with self.lock:
             return self._meta if self._base_current() and time.monotonic()-self._meta_at<self.METADATA_TTL else None
     def selected(self):
@@ -166,10 +171,10 @@ class DirectNativeLauncher:
         # Scope preserves the last *actual positively verified* recipient;
         # describe_d() separately expires authorization for D submissions.
         with self.lock:selected=self._meta
-        if asr is None or selected is None:return None
+        if asr is None or self.config.dsh_enabled and selected is None:return None
         r=DirectFirstReceiver()
         scope=InteractionScope(asr,InteractionReceiver(r.provider,r.endpoint,r.configuration),self.config.screen,
-            self.config.input,dsh_receiver=InteractionReceiver(selected.provider,selected.endpoint,selected.configuration),
+            self.config.input,dsh_receiver=InteractionReceiver(selected.provider,selected.endpoint,selected.configuration) if self.config.dsh_enabled else None,
             target_signature=self.config.target_signature,target_label=self.config.target_label)
         startup=getattr(self.host,"_native_startup_metrics",None)
         if startup is not None:startup.paired_observed("scope")
@@ -316,8 +321,10 @@ class DirectNativeLauncher:
                 capability_current=lambda c:self._current_capability(s,c),os_permission=self.os_permission,
                 authorize_owner=lambda *args:self._authorize(s,*args),claimed_c_current=lambda *args:self._claimed(s,*args),
                 retire_input=lambda selection,reason:None,stop_c=lambda *args:self._stop_c(s,*args),
-                close_owner=lambda:self._release(s),dsh_describe=self.describe_d,dsh_dispatch=self.access.dispatch,
-                dsh_owner_access=self.access)
+                close_owner=lambda:self._release(s),
+                dsh_describe=self.describe_d if self.config.dsh_enabled else None,
+                dsh_dispatch=self.access.dispatch if self.config.dsh_enabled else None,
+                dsh_owner_access=self.access if self.config.dsh_enabled else None)
             s.application=app
             if not self.host.attach_prepared_native_first_application(self.owner,a,app):return False
             s.poller=asyncio.create_task(self._poll(s));s.monitor=asyncio.create_task(self._monitor(s))

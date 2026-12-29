@@ -6,6 +6,8 @@
 
 **2026-12-29 最终视觉权威：** [VIS](VIS.md) 与 [旧视觉清退记录](VIS-CANONICAL-CLEANUP-20261229.md)。Horizon 唯一光场、四款最终配色及深浅实色界面；重复的开发快照、旧 renderer/贴图与专属旧实验仅存固定 Git 历史，禁止再引用为现行设计。
 
+**2026-12-30 全界面唯一正式来源：** [VIS](VIS.md)、[统一材质](VIS-INTERFACE-SYSTEM-20261229.md)、[唯一启动向导](NATIVE-STARTUP-GUIDE-20261229.md)。当前代码仅保留六步向导 `desktop/qa/native_startup_guide.py`、共享 `desktop/native/vis_theme.py`、唯一 `docs/echo/tokens.json`、生成的 Web CSS；旧单页和过渡视觉只留固定 Git 提交，禁止复制或恢复。
+
 ## 1. 分清四类文件
 
 | 类别 | 最常用文件 | 使用方法 |
