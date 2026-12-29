@@ -47,7 +47,12 @@ def project_native_mic(consent,controller):
         generation=consent._generation
         serial=consent._serial;busy=consent._busy is not None
         closed=consent._closed;unknown=consent._durable_unknown
-        live_activation=a is not None and a.local_current() and not closed
+        pending_activation=a is not None and a.local_current() and not closed
+        keyboard_preparing=pending_activation and getattr(a,"text_only",False) is True
+        # Keyboard-only owner preparation is not a request to record.
+        # In particular it must never advertise a 'mute' action: the
+        # existing hidden/missing mic-slot timer would revoke that owner.
+        live_activation=pending_activation and not keyboard_preparing
     source=None;rev=1
     if controller is not None:
         with controller._control:
@@ -82,6 +87,10 @@ def project_native_mic(consent,controller):
         if reason=="temporary_mute" and not closed and not unknown and not live_activation and not busy:
             return MicView(revision,generation,"muted",False,"enable","麦克风已关闭。")
     if unknown:return MicView(revision,generation,"release_unknown",False,None,"持久撤权状态未确认，不能开启麦克风。")
+    if keyboard_preparing:
+        # An independent click can enable the mic after shared native
+        # owner preparation settles; no duplicate preparation now.
+        return MicView(revision,generation,"off",False,None,"正在准备键盘指令，麦克风保持关闭。")
     if live_activation:return MicView(revision,generation,"starting",False,"mute","正在开启麦克风。")
     if busy:return MicView(revision,generation,"reviewing",False,None,"正在核对本次授权。")
     return MicView(revision,generation,"off",False,None if closed else "enable","麦克风已关闭。")

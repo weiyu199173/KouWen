@@ -129,6 +129,9 @@ class StandaloneIntegration(unittest.TestCase):
                 fault=self.launch_faults.pop(0)
                 if callable(fault):fault()
                 else:raise fault
+            # The real OwnerGeneration rechecks this after brain/child
+            # startup too; a delayed synthetic launch must not bypass it.
+            if not kw["direct_activation_current"]():raise OwnerLaunchStageError("activationBeforeNative")
             self.assertEqual(kw["provider_env"],{KEY_SLOT:"synthetic-not-a-real-key"})
             self.assertEqual(kw["mode"],"guide")
             self.assertFalse(kw["drive_selected"])
@@ -166,6 +169,127 @@ class StandaloneIntegration(unittest.TestCase):
         self.assertFalse(a["submit_text"](ticket,"forbidden replay",outcome.append))
         self.eventually(lambda:outcome)
         self.assertEqual(outcome,[True])
+
+    def missing_mic_slot(self):
+        # Use the actual native timer callback, not a replacement mute
+        # predicate. The missing-slot branch does not need a Gtk widget.
+        from desktop.native.native_mic_control import NativeMicButton
+        m=object.__new__(NativeMicButton)
+        m.slot=None;m.invalid_since=time.monotonic();m.muted_missing=False
+        m.state=self.h.native_interaction_mic_view
+        m.local_page=lambda:True;m.actions=self.h.native_interaction_actions()
+        return m
+
+    def test_cold_keyboard_survives_actual_hidden_mic_slot_timer(self):
+        import threading
+        self.guide_review();entered=threading.Event();release=threading.Event()
+        def stall():
+            entered.set();self.assertTrue(release.wait(4.))
+        self.launch_faults=[stall]
+        a=self.h.native_first_user_actions();ticket=a["begin_text"]()
+        self.assertIsNotNone(ticket);out=[]
+        life=NativeEditorLifecycle(submit=lambda value:a["submit_text"](ticket,value,out.append),
+                                  cancel=lambda:a["cancel_text"](ticket),current=lambda:True)
+        self.assertTrue(life.finish(True,"cold keyboard, hidden mic"))
+        self.assertFalse(life.finish(False,""))
+        try:
+            self.assertTrue(entered.wait(2.))
+            m=self.missing_mic_slot()
+            time.sleep(.82) # exactly the real elapsed >.75s slot-loss threshold
+            self.assertTrue(m.refresh())
+            self.assertFalse(m.muted_missing)
+            v=m.state()
+            self.assertFalse(v.active);self.assertEqual(v.stage,"off")
+            self.assertIsNone(v.action)
+            self.assertTrue(self.consent._active.local_current())
+            self.assertIsNone(self.h._listening_fixture)
+        finally:release.set()
+        self.eventually(lambda:out)
+        self.assertEqual(out,[True])
+        self.eventually(lambda:self.answered("cold keyboard, hidden mic"))
+        self.assertEqual(len(self.processes),1)
+        self.assertEqual(len(self.processes[0].writer.model_requests),1)
+        self.assertEqual(self.counts()["ownerActivationLocalMute"],0)
+        self.assertEqual(self.counts()["ownerLaunchActivationBeforeNative"],0)
+        self.start.assert_not_called();self.capture.assert_not_called()
+
+    def test_text_only_promotion_cannot_mint_asr_even_before_final_mute(self):
+        from desktop.assistant.ordinary_audio_consent import activated_listening_direct
+        self.guide_review();seen=[];original=self.consent.mute
+        def checked_mute(owner):
+            a=self.consent._active
+            if a is not None and a.text_only and not a.preparing and a.local_current():
+                self.assertTrue(a.authority_current()) # original owner grant, not mic intent
+                with self.assertRaises(ValueError):activated_listening_direct(owner,a)
+                seen.append(True)
+            return original(owner)
+        with patch.object(self.consent,"mute",side_effect=checked_mute):
+            self.editor_send("keyboard cannot mint listening approval",True)
+            self.eventually(lambda:self.answered("keyboard cannot mint listening approval"))
+        self.assertEqual(seen,[True])
+        self.assertIsNone(self.h._listening_fixture)
+        self.start.assert_not_called();self.capture.assert_not_called()
+
+    def test_explicit_native_mute_during_keyboard_prepare_is_still_a_veto(self):
+        import threading
+        self.guide_review();entered=threading.Event();release=threading.Event()
+        def stall():
+            entered.set();self.assertTrue(release.wait(4.))
+        self.launch_faults=[stall]
+        a=self.h.native_first_user_actions();ticket=a["begin_text"]()
+        self.assertIsNotNone(ticket);out=[]
+        self.assertTrue(a["submit_text"](ticket,"explicitly stopped keyboard",out.append))
+        try:
+            self.assertTrue(entered.wait(2.))
+            self.assertTrue(self.consent._active.text_only)
+            # A genuine private mute/revoke/lifecycle request still wins;
+            # only the erroneous projected watchdog action was removed.
+            self.assertTrue(self.h.native_interaction_actions()["mute"]())
+            self.assertFalse(self.consent._active.local_current())
+        finally:release.set()
+        self.eventually(lambda:out);self.assertEqual(out,[False])
+        self.assertEqual(self.processes,[])
+        self.assertEqual(self.counts()["ownerActivationLocalMute"],1)
+        self.assertEqual(self.counts()["ownerLaunchSafeRetry"],0)
+
+    def test_actual_voice_preparation_keeps_missing_slot_safety_mute(self):
+        import threading
+        self.guide_review();entered=threading.Event();release=threading.Event();out=[]
+        def stall():
+            entered.set();self.assertTrue(release.wait(4.))
+        self.launch_faults=[stall]
+        thread=threading.Thread(target=lambda:out.append(self.consent.enable(self.owner)));thread.start()
+        try:
+            self.assertTrue(entered.wait(2.))
+            m=self.missing_mic_slot()
+            self.assertEqual(m.state().action,"mute")
+            time.sleep(.82)
+            self.assertTrue(m.refresh())
+            self.assertTrue(m.muted_missing)
+            self.assertFalse(self.consent._active.local_current())
+        finally:release.set();thread.join(4.)
+        self.assertEqual(out,[False]);self.assertEqual(self.processes,[])
+        self.assertEqual(self.counts()["ownerActivationLocalMute"],1)
+        self.assertEqual(self.counts()["ownerLaunchActivationBeforeNative"],1)
+        self.start.assert_not_called();self.capture.assert_not_called()
+
+    def test_actual_voice_source_missing_slot_mutes_but_not_existing_brain(self):
+        self.guide_review();self.assertTrue(self.consent.enable(self.owner))
+        app=self.h._native_first_application
+        source=self.h._listening_fixture._source
+        self.assertEqual(self.start.call_count,1)
+        m=self.missing_mic_slot()
+        self.assertEqual(m.state().action,"mute")
+        time.sleep(.82)
+        self.assertTrue(m.refresh())
+        self.assertTrue(m.muted_missing)
+        self.assertTrue(source.release_known and source.join(0))
+        self.assertFalse(self.processes[0].stopped)
+        self.assertIs(self.h._native_first_application,app)
+        self.editor_send("keyboard after real slot mute",True)
+        self.eventually(lambda:self.answered("keyboard after real slot mute"))
+        self.assertEqual(len(self.processes[0].writer.model_requests),1)
+        self.capture.assert_not_called()
 
     def guide_review(self):
         from desktop.qa.native_startup_guide import Display,_NativeGuideReview

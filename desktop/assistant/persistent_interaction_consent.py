@@ -364,7 +364,12 @@ class InteractionActivation:
     retire_requested:bool=False
     preparing:bool=False
     startup_trace:object=field(default=None,repr=False)
+    # A cold keyboard gesture prepares the same native owner, but does
+    # not request a microphone generation. Native mic state must not
+    # infer capture intent solely from a preparing/live activation.
+    text_only:bool=False
     def __post_init__(self):
+        if type(self.text_only) is not bool:raise ValueError("exact activation purpose required")
         # Constructed only after the exact durable scope checks in enable.
         # The optional numeric trace never owns the activation or authorizes it.
         m=getattr(self.controller,"_native_startup_metrics",None)
@@ -601,7 +606,8 @@ class NativeInteractionConsent:
             with self._lock:
                 if self._busy is not busy or self._serial!=serial or self._closed or self._durable_unknown:return False
                 self._generation+=1
-                a=InteractionActivation(self,scope,row.revision,self._generation,preparing=self._prepare is not None);self._active=a
+                a=InteractionActivation(self,scope,row.revision,self._generation,
+                    preparing=self._prepare is not None,text_only=text_only);self._active=a
             if self._prepare is not None:
                 if not a.starting_current() or not self._yes(self._prepare,a):return False
                 if (not a.starting_current() or not self._yes(self._ready,scope)

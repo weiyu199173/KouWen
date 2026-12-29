@@ -133,3 +133,5 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 - 本轮真实 6 次语音接纳、6 次实际首模型 HTTP/完整 SSE/严格 owner 终稿；4 次 Host 确认且发布 A，2 次 Host unknown（nonterminal=0，取消=0），用户观察后两次临时屏幕感知答复退回，而浏览器中成功保留。不能断定是 Codex 界面造成模型拒绝；需定位 owner 严格终稿传到 Host 接纳的边界。无 DSH、C 或真实电脑输入。真实 4 个已发布答复末有声至 A P50 4.274s、P95 5.331s；最近开麦封口 772ms、ASR 1.483s（单样本）。当前 UI 诊断 host/projected/admitted A=4/4/4、painted=3，打开历史时有视觉布局限制，但 2 次 unknown 不是 UI 关闭造成。
 - 冷键盘仍然 0 接纳；本次精细匿名指标首次确证 ownerLaunchActivationBeforeNative=1、ownerActivationVetoed=1、ownerActivationLocalMute=1，SQLite busy/mismatch、OS/配置/brain/native 错误均为 0。原独立键盘验收是真实有效；合并语音后的启动生命周期存在回归。将按实际调用链复现，不扩大权限、不自动开麦、不加盲重试。
 - 统一历史和短期通知的真人体验已有正向证据，但键盘＋语音整体仍未验收；本分支待修，main 不更新至该阶段通过。
+
+冷键盘根因红转绿：原 `NativeInteractionConsent.enable(text_only=True)` 没将键盘准备和真实麦克风准备区分；`project_native_mic` 错把冷键盘投影为正在启麦，键盘打开/浮球布局使原生麦克风槽消失超过 .75s 后，既有真实录音保护调用 mute，把未创建 native 的键盘 owner 准备撤销。原 Host + 原 NativeMicButton.refresh + 实际 .82s 计时软件复现失败，增加严格 transient text_only 目的标记，键盘准备显示 off，不触发麦克风失槽静音；明确禁止用 text_only mint ASR。修后冷键盘 v2 A 回执一次 owner/一次合成模型、零录音，真实开麦启动失槽仍撤销，已开启实际软件 source 失槽仍释放且原 brain 保留，3/3 针对性测试通过。权限、撤销和真实 mute 不降级，不增加重试。

@@ -90,6 +90,21 @@ class NativeMicGestureTest(unittest.TestCase):
 
 
 class NativeMicProjection(unittest.TestCase):
+    def test_live_keyboard_owner_is_not_a_microphone_start_request(self):
+        a=SimpleNamespace(local_current=lambda:True,text_only=True)
+        c=SimpleNamespace(_lock=threading.RLock(),_active=a,_serial=1,_generation=1,
+                          _busy=object(),_closed=False,_durable_unknown=False)
+        keyboard=project_native_mic(c,None)
+        self.assertFalse(keyboard.active);self.assertEqual(keyboard.stage,"off")
+        self.assertIsNone(keyboard.action);self.assertEqual(keyboard.glyph,"off")
+        self.assertEqual(keyboard.voice()["stage"],"off")
+        # Only a true voice-purpose request exposes the actual Stop/mute
+        # action consumed by the old missing-slot safety timer.
+        a.text_only=False
+        voice=project_native_mic(c,None)
+        self.assertFalse(voice.active);self.assertEqual(voice.stage,"starting")
+        self.assertEqual(voice.action,"mute")
+
     def test_persisted_scope_is_not_a_live_mic_and_unknown_release_never_enables(self):
         activation=SimpleNamespace(local_current=lambda:not stopped.is_set())
         stopped=threading.Event()

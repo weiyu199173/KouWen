@@ -430,7 +430,7 @@ class ListeningFixtureApproval:
         real=mint is _LISTENING_NATIVE_ACTIVATION or direct
         if mint is _LISTENING_ACTIVATED_FIXTURE or real:
             if (seconds is not None or type(activation) is not InteractionActivation
-                    or activation.controller._owner is not owner
+                    or activation.text_only or activation.controller._owner is not owner
                     or not activation.authority_current()):raise ValueError("exact native activation required")
             if direct:
                 from .direct_listening_asr import direct_recipient
