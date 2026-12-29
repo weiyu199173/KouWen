@@ -273,7 +273,7 @@ root.KWLight={Rig,clips,render,selectNativeMotion,applyNativeMotion};
  const reduce=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia('(forced-colors: active)');
  const graph=document.getElementById('appearance-motion-curve')?.querySelector('polyline'),history=[];
  const modes={standby:'idle',listening:'listen',waiting:'think',thinking:'think',acting:'act',stopping:'stop',stopped:'idle',approving:'approve',verifying:'verify',clarifying:'unsure',failed:'fail',uncertain:'hold',complete:'idle'};
- let timer=0,raf=0,prev=0,frame,last='',hover=false,extra='arrive',completionSeen=null,pulse=false,voiceSeen=null,idleSince=0,nextAccent=0;
+ let timer=0,raf=0,prev=0,ambient=0,frame,last='',hover=false,extra='arrive',completionSeen=null,pulse=false,voiceSeen=null,idleSince=0,nextAccent=0;
  function visualState(){
    const d=body.dataset,m=d.orbMotion||'uncertain',n=Number(d.orbMotionCompletion);
    if(Number.isSafeInteger(n)&&n>=0){
@@ -288,9 +288,15 @@ root.KWLight={Rig,clips,render,selectNativeMotion,applyNativeMotion};
    return Object.hasOwn(modes,m)?modes[m]:'hold';
  }
  function clear(){clearTimeout(timer);cancelAnimationFrame(raf);timer=raf=0;}
- function request(){clear();if(!document.hidden)raf=requestAnimationFrame(draw);}
+ function request(){
+   if(document.hidden){clear();prev=0;return;}
+   clearTimeout(timer);timer=0;
+   // Multiple state/appearance notifications in the same frame must not
+   // repeatedly cancel the already scheduled draw.
+   if(!raf)raf=requestAnimationFrame(draw);
+ }
  function draw(now){
-   if(document.hidden)return;
+   raf=0;if(document.hidden)return;
    if(contrast.matches||body.dataset.positioned==='true'){canvas.hidden=true;delete orb.dataset.referencePose;prev=0;return;}
    const src=visualState(),still=reduce.matches||body.dataset.appearanceReduce==='true';
    const native=selectNativeMotion(body.dataset.orbNativeMotion,body.dataset.orbNativeActive==='true',body.dataset.orbMotion||'uncertain');
@@ -319,12 +325,16 @@ root.KWLight={Rig,clips,render,selectNativeMotion,applyNativeMotion};
    const scalar=(name,lo,hi)=>{const n=Number(body.dataset[name]??100);return Number.isFinite(n)?Math.max(lo,Math.min(hi,n))/100:1};
    rig.input.flow=scalar('appearanceFlow',0,350);rig.input.range=scalar('appearanceRange',0,180);
    const pose=rig.step(dt*scalar('appearanceRate',50,150),still),w=orb.clientWidth>140?240:orb.clientWidth>72?160:110;
+   // 'hold' is no proof of task activity. Keep the lens softly alive
+   // without changing the clip, emitting a completion or spinning up a
+   // second renderer. An explicit Stop/rest/reduced-motion stays still.
+   if(src==='hold'&&!still){ambient+=dt*scalar('appearanceRate',50,150);pose.inc+=.045*Math.sin(ambient*1.25)*rig.input.range;pose.time+=ambient*.36*rig.input.flow;}
    if(!frame||frame.width!==w){canvas.width=w;canvas.height=Math.round(w*.8);frame=ctx.createImageData(canvas.width,canvas.height);}
    render(w,frame.height,pose,frame.data,['white','silver','inferno'].includes(body.dataset.kwOrbPalette)?body.dataset.kwOrbPalette:'black');ctx.putImageData(frame,0,0);
    if(graph&&graph.getClientRects().length){history.push((39-Math.min(1,Math.abs(Math.sin(pose.inc)))*34).toFixed(1));if(history.length>31)history.shift();graph.setAttribute('points',history.map((y,i)=>(190-(history.length-i-1)*6)+','+y).join(' '));}
    canvas.hidden=false;orb.dataset.referencePose=rig.key;orb.dataset.visualPose=rig.key;
-   if(still||(['rest','hold','stop'].includes(src)&&rig.age>.8))return;
-   timer=setTimeout(request,Math.max(0,1000/(rig.key==='idle'&&rig.age>1.5?14:24)-(performance.now()-now)-8));
+   if(still||(['rest','stop'].includes(src)&&rig.age>.8))return;
+   timer=setTimeout(request,Math.max(0,1000/(src==='hold'?8:rig.key==='idle'&&rig.age>1.5?14:24)-(performance.now()-now)-8));
  }
  orb.addEventListener('pointerenter',()=>{hover=true;request()});orb.addEventListener('pointerleave',()=>{hover=false;request()});
  orb.addEventListener('pointermove',e=>{const r=orb.getBoundingClientRect();rig.input.x=2*(e.clientX-r.left)/Math.max(1,r.width)-1;rig.input.y=2*(e.clientY-r.top)/Math.max(1,r.height)-1;rig.input.dx=e.movementX*.041||0;rig.input.dy=e.movementY*.041||0;});

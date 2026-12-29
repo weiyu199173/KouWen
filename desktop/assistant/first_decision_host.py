@@ -508,7 +508,8 @@ class HostFirstIngress:
             if (t is None or t is not self._active_turn or r["v"]!=t.header["v"]
                     or r.get("target_set_hash")!=t.header.get("target_set_hash")
                     or r["header_hash"]!=digest(t.header) or
-                    t.reserved is not None and r.get("nonce")!=t.reserved["nonce"]):
+                    t.reserved is not None and r.get("nonce")!=t.reserved["nonce"] and not (
+                        t.request_sent and t.target_tx is not None and r["op"]=="reserved")):
                 return True
         try:self.loop.call_soon_threadsafe(self._deliver,t,r)
         except RuntimeError:t.veto.set()
@@ -688,6 +689,22 @@ class HostFirstIngress:
             hint=None;provisional=[];answer_bytes=0
             while True:
                 r=await self._next(t)
+                # Transport delivery may have queued an old nonce before the
+                # Host acknowledged the replacement. Never project stale deltas.
+                if r["op"]!="reserved" and r.get("nonce")!=a["nonce"]:continue
+                if r["op"]=="reserved" and t.target_tx is not None and hint is None and not provisional:
+                    # This authenticated owner can re-reserve only after a local
+                    # pre-stream frame miss. Never replay a POST or fresh user
+                    # admission. The target transaction enforces exactly once.
+                    request=t.target_tx.renew_unsent_frame(r)
+                    a=t.reserved=r
+                    await self._send(t,request)
+                    submitted=await self._next(t)
+                    if submitted.get("nonce")!=a["nonce"]:raise RuntimeError("stale renewed local receipt")
+                    if submitted["op"]=="receipt" and submitted.get("status")=="not_admitted" and submitted.get("model_terminal") is False:
+                        self._mark(t,"rejected");self._status(t,"not_admitted");final=True;return
+                    if submitted["op"]!="submitted":raise RuntimeError("renewed local submit unconfirmed")
+                    continue
                 if r["op"]=="provisional":
                     if "route" in r:
                         if hint is not None:raise RuntimeError("repeated route")
@@ -927,7 +944,7 @@ class HostFirstProjection:
         item=self._items.get(b.request_id)
         if item is None:
             item={"taskId":b.task_id,"revision":b.revision,"requestId":b.request_id,
-                  "status":"waiting","text":""}
+                  "status":"waiting","text":"","inputText":ticket.input.text}
             self._items[b.request_id]=item
             while len(self._items)>3:self._items.popitem(last=False)
         return item

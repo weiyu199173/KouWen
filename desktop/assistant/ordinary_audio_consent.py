@@ -434,7 +434,7 @@ class ListeningFixtureApproval:
                 from .official_desktop_link import OfficialDesktopLink
                 from .official_desktop_speech import OfficialListeningAsrAccess
                 if (type(native_link) is not OfficialDesktopLink or native_link.is_loopback_fixture
-                        or not native_link.listening_native or native_link.voice_preview
+                        or not native_link.listening_native or native_link.voice_preview or activation.scope.audio_receiver is None
                         or OfficialListeningAsrAccess.native_recipient(native_link)!=activation.scope.audio_receiver):
                     raise ValueError("exact real listening pairing and recipient required")
             elif native_link is not None:raise ValueError("fixture cannot use native listening pairing")

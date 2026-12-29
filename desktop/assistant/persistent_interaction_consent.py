@@ -15,6 +15,7 @@ from . import delegation
 _SCHEMA=1
 _SPLIT_SCHEMA=2
 _TARGET_SCHEMA=3
+_KEYBOARD_SCHEMA=4
 _NATIVE_REVIEW_MINT=object()
 _PURPOSE="ordinary-continuous-interaction"
 _MATCH=re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
@@ -46,7 +47,7 @@ class InteractionReceiver:
 
 @dataclass(frozen=True,slots=True)
 class InteractionScope:
-    audio_receiver:InteractionReceiver
+    audio_receiver:InteractionReceiver|None
     model_receiver:InteractionReceiver
     screen:str="none"
     input:str="none"
@@ -57,7 +58,9 @@ class InteractionScope:
     target_signature:str|None=None
     target_label:str|None=field(default=None,compare=False,repr=False)
     def __post_init__(self):
-        if (type(self.audio_receiver) is not InteractionReceiver or type(self.model_receiver) is not InteractionReceiver
+        if (self.audio_receiver is not None and type(self.audio_receiver) is not InteractionReceiver
+                or self.audio_receiver is None and (self.input!="none" or self.dsh_receiver is not None)
+                or type(self.model_receiver) is not InteractionReceiver
                 or self.dsh_receiver is not None and type(self.dsh_receiver) is not InteractionReceiver
                 or type(self.screen) is not str or self.screen not in _RANGES
                 or type(self.input) is not str or self.input not in _RANGES
@@ -70,7 +73,7 @@ class InteractionScope:
             raise ValueError("exact independently constrained interaction scope required")
     def canonical(self):
         value=dict(schema=_SCHEMA,purpose=_PURPOSE,microphone="complete-final-only",
-            audio_receiver=self.audio_receiver.value(),model_receiver=self.model_receiver.value(),
+            audio_receiver=None if self.audio_receiver is None else self.audio_receiver.value(),model_receiver=self.model_receiver.value(),
             screen=self.screen,input=self.input)
         if self.dsh_receiver is not None:
             # Preserve the exact old scope for legacy unchanged grants.
@@ -83,6 +86,7 @@ class InteractionScope:
             # requested numeric ID or transient local user-visible label.
             # Old schema 1/2 remains byte-for-byte unchanged without it.
             value.update(schema=_TARGET_SCHEMA,target_signature=self.target_signature)
+        if self.audio_receiver is None:value.update(schema=_KEYBOARD_SCHEMA,microphone="none")
         body=json.dumps(value,ensure_ascii=True,sort_keys=True,separators=(",",":"))
         if len(body)>2048:raise ValueError("oversize interaction scope")
         return body
@@ -93,18 +97,20 @@ class InteractionScope:
         common={"schema","purpose","microphone","audio_receiver","model_receiver","screen","input"}
         if type(v) is not dict or type(v.get("schema")) is not int:raise ValueError("scope policy changed")
         schema=v["schema"]
-        if schema not in (_SCHEMA,_SPLIT_SCHEMA,_TARGET_SCHEMA):raise ValueError("scope policy changed")
+        if schema not in (_SCHEMA,_SPLIT_SCHEMA,_TARGET_SCHEMA,_KEYBOARD_SCHEMA):raise ValueError("scope policy changed")
         split=schema==_SPLIT_SCHEMA or schema==_TARGET_SCHEMA and "dsh_receiver" in v
-        targeted=schema==_TARGET_SCHEMA
+        keyboard=schema==_KEYBOARD_SCHEMA
+        targeted=schema==_TARGET_SCHEMA or keyboard and "target_signature" in v
         expected=common|({"dsh_receiver","dsh_media"} if split else set())|({"target_signature"} if targeted else set())
-        if (set(v)!=expected or v["purpose"]!=_PURPOSE or v["microphone"]!="complete-final-only"
+        if (set(v)!=expected or v["purpose"]!=_PURPOSE or v["microphone"]!=("none" if keyboard else "complete-final-only")
+                or keyboard and v["audio_receiver"] is not None
                 or split and v["dsh_media"]!="approved-goal-text-only"
                 or targeted and (type(v["target_signature"]) is not str or not _HASH.fullmatch(v["target_signature"]))):
             raise ValueError("scope policy changed")
         def receiver(x):
             if type(x) is not dict or set(x)!={"provider","endpoint","configuration"}:raise ValueError("invalid saved recipient")
             return InteractionReceiver(x["provider"],x["endpoint"],x["configuration"])
-        scope=cls(receiver(v["audio_receiver"]),receiver(v["model_receiver"]),v["screen"],v["input"],
+        scope=cls(None if keyboard else receiver(v["audio_receiver"]),receiver(v["model_receiver"]),v["screen"],v["input"],
                   receiver(v["dsh_receiver"]) if split else None,
                   target_signature=v["target_signature"] if targeted else None)
         if scope.canonical()!=text:raise ValueError("noncanonical saved scope")
@@ -323,6 +329,10 @@ def native_interaction_review_text(scope):
                      "（本机目标指纹 "+scope.target_signature[:12]+"…）"+
                      "\n如果切换显示器或实际目标标识改变，需要重新确认所列范围。"
                      if scope.target_signature is not None else "")
+    if scope.audio_receiver is None:
+        return ("本轮仅授权键盘主动发送的文字、必要上下文及获准的最新压缩画面；不启用麦克风、ASR、电脑输入或 DSH 委托。"+
+                "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
+                "\n屏幕范围："+ranges[scope.screen]+selected_target+"\n系统许可、选取目标、停止和撤权仍有效；服务可能计费。")
     return ("麦克风默认关闭。你主动开启后，完整语段才送往已配置的语音服务；未封口不发。"
           "同范围的本次明确授权将保存，重开和应用重启后主动启麦无需重复确认，不会自动录音。"
           "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
@@ -519,7 +529,7 @@ class NativeInteractionConsent:
                 if self._owner_release_unknown is old:self._owner_release_unknown=None
                 if self._owner_release_unknown is not None:return False
             scope=self._scope()
-            if scope is None or not self._yes(self._preflight,scope):return False
+            if scope is None or (scope.audio_receiver is None and not text_only) or not self._yes(self._preflight,scope):return False
             expected=self.store.observe()
             if self.store.matches(expected,scope):row=expected.row
             else:

@@ -416,7 +416,7 @@ class HostTargetTransaction:
         if rebuilt!=envelope:raise ValueError("changed target set")
         self.envelope=envelope;self._header=deepcopy(header)
         self._reserved=self._receipt=self._accepted=None
-        self._state="new";self._lock=Lock()
+        self._state="new";self._lock=Lock();self._frame_renewed=False
 
     def request(self,reserved):
         with self._lock:
@@ -425,6 +425,22 @@ class HostTargetTransaction:
             reserved=deepcopy(reserved)
             r=request_message(self._header,reserved,self.envelope.request,model_context(self.envelope))
             self._reserved=deepcopy(reserved);self._state="requested"
+            return r
+
+    def renew_unsent_frame(self,reserved):
+        """One authenticated owner re-reserve, before route or stream data.
+        Neither request text, targets, deadline nor permissions can change.
+        """
+        with self._lock:
+            old=self._reserved
+            if (self._state!="requested" or self._frame_renewed or old is None
+                    or not self._header["want_frame"] or old["frame_hash"] is None
+                    or reserved.get("frame_hash") in (None,old["frame_hash"])
+                    or reserved.get("nonce")==old["nonce"] or reserved.get("max_tokens")!=old["max_tokens"]):
+                raise ValueError("unexpected pre-stream frame renewal")
+            reserved=deepcopy(reserved)
+            r=request_message(self._header,reserved,self.envelope.request,model_context(self.envelope))
+            self._reserved=reserved;self._frame_renewed=True
             return r
 
     def accept(self,receipt,*,now_ns,current,retain=None,retained_final=None):

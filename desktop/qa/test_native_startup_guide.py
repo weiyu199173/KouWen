@@ -35,12 +35,50 @@ class GuideTests(unittest.TestCase):
             self.assertNotIn("DEEPSEEK_API_KEY",env)
             self.assertNotIn("DSH_KEY",env)
             cmd=i.command(d,consent=True,timings=True)
-            for flag in ("--native-view-only","--native-disable-d","--local-aggregate-timings","--native-x11-preview",
+            for flag in ("--native-view-only","--native-disable-d","--native-keyboard-only","--local-aggregate-timings","--native-x11-preview",
                          "--existing-official-app-normally-exited","--confirmed-native-continuous-preview"):
                 self.assertIn(flag,cmd)
             self.assertIn(d.signature,cmd)
             self.assertNotIn(key," ".join(cmd))
             self.assertNotIn("--submit-once",cmd)
+    def test_desktop_input_method_survives_isolated_guide_environment(self):
+        from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
+        from desktop.qa.native_official_companion_text import _WORKBENCH_ENV
+        with TemporaryDirectory() as temp:
+            root=Path(temp);i=Installed(root,root/"native",root/"trusted.AppImage")
+            fields={"GTK_IM_MODULE":"fcitx","QT_IM_MODULE":"fcitx","XMODIFIERS":"@im=fcitx",
+                    "IBUS_ADDRESS":"unix:abstract=synthetic-ibus"}
+            with patch.dict(os.environ,{**fields,"DEEPSEEK_API_KEY":"other-key","GTK_PATH":"/untrusted/plugin","GTK_IM_MODULE_FILE":"/untrusted/modules"},clear=True):
+                env=i.child_env("sk-fixture-not-real")
+            self.assertEqual({k:env[k] for k in DESKTOP_IM_ENV_KEYS},fields)
+            self.assertTrue(set(DESKTOP_IM_ENV_KEYS)<=set(_WORKBENCH_ENV))
+            self.assertNotIn("DEEPSEEK_API_KEY",env)
+            self.assertNotIn("GTK_PATH",env);self.assertNotIn("GTK_IM_MODULE_FILE",env)
+            self.assertEqual(env["HOME"],str(root/"cli-home"))
+    def test_native_guide_review_exact_scope_revision_and_revocation(self):
+        from desktop.assistant.session import Assistant
+        from desktop.assistant.persistent_interaction_consent import InteractionScopeStore
+        from desktop.qa.native_startup_guide import _KeyboardGuideReview
+        with TemporaryDirectory() as temp:
+            root=Path(temp);i=Installed(root,root/"native",root/"trusted.AppImage")
+            app=Assistant(i.profile);store=InteractionScopeStore(app)
+            d=display_choices(json.dumps([self.row()]))[0]
+            other=display_choices(json.dumps([dict(self.row(),target_signature="e"*64)]))[0]
+            never=_KeyboardGuideReview(i,d)
+            self.assertFalse(never.commit(d,confirmed=False))
+            self.assertFalse(never.commit(other,confirmed=True))
+            self.assertIsNone(store.observe().row)
+            review=_KeyboardGuideReview(i,d)
+            self.assertTrue(review.commit(d,confirmed=True))
+            self.assertFalse(review.commit(d,confirmed=True))
+            self.assertTrue(store.matches(store.observe(),review.scope))
+            same=_KeyboardGuideReview(i,d);rev=store.observe().row.revision
+            self.assertTrue(same.commit(d,confirmed=True))
+            self.assertEqual(store.observe().row.revision,rev)
+            stale=_KeyboardGuideReview(i,d)
+            self.assertTrue(store.revoke())
+            self.assertFalse(stale.commit(d,confirmed=True))
+            self.assertFalse(store.matches(store.observe(),review.scope))
     def test_invalid_api_key_is_refused(self):
         for key in ("","x","sk-test\nsecret","sk-test secret",None,"超长密钥测试"):
             self.assertFalse(valid_key(key))

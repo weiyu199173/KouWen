@@ -371,7 +371,19 @@
     if(!split)return;
     const card=detailCardKey&&briefModel?.select(detailCardKey), proof=detailEvidence;
     let owner='current', text='';
-    if(detailCardKey){
+    const reading=petView==='receipt', matched=reading&&card?.firstInput===true;
+    $('receipt-title').hidden=!reading;
+    put('receipt-title',matched?(card.status==='first-answer'?'对话详情':card.title):'对话详情');
+    $('receipt-question').hidden=!(matched&&card.firstQuestion);
+    put('receipt-input',matched?card.firstQuestion||'':'');
+    $('receipt-output-label').hidden=!matched;
+    put('receipt-output-label',matched&&['first-answer','first-provisional'].includes(card.status)?'叩问':'状态');
+    if(reading){
+      // Read only the selected in-memory receipt. A changed scope or vanished
+      // key cannot switch this panel to the next user's reply or task.
+      owner='stale';
+      text=card?.firstInput===true?card.firstDetail:'这条回复已不可用。';
+    }else if(detailCardKey){
       owner='stale';
       text=card?briefTitle(card)+'：'+card.summary+'。当前没有可核对的完整任务记录。':
         '本机记录当前不可核对，不会显示另一项任务的正文。';
@@ -514,6 +526,10 @@
   }
   const briefGoal=c=>c.current&&sameTextTurn(c,nativeTextSummary)?nativeTextSummary.summary:'';
   const briefTitle=c=>c.title+(briefGoal(c)?' · '+briefGoal(c):'')+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
+  // Only display the actual answer or status body; keep ordinals and
+  // control identities in the model, not in conversational copy.
+  const bodyOnly=c=>c?.plainText===true||c?.firstInput===true&&
+    !c.status.startsWith('first-computer_')&&!c.status.startsWith('first-dsh_');
   const bubbleTitle=c=>c.status.startsWith('natural-')?
     c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);
   function bubbleSummary(c){
@@ -590,9 +606,12 @@
     if(card.firstInput===true){
       // Open the exact local first-input receipt, never the currently
       // selected unrelated DSH/native task. Text remains literal.
-      showMode('tasks');
-      $('task-history-detail').hidden=false;
-      put('task-history-detail',card.title+'：'+card.firstDetail);
+      showMode('receipt',false);
+      detailCardKey=card.key;paintBoundDetail();
+      // Moving a brief into its reader is presentation only. The original
+      // immutable receipt stays selectable; no task is stopped/cancelled.
+      briefModel.dismiss(key,performance.now());paintBriefs();
+      $('task-bound-summary').focus({preventScroll:true});
       return;
     }
     if(card.current){showMode('detail',false);detailCardKey=card.key;paintBoundDetail();focusReadout();return;}
@@ -628,7 +647,7 @@
   // visible card, and is removed synchronously. No history or receipt.
   let nextBriefMeasure=null;
   function plainBriefHeight(card,summary,m){
-    if(!card.plainText)return m.h;
+    if(!bodyOnly(card))return m.h;
     const stamp=innerWidth+':'+innerHeight+(m.pinned?':'+m.cap+':'+m.rail:'');
     if(nextBriefMeasure?.key===card.key&&nextBriefMeasure.summary===summary&&nextBriefMeasure.stamp===stamp)
       return nextBriefMeasure.h;
@@ -656,8 +675,7 @@
       Boolean(m.pinned&&parent.dataset.kwPinnedEmpty==='true');
     if(m.pinned&&parent.style.getPropertyValue('--kw-brief-cap')!==m.cap+'px')parent.style.setProperty('--kw-brief-cap',m.cap+'px');
     let v=briefModel.view(now,{hold}),structural=false;
-    const variable=m.pinned||plainRealMode||v.visible.some(c=>c.plainText)||v.next?.plainText===true||
-      v.blockedFixed?.plainText===true;
+    const variable=m.pinned||plainRealMode||v.visible.some(bodyOnly)||bodyOnly(v.next)||bodyOnly(v.blockedFixed);
     if(parent.dataset.variableCards!==String(variable))parent.dataset.variableCards=String(variable);
     const planned=new Map(), stamp=innerWidth+':'+innerHeight+(m.pinned?':'+m.cap+':'+m.rail:'');
     const tall=c=>variable?plainBriefHeight(c,bubbleSummary(c),m):m.h;
@@ -693,13 +711,14 @@
           if(birth===undefined)continue;
           const key=c.key,item=document.createElement('article');
           item.className='pet-brief';item.dataset.briefKey=key;item.dataset.fixed=String(c.fixed);
-          item.dataset.contentOnly=String(c.plainText===true);
+          item.dataset.contentOnly=String(bodyOnly(c));
           const main=document.createElement(c.plainText?'div':'button');
           if(!c.plainText)main.type='button';
           main.className='pet-brief-main';
           const title=document.createElement('strong');title.className='pet-brief-title';
           const summary=document.createElement('span');summary.className='pet-brief-summary';
           main.append(title,summary);
+          if(c.firstInput===true)main.setAttribute('title','查看全文');
           if(!c.plainText)main.onclick=e=>{if(e.isTrusted)inspectCard(key)};
           const close=document.createElement('button');close.type='button';close.className='pet-brief-x';
           close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
@@ -716,7 +735,9 @@
           row.fixed=c.fixed;row.item.dataset.fixed=String(c.fixed);
           row.progress=c.progress;structural=true;
         }
-        const label=c.plainText?'':bubbleTitle(c),summary=bubbleSummary(c);
+        const contentOnly=String(bodyOnly(c));
+        if(row.item.dataset.contentOnly!==contentOnly){row.item.dataset.contentOnly=contentOnly;row.stamp=null;}
+        const label=bodyOnly(c)?'':bubbleTitle(c),summary=bubbleSummary(c);
         if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
         if(row.summary.textContent!==summary||row.stamp!==stamp){
           row.summary.textContent=summary;row.h=tall(c);row.stamp=stamp;structural=true;

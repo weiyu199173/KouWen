@@ -55,7 +55,7 @@ class Process:
     async def wait_exit(self):return self.exit_code if self.stopped else None
 
 class InstalledLaunch(unittest.TestCase):
-    screen="selected-display";input="selected-display";display=None;signature=None;label=None;measure_startup=False;dsh_enabled=True
+    screen="selected-display";input="selected-display";display=None;signature=None;label=None;measure_startup=False;dsh_enabled=True;audio_enabled=True
     def eventually(self,check,timeout=3.):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -75,11 +75,11 @@ class InstalledLaunch(unittest.TestCase):
         p=t/"verified-python";p.write_bytes(b"synthetic installed interpreter");n=t/"verified-owner";n.write_bytes(b"synthetic installed owner")
         engine=t/"engine";engine.mkdir(mode=0o700)
         self.config=InstalledDirectSelection(p,hashlib.sha256(p.read_bytes()).hexdigest(),n,hashlib.sha256(n.read_bytes()).hexdigest(),
-            engine,8765,*(("workspace-actual","/synthetic/workspace","agent-default") if self.dsh_enabled else (None,None,None)),screen=self.screen,input=self.input,display=self.display,target_signature=self.signature,target_label=self.label,dsh_enabled=self.dsh_enabled)
+            engine,8765,*(("workspace-actual","/synthetic/workspace","agent-default") if self.dsh_enabled else (None,None,None)),screen=self.screen,input=self.input,display=self.display,target_signature=self.signature,target_label=self.label,dsh_enabled=self.dsh_enabled,audio_enabled=self.audio_enabled)
         self.enterContext(patch.dict(os.environ,{KEY_SLOT:"synthetic-no-real-key"}))
         self.enterContext(patch("desktop.assistant.direct_native_launcher.local_clock_ref",return_value=CLOCK))
         self.enterContext(patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=CLOCK))
-        self.enterContext(patch("desktop.assistant.direct_native_launcher.OfficialListeningAsrAccess.native_recipient",return_value=AUDIO))
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.OfficialListeningAsrAccess.native_recipient",return_value=AUDIO if self.audio_enabled else None))
         self.enterContext(patch("desktop.assistant.direct_native_launcher.OfficialOwnerAccess.status",return_value={
             "first":None,"dService":True,"dReceiver":DSH}))
         self.enterContext(patch("desktop.assistant.direct_native_launcher.OfficialOwnerAccess.describe_d",side_effect=lambda args,current:{**args,
@@ -88,7 +88,7 @@ class InstalledLaunch(unittest.TestCase):
         async def launch(**kw):
             self.assertTrue(kw["direct_activation_current"]())
             self.assertEqual(kw["provider_env"],{KEY_SLOT:"synthetic-no-real-key"})
-            self.assertGreaterEqual(len(self.reviews),1)  # same durable scope may recover/relaunch
+            self.assertTrue(self.consent.store.matches(self.consent.store.observe(),self.factory.selected()))  # exact native review or guide review
             reader=asyncio.StreamReader();writer=Writer(reader);pipe=NativePipeOwner(reader,writer)
             await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],drive_selected=kw["drive_selected"],
                 direct_review=kw["direct_review"],display=kw.get("display"))
@@ -389,3 +389,55 @@ class PortalLocalDiagnostic(InstalledLaunch):
         self.assertEqual(self.h._native_last_portal_diagnostic,original)
 
 if __name__=="__main__":unittest.main()
+
+class ExplicitKeyboardOnly(unittest.TestCase):
+    # Same original installed owner and Host harness, but no ASR status.
+    screen="selected-display";input="none";display=2;signature="c"*64;label="Synthetic selected display"
+    measure_startup=False;dsh_enabled=False;audio_enabled=False
+    setUp=InstalledLaunch.setUp
+    eventually=InstalledLaunch.eventually
+    def test_keyboard_with_no_asr_has_distinct_authority_and_never_opens_mic(self):
+        from dataclasses import replace
+        from desktop.assistant.persistent_interaction_consent import InteractionScope,native_interaction_review_text
+        from desktop.assistant.ordinary_audio_consent import activated_listening_native
+        scope=self.factory.selected()
+        self.assertIsNone(scope.audio_receiver)
+        self.assertIsNone(scope.dsh_receiver)
+        self.assertEqual(scope.input,"none")
+        self.assertEqual(InteractionScope.parse(scope.canonical()),scope)
+        self.assertIn("不启用麦克风",native_interaction_review_text(scope))
+        with self.assertRaises(ValueError):replace(scope,input="selected-display")
+        with self.assertRaises(ValueError):replace(scope,dsh_receiver=AUDIO)
+        self.assertFalse(self.consent.enable(self.binding.owner))
+        self.assertEqual(self.launches,[])
+        self.assertIsNone(self.h.native_interaction_mic_view().action)
+        actions=self.h.native_first_user_actions()
+        ticket=actions["begin_text"]();self.assertIsNotNone(ticket);out=[]
+        self.assertTrue(actions["submit_text"](ticket,"synthetic keyboard without ASR",out.append))
+        self.eventually(lambda:out==[True],timeout=5.)
+        self.assertEqual(len(self.reviews),1);self.assertEqual(len(self.launches),1)
+        self.assertEqual(self.h._native_first_application.selected(),scope)
+        self.assertEqual(self.consent._start.call_count,0)
+        self.assertFalse(self.consent.status()["activationLive"])
+        self.assertFalse(self.consent.enable(self.binding.owner))
+        self.assertFalse(self.consent.status()["activationLive"])
+        self.assertFalse(self.consent.store.matches(self.consent.store.observe(),replace(scope,audio_receiver=AUDIO)))
+        with self.assertRaises(ValueError):
+            activated_listening_native(self.binding.owner,self.consent._owner_authority,self.h.dsh)
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.eventually(lambda:self.launches[0].stopped)
+
+    def test_guide_grant_is_used_by_original_host_without_second_review(self):
+        from types import SimpleNamespace
+        from desktop.qa.native_startup_guide import _KeyboardGuideReview,Display
+        d=Display(self.display,self.label,1440,900,1.0,self.signature)
+        review=_KeyboardGuideReview(SimpleNamespace(profile=self.h.assistant.path),d)
+        self.assertEqual(review.scope,self.factory.selected())
+        self.assertTrue(review.commit(d,confirmed=True))
+        actions=self.h.native_first_user_actions();ticket=actions["begin_text"]();self.assertIsNotNone(ticket)
+        out=[]
+        self.assertTrue(actions["submit_text"](ticket,"synthetic first text after guide",out.append))
+        self.eventually(lambda:out==[True],timeout=5.)
+        self.assertEqual(self.reviews,[]) # actual guide scope, no second dialog
+        self.assertEqual(self.consent._start.call_count,0)
+        self.assertFalse(self.consent.status()["activationLive"])

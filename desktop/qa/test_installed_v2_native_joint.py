@@ -49,6 +49,7 @@ class FictionalDevice:
         text=data["utterance"]
         targets=json.loads(data["authorized_context"])["targets"]
         if text=="unauthorized professional":return '{"v":2,"route":"D","target":"new","relation":"new","goal":"fictional denied"}\n'
+        if text=="hi":return '{"v":2,"route":"A","disposition":"ready"}\nsynthetic greeting'
         if text=="chat":return '{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
         route,rel,action={
             "professional":("D","new",None),
@@ -175,6 +176,89 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.assertEqual(req["v"],2)
         self.assertEqual(req["direct_grant"]["target_signature"],self.signature)
         return req
+
+    def test_consecutive_keyboard_A_when_frame_changes_after_second_reserve(self):
+        # The actual original Host, NativePipeOwner, ComputerSession, strict
+        # provider SSE and terminal claim; only screen and HTTP are fixtures.
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        proc=self.launches[0];dev=proc.device
+        self.submit("chat","answer")
+        self.assertEqual(len(dev.posts),1)
+        receive=dev.s.receive;swapped=[];requests=[]
+        async def interleave(raw):
+            msg=json.loads(raw) if type(raw) is str else {}
+            if msg.get("type")==EVENT and msg["data"]["op"]=="request":
+                requests.append(msg["data"])
+                if not swapped:
+                    swapped.append(True)
+                    await dev.frame("green",dev.at+.10)
+            return await receive(raw)
+        dev.s.receive=interleave
+        second=self.submit("hi","answer")
+        self.assertTrue(swapped)
+        self.assertEqual(len(requests),2) # exact old and renewed local envelope
+        self.assertNotEqual(requests[0]["nonce"],requests[1]["nonce"])
+        self.assertEqual({k:v for k,v in requests[0].items() if k!="nonce"},
+                         {k:v for k,v in requests[1].items() if k!="nonce"})
+        self.assertEqual(set(row["request_id"] for row in requests),{second["request_id"]})
+        self.assertEqual(len(dev.posts),2) # never replay a started model call
+        # Observe the exact synthetic payloads at the original HTTP transport:
+        # the second POST carries the fresh green image, never the stale blue.
+        import base64
+        from tests.test_direct_c_original_scheduler import jpeg
+        image=lambda body: next(x["image_url"]["url"] for x in body["messages"][-1]["content"] if x["type"]=="image_url")
+        self.assertEqual([base64.b64decode(image(body).split(",",1)[1]) for body in dev.posts],
+                         [jpeg("blue"),jpeg("green")])
+        self.assertFalse(dev.commands);self.assertEqual(self.dsh_calls,[])
+        self.assertIsNone(proc.error)
+
+    def test_exhausted_frame_renewal_never_replays_or_sends_stale_image(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        proc=self.launches[0];dev=proc.device
+        self.submit("chat","answer")
+        receive=dev.s.receive;requests=[]
+        async def interleave(raw):
+            msg=json.loads(raw) if type(raw) is str else {}
+            if msg.get("type")==EVENT and msg["data"]["op"]=="request":
+                requests.append(msg["data"])
+                # New fully authenticated frame between *both* local handshakes.
+                await dev.frame("green" if len(requests)==1 else "red",dev.at+.10)
+            return await receive(raw)
+        dev.s.receive=interleave
+        self.submit("hi","not_admitted")
+        self.assertEqual((len(requests),len({r["request_id"] for r in requests}),len(dev.posts)),(2,1,1))
+        self.assertFalse(dev.commands);self.assertEqual(self.dsh_calls,[])
+        dev.s.receive=receive
+        self.submit("hi","answer") # only a genuinely new user send can continue
+        self.assertEqual(len(dev.posts),2)
+        self.assertIsNone(proc.error)
+
+    def test_Stop_with_original_nonce_vetoes_reserved_replacement(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        proc=self.launches[0];dev=proc.device
+        self.submit("chat","answer")
+        receive=dev.s.receive;requests=[];stopped=threading.Event()
+        async def interleave(raw):
+            msg=json.loads(raw) if type(raw) is str else {}
+            if msg.get("type")==EVENT and msg["data"]["op"]=="request":
+                request=msg["data"];requests.append(request)
+                if len(requests)==1:
+                    await dev.frame("red",dev.at+.10)
+                elif len(requests)==2:
+                    # Replayed prior nonce cannot send; Stop racing publication
+                    # of the replacement still vetoes this exact same request.
+                    await receive(json.dumps(dict(type=EVENT,data=requests[0])))
+                    cancel={k:v for k,v in requests[0].items() if k not in ("text","context")}
+                    await receive(json.dumps(dict(type=EVENT,data=dict(cancel,op="cancel"))))
+                    await receive(raw);stopped.set();return
+            return await receive(raw)
+        dev.s.receive=interleave
+        self.assertTrue(self.h.native_first_text(self.binding.owner,"hi",1))
+        self.eventually(stopped.is_set)
+        self.assertEqual(len(requests),2)
+        self.assertEqual(len(dev.posts),1)
+        self.assertIsNone(dev.s._direct_owner_runtime.pending);self.assertFalse(dev.commands)
+        self.assertEqual(self.dsh_calls,[]);self.assertIsNone(proc.error)
 
     def test_actual_installed_factory_routes_and_same_native_revision(self):
         self.assertEqual(self.launches,[]);self.assertEqual(self.reviews,[])

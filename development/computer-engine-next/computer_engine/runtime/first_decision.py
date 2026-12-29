@@ -128,6 +128,9 @@ class FirstDecisionResult:
     _adoption: Lock = field(default_factory=Lock, repr=False, compare=False)
     target_proposal: TargetProposal | None = field(default=None,repr=False)
 
+    # Private local outcome, never a model result or a retry permission once a stream starts.
+    preflight_frame_miss: bool = False
+
     def adopt_c(self, claim: ClaimedDecision, *, owner_current, install_seed):
         """One original Brain, after actual Host C claim only.
 
@@ -305,6 +308,11 @@ class FirstDecisionAttempt:
         except Exception:
             return False
 
+    def _frame_miss(self):
+        metrics=getattr(self.provider,"_kouwen_timing",None)
+        if metrics is not None:metrics.count("native","prePostFrameMiss")
+        return FirstDecisionResult("not_admitted",preflight_frame_miss=True)
+
     async def run(self):
         if self._spent:
             return FirstDecisionResult("not_admitted")
@@ -323,16 +331,17 @@ class FirstDecisionAttempt:
                 jpeg = self._lease.take()
                 original = self._lease.original_for_model()
                 if not self._same_frame(original) or jpeg is not original.jpeg:
-                    return FirstDecisionResult("not_admitted")
+                    return self._frame_miss()
                 # Same immutable JPEG bytes, no re-encoding or duplicate
                 # capture. Keep mutable owner frame metadata out of payload.
                 images = [Frame(jpeg,original.width,original.height,original.t)]
                 payload["frame_size"] = [original.width,original.height]
             messages = [Message("system",self._prompt),
                         Message("user",json.dumps(payload,ensure_ascii=False,separators=(",",":"),allow_nan=False))]
-            if not self._live() or original is not None and (
+            if not self._live():return FirstDecisionResult("not_admitted")
+            if original is not None and (
                     self._lease.original_for_model() is not original or not self._same_frame(original)):
-                return FirstDecisionResult("not_admitted")
+                return self._frame_miss()
             iterator = self.provider.stream(messages,images=images,tools=(),max_tokens=self._cap,
                                             full_completion=True).__aiter__()
             stop_wait = asyncio.create_task(self._stop.wait())

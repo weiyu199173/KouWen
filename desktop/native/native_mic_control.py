@@ -147,18 +147,6 @@ class NativeMicGesture:
         return state.action if state.action in ("enable","mute") else None
 
 
-_MIC_CSS=b"""
-#kouwen-native-mic { padding:0; margin:0; min-width:0; min-height:0;
- border:1px solid #d4c9b9; border-radius:14px; color:#3e3733;
- background-image:linear-gradient(145deg,#fffdfa,#f4efe6); box-shadow:none; }
-#kouwen-native-mic.kw-on { color:#805821; border-color:#c29a55;
- background-image:linear-gradient(145deg,#fff8e8,#f4e4c3); }
-#kouwen-native-mic.kw-pending, #kouwen-native-mic.kw-unknown { color:#776c63; }
-#kouwen-native-mic.kw-compact { border:0; border-radius:8px; background-image:none; background-color:transparent; }
-#kouwen-native-mic.kw-compact:hover {background-color:rgba(253,251,249,.24);}
-#kouwen-native-mic:focus {outline-style:solid;outline-width:2px;outline-color:#c29a55;}
-#kouwen-native-mic.kw-contrast {color:@theme_fg_color;background-image:none;background-color:@theme_bg_color;border:1px solid @theme_fg_color;}
-"""
 
 
 class NativeMicButton:
@@ -174,9 +162,8 @@ class NativeMicButton:
         button.set_focus_on_click(False)
         button.set_direction(Gtk.TextDirection.LTR)
         button.set_halign(Gtk.Align.START);button.set_valign(Gtk.Align.START)
-        cs=button.get_style_context();css=Gtk.CssProvider();css.load_from_data(_MIC_CSS)
-        cs.add_provider(css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        self.css=css
+        cs=button.get_style_context()
+        # Color comes from the same process-scoped VIS provider as the editor.
         try:
             theme=Gtk.Settings.get_default().get_property("gtk-theme-name")
             if "highcontrast" in theme.lower():cs.add_class("kw-contrast")

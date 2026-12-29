@@ -11,12 +11,14 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 from desktop.assistant import quick_appearance
-from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common
+from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
+from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,round_native_surface
 
 REPO=Path(__file__).resolve().parents[2]
 KEY_ENV="KOUWEN_FIRST_DEEPSEEK_API_KEY"
@@ -77,7 +79,7 @@ class Installed:
     def child_env(self,key=None):
         allowed=("PATH","SHELL","LANG","LANGUAGE","LC_ALL","LC_CTYPE","USER","LOGNAME",
                  "XDG_RUNTIME_DIR","XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY",
-                 "DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS","GDK_BACKEND")
+                 "DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS","GDK_BACKEND",*DESKTOP_IM_ENV_KEYS)
         env={k:os.environ[k] for k in allowed if k in os.environ}
         home=self.root/"cli-home"
         env.update(HOME=str(home),XDG_CONFIG_HOME=str(home/".config"),XDG_DATA_HOME=str(home/".local/share"),
@@ -112,8 +114,32 @@ class Installed:
                 "--native-owner-executable",str(self.owner),"--native-owner-executable-sha256",self.owner_sha,
                 "--native-engine-home",str(self.root/"engine-home"),"--native-brain-port",str(self.port),
                 "--native-x11-preview","--native-display",str(selected.id),
-                "--native-display-signature",selected.signature,"--native-view-only","--native-disable-d",
+                "--native-display-signature",selected.signature,"--native-view-only","--native-disable-d","--native-keyboard-only",
                 *(["--local-aggregate-timings"] if timings else [])]
+
+class _KeyboardGuideReview:
+    """One exact trusted native checkbox review; never created by argv/renderer.
+    The prior durable revision and revocation markers are captured at review,
+    then rechecked before committing. It confers no live owner or OS permission.
+    """
+    def __init__(self,installed,display):
+        from desktop.assistant.session import Assistant
+        from desktop.assistant.persistent_interaction_consent import InteractionScopeStore
+        from desktop.assistant.direct_native_launcher import direct_keyboard_scope
+        if type(display) is not Display or not installed.profile.is_file():raise ValueError("exact keyboard review")
+        self.display=display
+        self.scope=direct_keyboard_scope("selected-display",display.signature,display.label)
+        self.store=InteractionScopeStore(Assistant(installed.profile))
+        self.observed=self.store.observe();self.used=False
+    def commit(self,display,*,confirmed):
+        from desktop.assistant.persistent_interaction_consent import _NATIVE_REVIEW_MINT
+        if self.used or confirmed is not True or display!=self.display:return False
+        self.used=True
+        if self.store.observe()!=self.observed:return False
+        if self.store.matches(self.observed,self.scope):
+            return self.store.current(self.scope,self.observed.row.revision)
+        return self.store._approve(_NATIVE_REVIEW_MINT,self.scope,self.observed) is not None
+
 
 def ready(port):
     r=subprocess.run(["pgrep","-x","deepseek-harnes"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=3)
@@ -370,6 +396,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     attrs={"profile":hashlib.sha256(str(installed.profile).encode()).hexdigest()}
     win=Gtk.Window(title="虚空叩问 · 向导预览" if design_preview else "虚空叩问 · 启动向导")
     win.set_default_size(860,580);win.set_position(Gtk.WindowPosition.CENTER);win.set_name("setup");win.set_opacity(1.0)
+    round_native_surface(win,"window")
     css=Gtk.CssProvider();css.load_from_data(wizard_css(current["orb"],"light"))
     theme_current=[(current["orb"],"light")]
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,gtk_priority(Gtk))
@@ -464,17 +491,17 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     add(api,label("密钥默认仅本次使用，不保存明文。模型调用可能计费。","secondary",True))
     platform_link=Gtk.LinkButton.new_with_label("https://platform.deepseek.com/","获取 API Key");add(api,platform_link)
     add(permission,label("准备启动","title"))
-    text(permission,"选择显示器","向官方 DeepSeek 发送必要文字与获准画面。")
+    text(permission,"选择显示器","首脑接收端：官方 DeepSeek / chat/completions。仅发送主动提交的文字、必要上下文与获准画面。")
     selected=combo([]);add(permission,selected)
-    text(permission,"本轮 · 键盘问答","麦克风关闭 · 禁止电脑输入 · 不派发 DSH。请清空敏感画面，并退出已打开的 DSH。")
-    consent=Gtk.CheckButton(label="同意使用已校验环境及上述范围");add(permission,consent)
+    text(permission,"本轮 · 键盘问答","本轮仅键盘 · 禁用麦克风与 ASR · 禁止电脑输入 · 不派发 DSH。请清空敏感画面，并退出已打开的 DSH。")
+    consent=Gtk.CheckButton(label="同意上述接收方、用途和选定显示器，直至我撤销");add(permission,consent)
     timings=Gtk.CheckButton(label="记录匿名耗时（不含内容）");timings.set_active(True);add(permission,timings)
     foot=box(Gtk.Orientation.HORIZONTAL,9);add(outer,foot)
     status=label("01 / 06","secondary",True);status.get_style_context().add_class("mono");add(foot,status,True)
     back=Gtk.Button(label="上一步");back.get_style_context().add_class("quiet");add(foot,back)
     skipstep=Gtk.Button(label="跳过");skipstep.get_style_context().add_class("quiet");add(foot,skipstep)
     nextbtn=Gtk.Button(label="开始 →");nextbtn.get_style_context().add_class("suggested-action");add(foot,nextbtn)
-    state={"step":0,"running":False,"detecting":False,"checking_update":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False}
+    state={"step":0,"running":False,"detecting":False,"checking_update":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False,"keyboard_review":None}
     def say(s,error=False):
         status.set_text(s);ctx=status.get_style_context()
         if error:ctx.add_class("error")
@@ -607,14 +634,18 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
                 try:saved=schema is not None and Secret.password_store_sync(schema,attrs,Secret.COLLECTION_DEFAULT,"KouWen · DeepSeek 首脑",key,None)
                 except Exception:saved=False
                 if not saved:raise RuntimeError("密钥环保存失败，可取消记住密钥后启动。")
+            review=state["keyboard_review"]
+            if review is None or not review.commit(display,confirmed=consent.get_active()):
+                consent.set_active(False)
+                raise RuntimeError("授权范围或本机档案发生变化，请再次确认。")
             cmd=installed.command(display,consent=True,timings=timings.get_active());env=installed.child_env(key)
             entry.set_text("");key=None;state["running"]=True;preview.run_javascript("window.previewActive?.(false)",None,None,None);win.hide()
             while Gtk.events_pending():Gtk.main_iteration_do(False)
             try:proc=subprocess.Popen(cmd,cwd=REPO,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True,text=True,encoding="utf-8",errors="replace")
             finally:env.pop(KEY_ENV,None)
             threading.Thread(target=collect,args=(proc,),daemon=True).start()
-        except (RuntimeError,ValueError,StopIteration,OSError,subprocess.SubprocessError) as e:
-            state["running"]=False;win.show_all();gate()
+        except (RuntimeError,ValueError,StopIteration,OSError,sqlite3.Error,subprocess.SubprocessError) as e:
+            state["running"]=False;win.show_all();consent.set_active(False);gate()
             say(str(e) if type(e) is RuntimeError else "启动前检查失败；未开始模型或设备采集。",True)
     def advance(*_):
         i=state["step"]
@@ -647,7 +678,16 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         else:show_step(i+1)
     skipstep.connect("clicked",skip_current);skipall.connect("clicked",offline)
     for w,sig in ((orb,"changed"),(panel,"changed"),(size,"value-changed"),(rate,"value-changed"),(auto_size,"toggled"),(auto_rate,"toggled")):w.connect(sig,update)
-    entry.connect("changed",gate);consent.connect("toggled",gate);installconfirm.connect("toggled",gate)
+    def reviewed(*_):
+        state["keyboard_review"]=None
+        if consent.get_active() and not design_preview and state["step"]==5 and state["ok"]:
+            try:
+                display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
+                state["keyboard_review"]=_KeyboardGuideReview(installed,display)
+            except (ValueError,OSError,sqlite3.Error,StopIteration):
+                consent.set_active(False);say("授权档案暂不可用，请重试。",True)
+        gate()
+    entry.connect("changed",gate);consent.connect("toggled",reviewed);installconfirm.connect("toggled",gate)
     selected.connect("changed",lambda *_:consent.set_active(False))
     preview.connect("load-changed",lambda *_:update())
     nextbtn.connect("clicked",advance);back.connect("clicked",lambda *_:show_step(state["step"]-1) if gates()["back"] else None)

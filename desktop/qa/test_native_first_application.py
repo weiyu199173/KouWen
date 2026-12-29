@@ -327,6 +327,7 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.host._dsh_task)
         view=self.host.snapshot(native=True)["nativeFirstDecision"]
         self.assertEqual(view["records"][-1]["status"],"answer")
+        self.assertEqual(view["records"][-1]["inputText"],"普通问题")
         self.assertTrue(self.consent.revoke(self.owner))
         self.assertNotIn("nativeFirstDecision",self.host.snapshot(native=True))
         self.assertFalse(self.host.native_first_text(self.owner,"撤权后",2))

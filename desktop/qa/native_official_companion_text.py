@@ -22,10 +22,12 @@ SHA=("08016a7678625a02b691cdc0ca8a6835b361a744697c986bdde653df98bd58f9cd8533865"
 # Only the owner's already-registered canonical Desktop launcher. This
 # opens/focuses (or normally cold-starts) that single official application,
 # never a session, task, model request, URL or arbitrary command.
+from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
+
 _WORKBENCH_ARGV=("/usr/bin/gtk-launch","deepseek-harness-kouwen")
 _WORKBENCH_ENV=("PATH","HOME","USERPROFILE","SHELL","LANG","LANGUAGE","LC_ALL",
     "XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME",
-    "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS")
+    "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS",*DESKTOP_IM_ENV_KEYS)
 
 
 def _canonical_workbench_available():
@@ -74,10 +76,12 @@ class NativeFirstInputBinding:
     owner_released:object=None  # actual owning process reaped, not just ready=false
     current_ready_scope:object=None  # exact live ready + OS + signed ASR and selected scope in ONE fresh sample
     current_preflight_scope:object=None  # exact selected scope + signed ASR preflight in ONE fresh sample
+    audio_enabled:bool=True
     def __post_init__(self):
         prep=(self.preflight,self.prepare,self.retire_preparation,self.preparation_released)
         lifecycle=(self.revoke_owner,self.owner_released)
-        if (not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit))
+        if (type(self.audio_enabled) is not bool or not self.audio_enabled and self.prepare is None
+                or not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit))
                 or self.capture_hint is not None and not callable(self.capture_hint)
                 or any(x is not None for x in prep) and not all(callable(x) for x in prep)
                 or any(x is not None for x in lifecycle) and not all(callable(x) for x in lifecycle)
@@ -131,6 +135,7 @@ class CompanionHost(Host):
         self._listening_fixture=None
         self._interaction_consent=None
         self._native_mic_notice_until=0.
+        self._native_audio_enabled=True
         self._native_first_application=None
         self._native_first_start_activation=None
         self._native_enable_worker=None
@@ -241,6 +246,8 @@ class CompanionHost(Host):
             controller=self._listening_fixture
             failed=time.monotonic()<self._native_mic_notice_until
         v=project_native_mic(c,controller)
+        if not self._native_audio_enabled:
+            return replace(v,stage="off",active=False,action=None,hint="本轮仅键盘，麦克风未授权。")
         with c._lock:input_unknown=c._owner_release_unknown is not None
         if input_unknown:
             return replace(v,stage="release_unknown",active=False,action=None,
@@ -532,11 +539,12 @@ class CompanionHost(Host):
             capture_hint=binding.capture_hint,preflight=binding.preflight,prepare=binding.prepare,
             retire_preparation=binding.retire_preparation,preparation_released=binding.preparation_released,
             revoke_owner=binding.revoke_owner,owner_released=binding.owner_released,
-            current_ready_scope=binding.current_ready_scope,current_preflight_scope=binding.current_preflight_scope)
+            current_ready_scope=binding.current_ready_scope,current_preflight_scope=binding.current_preflight_scope,
+            audio_enabled=binding.audio_enabled)
 
     def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real,capture_hint=None,
                                  preflight=None,prepare=None,retire_preparation=None,preparation_released=None,
-                                 revoke_owner=None,owner_released=None,current_ready_scope=None,current_preflight_scope=None):
+                                 revoke_owner=None,owner_released=None,current_ready_scope=None,current_preflight_scope=None,audio_enabled=True):
         # One explicit private NativeInteractionConsent -> original ordered
         # Capture -> paired signed ASR -> exact original Host admission.
         from desktop.assistant.continuous_listening import ListeningFixtureController
@@ -551,19 +559,19 @@ class CompanionHost(Host):
                 or not real and (current_ready_scope is not None or current_preflight_scope is not None)):return False
         def selected_ready(scope):
             if ready(scope) is not True:return False
-            if real:return OfficialListeningAsrAccess.native_recipient(link)==scope.audio_receiver
+            if real:return (scope.audio_receiver is None if not audio_enabled else scope.audio_receiver is not None and OfficialListeningAsrAccess.native_recipient(link)==scope.audio_receiver)
             return OfficialListeningAsrAccess.status_ready(link)
         def selected_preflight(scope):
             # No provider invocation, microphone, screenshot or OS prompt.
             # Only original signed ASR descriptor and actual configured
             # direct-model/professional-recipient metadata are checked.
             return (preflight(scope) is True and real
-                    and OfficialListeningAsrAccess.native_recipient(link)==scope.audio_receiver)
+                    and (scope.audio_receiver is None if not audio_enabled else scope.audio_receiver is not None and OfficialListeningAsrAccess.native_recipient(link)==scope.audio_receiver))
         def start(activation):
             # The native owner already checked old release and scope; no
             # dialog or task creation here. A delayed start cannot revive an
             # activation whose Event or durable scope was withdrawn.
-            if not activation.authority_current():return False
+            if not audio_enabled or activation.scope.audio_receiver is None or not activation.authority_current():return False
             approval=activated_listening_native(owner,activation,link) if real else activated_listening_fixture(owner,activation)
             access=OfficialListeningAsrAccess(approval,owner,link)
             if not access.provider_ready():return False
@@ -616,11 +624,13 @@ class CompanionHost(Host):
                     self._native_first_application=None
                     self._native_first_start_activation=None
             return True
-        return self.bind_native_interaction_consent(owner,selected=selected,ready=selected_ready,
+        bound=self.bind_native_interaction_consent(owner,selected=selected,ready=selected_ready,
             os_permission=os_permission,start=start,retire=retire,released=released,
             preflight=None if preflight is None else selected_preflight,prepare=prepare,
             revoke_owner=revoke_owner,owner_released=None if owner_released is None else original_owner_released,
             current_ready_scope=current_ready_scope,current_preflight_scope=current_preflight_scope)
+        if bound:self._native_audio_enabled=audio_enabled
+        return bound
 
     def bind_listening_fixture(self,approval,owner,*,start_capture,transcribe,admit):
         """Trusted test installer only. Existing official QA remains one-shot."""
@@ -973,7 +983,7 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None,native_star
     # Existing official app settings and credential storage remain exactly
     # where the user configured them. No environment API key is read/copied.
     allowed=("PATH","HOME","USERPROFILE","SHELL","LANG","LANGUAGE","XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME",
-             "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS")
+             "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS",*DESKTOP_IM_ENV_KEYS)
     env={k:os.environ[k] for k in allowed if k in os.environ}
     env.update(DSH_HOME=str(dsh_home),DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret,APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"

@@ -38,6 +38,7 @@ class NativeFirstCapability:
     target_signature:str|None=None
     target_label:str|None=field(default=None,compare=False,repr=False)
     multi_target:bool=False
+    audio_enabled:bool=True
     def __post_init__(self):
         if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
                 or type(self.receiver) is not InteractionReceiver
@@ -45,6 +46,7 @@ class NativeFirstCapability:
                 or type(self.provider_name) is not str
                 or not self.provider_name or type(self.inline_image) is not bool
                 or type(self.context_allowed) is not bool or type(self.context) is not str
+                or type(self.audio_enabled) is not bool or not self.audio_enabled and (self.input!="none" or self.dsh_receiver is not None)
                 or type(self.multi_target) is not bool or self.multi_target and self.receiver.provider!="deepseek-direct"
                 or len(self.context.encode())>4096 or "\x00" in self.context
                 or not self.context_allowed and self.context
@@ -170,8 +172,8 @@ class NativeFirstApplication:
         if self._closing or self.host._closing or self.host.dsh is not self.gateway:return None
         c=self._cap()
         if c is None:return None
-        audio=OfficialListeningAsrAccess.native_recipient(self.gateway)
-        if audio is None:return None
+        audio=OfficialListeningAsrAccess.native_recipient(self.gateway) if c.audio_enabled else None
+        if c.audio_enabled and audio is None:return None
         scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver,
                                target_signature=c.target_signature,target_label=c.target_label)
         self._last_selected=scope
