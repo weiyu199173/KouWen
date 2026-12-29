@@ -81,3 +81,5 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 - 复用原 CompanionHost、原 NativeFirstApplication、DirectNativeLauncher、Capture/VAD、唯一 native owner、HostFirstIngress。独立 P0 exact gateway=None、不启动官包、不需要 DSH 正常退出或安装就绪；公共旧 typed/voice、D、真实电脑输入保留关闭。真实一次范围授权含 ASR + 首脑 + 已选只读屏，默认不开麦；键盘随时保留，静音不取消已接纳任务；原 paired/D 路历史入口保留但不默认使用。本轮限制仅是真机阶段，不是最终产品边界。
 - 两种原首决策契约统一加入同次自然表述理解规则，不改变输入原文、route JSON schema、任务归属、首帧租约或模型往返次数。实际引擎轮离线重建，和此前轮仅两合同模块及 RECORD 不同，SHA256 83891070dc5f7d9cc453c1f34ed352b0ac0b5aab89e831a4d34936776b1552a3，精确实际 import 已核验。
 - 关键软件回归 26/26（原启动向导、真实本地 TLS、原 Host/owner standalone、同一 owner 的键盘与语音、静音和恢复）。真实本地 TLS 6/6：两段各一次 POST、静音零请求、严格响应、不重试、撤回/释放；新原 Host 2/2，未调用真实 ASR、麦克风和电脑输入。待真人验证真实 API Key 兼容、VAD、ASR、中文改口与全链路时延。
+
+01:58 实际已安装引擎包扩展回归 181/181 通过（先前 162 项执行中仅原夹具 tests import 缺路径，补原测试夹具路径后全量复跑；未修改或跳过失败标准）。已启动独立语音＋键盘新版向导，不自动开麦、不启动 DSH，等待负责人用真实 API 和真人语段复测。
