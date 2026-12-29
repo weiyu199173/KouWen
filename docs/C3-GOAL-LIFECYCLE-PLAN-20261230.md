@@ -54,3 +54,7 @@ D专业执行独立审计：保留实际官方RC1完整Session而非重造Brain�
 负责人确认继续按07:20目标循环调整，不再使用C2受限试验；原已验收main保持不变，C2/其他历史候选均独立保留。本C3分支源码未安装，完整软件/实际真人验证前不替换成功版本，不将合成测试冒充真实操作。
 
 C3新目标关系的原v2 wire+Host软件阶段：23/23 exact wire parser/旧协议隔离；新目标候选在旧活动目标t1旁可见，模型可选replace（不同目标新TaskID）或queue（同控制会话排队），保留完整实名认证终稿、原语音generation/独立new TaskID rev1/独立等待deadline，旧目标释放与新鲜重观察得到原native严格确证前不投递新物理动作。Host精确替换/排队、迟到/伪forge、麦克风代次撤销、排队Stop不误停旧任务、旧实际terminal必须先到达等新增15/15+旧Host55/55通过，完成反馈后仍有原麦克风控制会话。真实native `resume_new` two phase与原runtime retained slot尚在开发，Host/协议成功不是实际新目标执行通过。无用户输入或安装。
+
+07:27 负责人确认下一次真人验收为未知真实持续目标，不预告具体内容、不使用事先编写的URL、坐标、测试话术或固定动作顺序；在此之前只准备通用真实链路，取消小里程碑真人复验。此前已验收main与历史C1/C2独立保留，不擅自合入main。
+
+D-only完整官方RC1源代码候选：沿ec71136必要工作区资源适配及真实官方Session模块；exclusive D-only模式严格独立签名ready `kouwen-native-owner-d-only-v1`，元数据setup无digest时不可执行；已审review SHA256匹配当前实际workflow/preset/workspace/receiver后才可派发goal-only原完整Session。该模式不启用官方ASR/旧first/旧单任务固定通道，不复制叩问API key，不为A/C启动或查询DSH。Node27通过、1既有环境相关跳过；6组真实 pinned RC1 SDK 夹具均通过（非真实用户模型/DSH实例），完整Session新建、续接、改口、作用域、精确Stop与未知不重发。当前仅独立bridge源码，C3 Host lazy D与单独D-enabled review及真机仍未完成，不安装。

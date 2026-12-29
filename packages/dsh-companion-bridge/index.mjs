@@ -9,6 +9,7 @@ import {once} from 'node:events'
 import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
 import {installWireFence} from './wire-fence.mjs'
 import {createNativeOwnerLane,readOwnerGrant} from './native-owner-bridge.mjs'
+import {workspaceWitness} from './workspace-scope.mjs'
 import {readSpeechGrant,publishSpeechProviderStatus,readListeningSpeechGrant,publishListeningSpeechStatus,readNativeListeningGrant,publishNativeListeningStatus} from './speech-contract.mjs'
 import {runSpeechChannel,runListeningSpeechChannel,runNativeListeningSpeechChannel,createListeningSpeechLane} from './speech-bridge.mjs'
 import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture,describeNativeListeningRecipient} from './speech-provider.mjs'
@@ -44,7 +45,7 @@ const socketOwned=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===proc
 // Keep the old timer for dropped watch events or unsupported filesystems.
 const grantNames=new Set(['grant.json','speech-grant.json','bridge.sock','speech.sock',
   'listening-speech-grant.json','listening-speech-grant.tmp','listening-speech.sock'])
-export function watchGrantPublication(root,poll,{fallbackMs=500}={}){
+export function watchGrantPublication(root,poll,{fallbackMs=500,names=grantNames}={}){
   let closed=false,queued=false,watcher=null
   const wake=()=>{
     if(closed||queued)return
@@ -55,7 +56,7 @@ export function watchGrantPublication(root,poll,{fallbackMs=500}={}){
   if(privateDir(root)){
     try{
       watcher=watch(root,{persistent:false},(_event,file)=>{
-        if(file==null||grantNames.has(file.toString()))wake()
+        if(file==null||names.has(file.toString()))wake()
       })
       watcher.on('error',closeWatcher)
     }catch{closeWatcher()}
@@ -133,6 +134,30 @@ export async function waitOwnIdle(controller,sessionId,signal){
   return false
 }
 
+// A private D-only pair is independent of old text/voice/first transport.
+// No wire/LLM/tool hooks, speech service/status or historical fixed goal.
+// Only the original signed owner lane may observe or delegate professional D.
+function applyDOnly(ctx,root,secret,reviewedScope){
+  let stopped=false,stopGrantWake=null
+  const lane=createNativeOwnerLane(ctx,null,{secret,dOnly:true,reviewedScope,
+    consume:g=>privateDir(root)&&consume(root,g),wake:()=>poll()})
+  function poll(){
+    if(stopped||!privateDir(root)||lane.busy())return
+    const path=join(root,'bridge.sock')
+    if(!socketOwned(path))return
+    const g=readOwnerGrant(join(root,'grant.json'),secret)
+    if(g)lane.accept(g,path)
+  }
+  for(const event of ['loader/volatile-update','llm/adapters-updated','credentials/reference-updated',
+    'credentials/record-updated','loader/partial-dispose','deepseek-account/signed-out'])
+    ctx.on(event,()=>lane.revoke(),{global:true})
+  const cancelReady=ctx.appReady.onReady(()=>{
+    if(stopped||stopGrantWake!==null)return
+    stopGrantWake=watchGrantPublication(root,poll,{names:new Set(['grant.json','bridge.sock'])})
+  })
+  ctx.effect(()=>()=>{stopped=true;stopGrantWake?.();lane.close();cancelReady?.()})
+}
+
 export function apply(ctx,config={}){
   if(process.platform!=='linux'||typeof process.getuid!=='function')return
   if(!exact(config,[])&&!exact(config,['fixtureOrigin']))return
@@ -157,6 +182,18 @@ export function apply(ctx,config={}){
   // Explicit private installed launcher mode, never an ordinary pairing,
   // fixture origin or old voice-before-task path.
   const nativeListening=process.env.DSH_KOUWEN_NATIVE_LISTENING==='1'
+  const dOnlyMode=process.env.DSH_KOUWEN_NATIVE_D_ONLY
+  const dOnlyScope=process.env.DSH_KOUWEN_D_SCOPE_SHA256
+  if(dOnlyMode!==undefined||dOnlyScope!==undefined){
+    // No ambiguous mode or downgrade to old paired dispatch. Even an
+    // inactive legacy flag is rejected rather than silently interpreted.
+    if(dOnlyMode!=='1'||fixtureOrigin!==undefined||
+       dOnlyScope!==undefined&&!/^[a-f0-9]{64}$/.test(dOnlyScope)||
+       ['DSH_KOUWEN_VOICE_PREVIEW','DSH_KOUWEN_LISTENING_PREVIEW',
+        'DSH_KOUWEN_NATIVE_LISTENING','DSH_KOUWEN_DIRECT_FIRST'].some(k=>process.env[k]!==undefined))return
+    delete process.env.DSH_KOUWEN_D_SCOPE_SHA256
+    return applyDOnly(ctx,join(runtime,'kouwen-dsh-'+pairId),secret,dOnlyScope??null)
+  }
   if((listeningPreview&&(voicePreview||fixtureOrigin===undefined||nativeListening))||
      (nativeListening&&(voicePreview||fixtureOrigin!==undefined)))return
   const root=join(runtime,'kouwen-dsh-'+pairId),workspace=join(data,'kouwen','desktop-text-workspace')
@@ -242,14 +279,14 @@ export function apply(ctx,config={}){
   async function run(g,path){
     const controller=new AbortController()
     const timeout=setTimeout(()=>{retire(active?.lease);controller.abort()},Math.max(1,g.expiresAtMs-Date.now()))
-    let socket=null,l=null,iterator=null,completed=false,stage="goal_decode",promptInvoked=false,promptAccepted=false
+    let socket=null,l=null,iterator=null,scopeWitness=null,completed=false,stage="goal_decode",promptInvoked=false,promptAccepted=false
     active={controller,lease:null}
     const send=fields=>{
       if(!socket||socket.destroyed)return false
       const b=Buffer.from(JSON.stringify({taskId:g.taskId,revision:g.revision,requestId:g.requestId,...fields})+'\n')
       return b.length<=24576&&socket.write(b)===true
     }
-    const guard=()=>{if(!l||!live(l)||controller.signal.aborted)throw Error('KOUWEN_RETIRED')}
+    const guard=()=>{if(!l||!live(l)||controller.signal.aborted||scopeWitness!==null&&!scopeWitness.current())throw Error('KOUWEN_RETIRED')}
     const record=(next,terminal=false)=>{
       stage=next
       return send(diagnosticFacts(stage,terminal,promptInvoked,promptAccepted,l,fence.intact()))
@@ -273,24 +310,25 @@ export function apply(ctx,config={}){
       checkpoint('workspace_validate')
       if(!privateDir(workspace)||readdirSync(workspace).length!==0)throw Error('KOUWEN_WORKSPACE_DENIED')
       const id='session-'+randomUUID().replaceAll('-','')
-      l=addLease(id,g,text,checkRoute);l.signal=controller.signal;active.lease=l
+      l=addLease(id,g,text,async()=>scopeWitness?.current()===true&&await checkRoute()&&scopeWitness.current());l.signal=controller.signal;active.lease=l
       guard()
       checkpoint('workspace_create')
       const w=await ctx.workspaceRegistry.create(workspace);guard()
       checkpoint('workspace_identity')
-      if(!w||typeof w.id!=='string'||!w.id)throw Error('KOUWEN_WORKSPACE_DENIED')
+      scopeWitness=w&&workspaceWitness(ctx.workspaceRegistry,w.id,workspace)
+      if(!scopeWitness||!scopeWitness.current())throw Error('KOUWEN_WORKSPACE_DENIED')
       checkpoint('session_create')
       const created=await ctx.sessionController.create({workspaceId:w.id,sessionId:id,agentPreset:PRESET});guard()
       checkpoint('created_session_id')
       if(created?.sessionId!==id)throw Error('KOUWEN_SESSION_DENIED')
       checkpoint('created_workspace_membership')
-      if(!Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('KOUWEN_SESSION_DENIED')
+      if(!scopeWitness.current()||!Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('KOUWEN_SESSION_DENIED')
       checkpoint('created_preset')
       if(created.agentPreset!==PRESET)throw Error('KOUWEN_SESSION_DENIED')
       // Official selectModel also saves a global default. Select through the
       // exact actual live Agent without changing unrelated user preferences.
       checkpoint('agent_resolve')
-      // Verified actual alpha1 public controller receiver (not core AgentRegistry).
+      // Verified public controller receiver (not core AgentRegistry).
       const found=await ctx.sessionController.resolveAgent(id);guard()
       checkpoint('agent_identity')
       if(!found?.agent||found.agent.session.id!==id)throw Error('KOUWEN_SESSION_DENIED')

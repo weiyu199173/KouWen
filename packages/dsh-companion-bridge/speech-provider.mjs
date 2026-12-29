@@ -26,7 +26,7 @@ function readCurrent(check,signal){
 // import from the companion's optional peer or a second runtime.
 const OFFICIAL_ROW='speech-to-text-deepseek'
 const OFFICIAL_PACKAGE='@deepseek-ai/dsh-speech-to-text-deepseek'
-// Exact public 0.4.0-alpha.1 shipped apply function source fingerprint;
+// Exact public 0.4.0-rc.1 stable Linux shipped apply function source fingerprint;
 // the original complete AppImage and provider lib SHA were independently
 // verified. This fingerprint is not a whole-module source hash.
 const APPLY_HASH='d6e646f62f7abab6679f9df0ed1cca0ce0abbb54453ae26ae202982fbeb456d1'

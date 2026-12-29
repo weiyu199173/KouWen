@@ -1,9 +1,10 @@
+import {rc1,fixtureModule,fixtureModuleUrl,fixtureWorkspace} from './official-fixture-runtime.mjs'
 // Public rc.4 actual account status method, synthetic nonsecret route data.
 // No real account/configuration, model, network or credential resolution.
 import assert from 'node:assert/strict'
-import * as plugin from '../../xk-agent/node_modules/@deepseek-ai/dsh-llm-deepseek-account/lib/index.js'
-import * as accountNs from '../../xk-agent/node_modules/@deepseek-ai/dsh-deepseek-account/lib/index.js'
-import {AgentDefaultModelConfig} from '../../xk-agent/node_modules/@deepseek-ai/dsh-agent-default-model/lib/index.js'
+const plugin=await fixtureModule('dsh-llm-deepseek-account')
+const accountNs=await fixtureModule('dsh-deepseek-account')
+const {AgentDefaultModelConfig}=await fixtureModule('dsh-agent-default-model')
 import {openOfficialDshReceiver,describeOfficialDshReceiver,DSH_MESSAGES_ENDPOINT} from '../official-dsh-receiver.mjs'
 let stored=true,readCount=0,model='deepseek-v4-pro',effort='max',route='deepseek-account'
 const config={baseURL:'https://api.deepseek.com/anthropic',thinking:'enabled',reasoningEffort:'high'}

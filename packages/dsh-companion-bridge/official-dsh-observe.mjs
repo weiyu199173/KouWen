@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto'
 import {exact} from './contract.mjs'
 import {loadOfficialDshServices} from './official-dsh-executor.mjs'
+import {workspaceWitness} from './workspace-scope.mjs'
 
 const sha=s=>createHash('sha256').update(s).digest('hex')
 const raw=v=>v?.[Symbol.for('cordis.original')]??v
@@ -226,12 +227,12 @@ export function createOfficialDshObserver(ctx,owner){
   function lookup(s,signal,stopId=null){
     if(closed||!(signal instanceof AbortSignal)||signal.aborted||svc.current()!==true||
        (stopId===null?owner.current(s):owner.stopCurrent(s,stopId))!==true)throw deny()
-    const workspace=svc.workspaces.get(s.workspaceId),session=svc.sessions.get(s.sessionId),agent=svc.agents.get(s.sessionId)
+    const scopeWitness=workspaceWitness(svc.workspaces,s.workspaceId,s.workspacePath)
+    const workspace=scopeWitness?.workspace,session=svc.sessions.get(s.sessionId),agent=svc.agents.get(s.sessionId)
     const current=()=>{try{
       if(closed||signal.aborted||svc.current()!==true||
          (stopId===null?owner.current(s):owner.stopCurrent(s,stopId))!==true||
-         !workspace||workspace.id!==s.workspaceId||workspace.path!==s.workspacePath||
-         raw(svc.workspaces.get(s.workspaceId))!==raw(workspace)||
+         !workspace||scopeWitness.current()!==true||
          !workspace.sessionIds.includes(s.sessionId)||svc.workspaces.archivedSessionIds.includes(s.sessionId)||
          !session||!agent||agent.id!==s.sessionId||raw(agent.session)!==raw(session)||
          raw(svc.sessions.get(s.sessionId))!==raw(session)||raw(svc.agents.get(s.sessionId))!==raw(agent)||

@@ -1,11 +1,11 @@
 {
   "name": "@kouwen/dsh-companion-bridge",
-  "version": "0.1.0-preview.7",
+  "version": "0.1.0-preview.9",
   "description": "Explicit one-shot KouWen companion text and experimental separate direct voice link to official DeepSeek Harness Desktop",
   "type": "module",
   "license": "MIT",
   "engines": {
-    "dsh": "0.4.0-alpha.1"
+    "dsh": "0.4.0-rc.1"
   },
   "exports": {
     ".": "./index.mjs",
@@ -21,6 +21,7 @@
     "speech-bridge.mjs",
     "speech-provider.mjs",
     "first-provider.mjs",
+    "workspace-scope.mjs",
     "official-dsh-executor.mjs",
     "official-dsh-observe.mjs",
     "official-dsh-receiver.mjs",

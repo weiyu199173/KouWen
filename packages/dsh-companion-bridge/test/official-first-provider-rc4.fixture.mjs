@@ -1,10 +1,11 @@
+import {rc1,fixtureModule,fixtureModuleUrl,fixtureWorkspace} from './official-fixture-runtime.mjs'
 
 import assert from 'node:assert/strict'
-import {Context} from '../../xk-agent/node_modules/@deepseek-ai/cordis/lib/index.js'
-import {AgentDefaultModelConfig} from '../../xk-agent/node_modules/@deepseek-ai/dsh-agent-default-model/lib/index.js'
-import {LlmRuntime} from '../../xk-agent/node_modules/@deepseek-ai/dsh-llm/lib/index.js'
-import {DeepSeekAdapter,resolveAdapterOptions} from '../../xk-agent/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js'
-import * as official from '../../xk-agent/node_modules/@deepseek-ai/dsh-llm-deepseek-api-key/lib/index.js'
+const {Context}=await fixtureModule('cordis')
+const {AgentDefaultModelConfig}=await fixtureModule('dsh-agent-default-model')
+const {LlmRuntime}=await fixtureModule('dsh-llm')
+const {DeepSeekAdapter,resolveAdapterOptions}=await fixtureModule('dsh-llm-deepseek')
+const official=await fixtureModule('dsh-llm-deepseek-api-key')
 import {createOfficialFirstProvider,FIRST_ENDPOINT} from '../first-provider.mjs'
 import {installWireFence} from '../wire-fence.mjs'
 const runtime=new Context()
@@ -151,4 +152,4 @@ assert.equal(posts,3)
 await badWire(async(url,init)=>{await fetch(url,init);await fetch(url,init)})
 assert.equal(posts,4)
 fence.dispose();globalThis.fetch=originalFetch
-console.log('official rc.4 first provider fixture: PASS (3 provider POST: completed, truncated, withdrawn; all unapproved wire attempts denied; second POST denied)')
+console.log((rc1?'rc.1':'rc.4')+' official first provider fixture: PASS (3 provider POST: completed, truncated, withdrawn; all unapproved wire attempts denied; second POST denied)')

@@ -9,10 +9,13 @@ import {exact,PROVIDER,MODEL} from './contract.mjs'
 import {createOfficialFirstProvider,FIRST_ENDPOINT} from './first-provider.mjs'
 import {createOfficialDshExecutor,loadOfficialDshServices} from './official-dsh-executor.mjs'
 import {createOfficialDshObserver,checkedObservationScope} from './official-dsh-observe.mjs'
-import {openOfficialDshReceiver,describeOfficialDshReceiver} from './official-dsh-receiver.mjs'
+import {openOfficialDshReceiver,describeOfficialDshReceiver,DSH_MESSAGES_ENDPOINT} from './official-dsh-receiver.mjs'
+import {workspaceWitness} from './workspace-scope.mjs'
 
 const FIELDS=['kind','nonce','expiresAtMs','requestId','op','payloadHash']
 const OPS=['status','describe-d','first','d','d-status','d-stop']
+const D_ONLY_METADATA=new Set(['status','describe-d'])
+const D_ONLY_EXECUTION=new Set(['d','d-status','d-stop'])
 const MAX=131072
 const deny=()=>Error('KOUWEN_NATIVE_OWNER_DENIED')
 const sha=s=>createHash('sha256').update(s).digest('hex')
@@ -50,6 +53,15 @@ export function readOwnerGrant(path,secret){
 export function ownerReady(secret,g){
   return {kind:'owner-ready',protocol:'kouwen-native-owner-v3',nonce:g.nonce,requestId:g.requestId,op:g.op,
     proof:mac(secret,['kouwen-owner-ready-v3',g.nonce,g.requestId,g.op,g.payloadHash])}
+}
+// An old paired owner cannot impersonate a D-only owner or a different
+// reviewed descriptor. The future Host must verify this proof *before*
+// sending the payload. All legacy ready/admit/reply bytes remain unchanged.
+export function ownerDOnlyReady(secret,g,scopeSha256){
+  if(!(scopeSha256===null||hex(scopeSha256,64)))throw deny()
+  return {kind:'owner-ready',protocol:'kouwen-native-owner-d-only-v1',nonce:g.nonce,
+    requestId:g.requestId,op:g.op,scopeSha256,
+    proof:mac(secret,['kouwen-d-only-ready-v1',g.nonce,g.requestId,g.op,g.payloadHash,scopeSha256])}
 }
 export function ownerPayload(secret,g,value){
   if(!exact(value,['payload','proof'])||!value.payload||typeof value.payload!=='object'||
@@ -110,6 +122,19 @@ export function firstPayload(p,g){
   }catch{return false}
 }
 const DESC=['workspaceId','workspacePath','agentPreset','provider','model','reasoningEffort']
+// The reviewed descriptor is nonsecret. Bind the exact actual official
+// receiver, selected workspace and role together; the receiver fingerprint
+// alone would not constrain which directory or preset a new D can use.
+export function reviewedDDescriptorSha256(d){
+  if(!exact(d,[...DESC,'endpoint','configuration'])||
+     ![d.workspaceId,d.agentPreset,d.model].every(token)||d.agentPreset==='kouwen-native-text'||
+     !['deepseek-official','deepseek-account'].includes(d.provider)||
+     ![null,'off','low','high','max'].includes(d.reasoningEffort)||
+     typeof d.workspacePath!=='string'||!d.workspacePath.startsWith('/')||
+     d.workspacePath.includes('\0')||Buffer.byteLength(d.workspacePath)>4096||
+     d.endpoint!==DSH_MESSAGES_ENDPOINT||!hex(d.configuration,64))return null
+  return sha(JSON.stringify(['kouwen-d-only-reviewed-v1',...DESC.map(k=>d[k]),d.endpoint,d.configuration]))
+}
 async function describeD(ctx,selection,signal){
   if(!exact(selection,DESC)||![selection.workspaceId,selection.agentPreset,selection.model].every(token)||
      selection.agentPreset==='kouwen-native-text'||!['deepseek-official','deepseek-account'].includes(selection.provider)||
@@ -121,10 +146,9 @@ async function describeD(ctx,selection,signal){
     const receiver=witness?.descriptor
     if(!receiver||receiver.provider!==selection.provider||receiver.model!==selection.model||
        receiver.reasoningEffort!==selection.reasoningEffort)return null
-    const w=s.workspaces.get(selection.workspaceId)
+    const scopeWitness=workspaceWitness(s.workspaces,selection.workspaceId,selection.workspacePath)
     const current=()=>{
-      return !signal.aborted&&witness.current()&&s.current()&&raw(s.workspaces.get(selection.workspaceId))===raw(w)&&
-        w?.id===selection.workspaceId&&w.path===selection.workspacePath
+      return !signal.aborted&&witness.current()&&s.current()&&scopeWitness?.current()===true
     }
     if(!current())return null
     const preset=await s.presets.resolve(selection.agentPreset)
@@ -135,9 +159,17 @@ async function describeD(ctx,selection,signal){
   }catch{return null}
 }
 
-export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst=false}){
+export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst=false,dOnly=false,reviewedScope=null}){
+  if(typeof dOnly!=='boolean'||typeof directFirst!=='boolean'||!hex(secret,64)||
+     (dOnly ? fence!==null||directFirst||!(reviewedScope===null||hex(reviewedScope,64)) :
+              reviewedScope!==null||typeof fence?.intact!=='function'))throw deny()
   let first=null,dsh=null,observer=null,active=null,closed=false
-  const getFirst=()=>{if(directFirst)return null;try{return first??=createOfficialFirstProvider(ctx,fence)}catch{return null}}
+  // No old wire/first fence in D-only operation. The original full DSH
+  // executor uses its own authenticated live reservation, actual recipient,
+  // workspace and preset witnesses and real Session insertion proof.
+  const descriptorAllowed=d=>d?.current()===true&&(!dOnly||reviewedScope===null||
+    reviewedDDescriptorSha256(d.descriptor)===reviewedScope)
+  const getFirst=()=>{if(dOnly||directFirst)return null;try{return first??=createOfficialFirstProvider(ctx,fence)}catch{return null}}
   const dCurrent=scope=>!!active&&active.current()&&active.scope!==null&&active.dshCurrent?.()===true&&same(active.scope,scope)
   const getDsh=()=>{try{return dsh??=createOfficialDshExecutor(ctx,{current:dCurrent,
     consume:scope=>{if(!dCurrent(scope)||active.consumed)return false;active.consumed=true;return true}})}catch{return null}}
@@ -154,7 +186,7 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst
   async function run(g,path,entry){
     const c=entry.controller,signal=c.signal,deadline=performance.now()+Math.max(0,g.expiresAtMs-Date.now())
     const current=entry.current=()=>!closed&&active===entry&&!signal.aborted&&
-      Date.now()<g.expiresAtMs&&performance.now()<deadline&&fence.intact()
+      Date.now()<g.expiresAtMs&&performance.now()<deadline&&(dOnly||fence.intact())
     const limit=setTimeout(()=>c.abort(),Math.max(1,g.expiresAtMs-Date.now()))
     let socket,seq=0,attempted=false
     async function write(value){
@@ -172,7 +204,7 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst
       const payload=readOne(socket,signal)
       // readOne rejects on close while ready write is pending.
       payload.catch(()=>{})
-      await write(ownerReady(secret,g))
+      await write(dOnly?ownerDOnlyReady(secret,g,reviewedScope):ownerReady(secret,g))
       const p=ownerPayload(secret,g,await payload)
       socket.on('data',()=>c.abort())
       if(!current()||p===null)throw deny()
@@ -185,9 +217,10 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst
         const dReceiver=dService?await describeOfficialDshReceiver(ctx,signal):null
         await send('status',{first:description,dService,dReceiver})
       }else if(g.op==='describe-d'){
-        await send('d-description',{descriptor:(await describeD(ctx,p,signal))?.descriptor??null})
+        const d=await describeD(ctx,p,signal)
+        await send('d-description',{descriptor:descriptorAllowed(d)?d.descriptor:null})
       }else if(g.op==='first'){
-        if(directFirst||!firstPayload(p,g))throw deny()
+        if(dOnly||directFirst||!firstPayload(p,g))throw deny()
         const provider=getFirst(),reservation=provider&&await provider.reserve({configuration:p.configuration,
           signal,current,wantFrame:false,maxTokens:p.maxTokens})
         if(!reservation){await send('error',{status:'not_admitted'});return}
@@ -205,7 +238,7 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst
         const scope=checkedObservationScope(p.scope)
         const selection=Object.fromEntries(DESC.map(k=>[k,scope[k]]))
         const d=await describeD(ctx,selection,signal)
-        if(!current()||d?.current()!==true||d.descriptor.configuration!==scope.configuration||
+        if(!current()||!descriptorAllowed(d)||d.descriptor.configuration!==scope.configuration||
            d.descriptor.endpoint!==scope.endpoint){await send('d-observation',{status:'unavailable',proof:null,answer:null});return}
         const obs=getObserver()
         if(!obs){await send('d-observation',{status:'unavailable',proof:null,answer:null});return}
@@ -222,7 +255,7 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst
            !hex(p.configuration,64))throw deny()
         const selection=Object.fromEntries(DESC.map(k=>[k,p.scope[k]]))
         const d=await describeD(ctx,selection,signal)
-        if(!current()||d?.current()!==true||d.descriptor.configuration!==p.configuration){await send('receipt',{status:'not_admitted',session_ref:null,proof:null});return}
+        if(!current()||!descriptorAllowed(d)||d.descriptor.configuration!==p.configuration){await send('receipt',{status:'not_admitted',session_ref:null,proof:null});return}
         const executor=getDsh()
         if(!executor){await send('receipt',{status:'not_admitted',session_ref:null,proof:null});return}
         // Authenticated Host payload is sent only after its durable exact
@@ -245,7 +278,11 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst
     }
   }
   function accept(g,path){
-    if(closed||active!==null||!consume(g))return false
+    // Metadata-only D setup cannot execute or receive a goal/Session
+    // payload, and D-only never admits first/ASR or any legacy task op.
+    if(closed||active!==null||
+       dOnly&&!(D_ONLY_METADATA.has(g?.op)||reviewedScope!==null&&D_ONLY_EXECUTION.has(g?.op))||
+       !consume(g))return false
     const entry={controller:new AbortController(),current:()=>false,scope:null,consumed:false,op:g.op,stopId:null}
     active=entry
     void run(g,path,entry)

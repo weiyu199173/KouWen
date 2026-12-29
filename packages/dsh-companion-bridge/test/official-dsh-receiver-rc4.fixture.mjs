@@ -1,8 +1,9 @@
+import {rc1,fixtureModule,fixtureModuleUrl,fixtureWorkspace} from './official-fixture-runtime.mjs'
 // Independent public official DSH receiver metadata, no real credential,
 // model, configured app, or network. Effective config/status synthetic.
 import assert from 'node:assert/strict'
-import * as plugin from '../../xk-agent/node_modules/@deepseek-ai/dsh-llm-deepseek-api-key/lib/index.js'
-import {AgentDefaultModelConfig} from '../../xk-agent/node_modules/@deepseek-ai/dsh-agent-default-model/lib/index.js'
+const plugin=await fixtureModule('dsh-llm-deepseek-api-key')
+const {AgentDefaultModelConfig}=await fixtureModule('dsh-agent-default-model')
 import {openOfficialDshReceiver,describeOfficialDshReceiver,DSH_MESSAGES_ENDPOINT} from '../official-dsh-receiver.mjs'
 let base='https://api.deepseek.com/anthropic',fallback=undefined,model='deepseek-v4-pro',effort='max',configured=true
 const config={baseURL:{get:()=>base},thinking:{get:()=> 'enabled'},reasoningEffort:{get:()=> 'high'}}

@@ -1,25 +1,26 @@
+import {rc1,fixtureModule,fixtureModuleUrl,fixtureWorkspace} from './official-fixture-runtime.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
-import * as api from '../../xk-agent/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js'
-import * as messages from '../../xk-agent/node_modules/@deepseek-ai/dsh-llm/lib/index.js'
-import {Session} from '../../xk-agent/node_modules/@deepseek-ai/dsh-session-store/lib/index.js'
-import {ArraySessionData} from '../../xk-agent/node_modules/@deepseek-ai/dsh-session-data/lib/index.js'
-import {checkSessionLog,buildSessionHeader} from '../../xk-agent/node_modules/@deepseek-ai/dsh-session/lib/index.js'
-import '../../xk-agent/node_modules/@deepseek-ai/dsh-agent/lib/index.js'
+const api=await fixtureModule('dsh-api-session-controller')
+const messages=await fixtureModule('dsh-llm')
+const {Session}=await fixtureModule('dsh-session-store')
+const {ArraySessionData}=await fixtureModule('dsh-session-data')
+const {checkSessionLog,buildSessionHeader}=await fixtureModule('dsh-session')
+await fixtureModule('dsh-agent')
 import {createOfficialDshObserver} from '../official-dsh-observe.mjs'
 const sha=s=>createHash('sha256').update(s).digest('hex')
 // Exact published runtime source, not an invented active-cancel service.
 // Re-audit before transferring the rc.4 finding to another SDK revision.
-for(const [pkg,hash] of Object.entries({
+if(rc1){for(const pkg of ['dsh-api-session-controller','dsh-agent','dsh-agent-loop'])fixtureModuleUrl(pkg)}else for(const [pkg,hash] of Object.entries({
   'dsh-api-session-controller':'b01d403a8519fe3f1b18fd7f4a1733b345c0465582776f594d8d13b3b0310c28',
   'dsh-agent':'337db845f34d05255be899166299be01c56b0d92c46dddcf2b7f07eafafd6587',
   'dsh-agent-loop':'0fd3fdba8bc06c1b88e364495b93ee19809f6ea55eb9d00ab52268b2dc3c14d0'
 }))assert.equal(sha(readFileSync(new URL('../../xk-agent/node_modules/@deepseek-ai/'+pkg+'/lib/index.js',import.meta.url))),hash)
 const id=n=>'session-'+n.toString(16).padStart(32,'0')
 const req=n=>n.toString(16).padStart(32,'0')
-const sessions=new Map(),agentMap=new Map(),workspace={id:'approved',path:'/synthetic-selected',sessionIds:[]}
-const workspaces={get:k=>k===workspace.id?workspace:undefined,archivedSessionIds:[]}
+const sessions=new Map(),agentMap=new Map()
+const {workspace,workspaces,env}=fixtureWorkspace('approved','/synthetic-selected')
 const presets={resolve:async id=>({id}),composedPreset:()=> 'workbench'}
 const persistence={stat:async id=>sessions.has(id)?{header:sessions.get(id).header}:undefined}
 const agents={get:k=>agentMap.get(k),turnBoundaryOf:()=>({openTurnStartSeq:null,lastTurn:0})}
@@ -188,5 +189,13 @@ assert.equal(x.proof.turn,1);assert.ok(x.proof.eventSeq>=targetCut)
 assert.equal(cancels,0);assert.equal(spent.has(activeId),false)
 assert.equal((await observer.observe(queuedNeighbor.scope,signal)).status,'queued')
 assert.equal(otherActive.session.seq,otherCut);assert.equal((await observer.observe(otherActive.scope,signal)).status,'running')
+if(rc1){
+  const before=queuedNeighbor.session.seq
+  env.resources.push({kind:'dir',path:'/unapproved'})
+  assert.equal((await observer.observe(queuedNeighbor.scope,signal)).status,'unavailable')
+  assert.equal((await observer.stop(queuedNeighbor.scope,req(999),signal)).status,'not_admitted')
+  assert.equal(queuedNeighbor.session.seq,before)
+  env.resources.pop()
+}
 observer.close();assert.equal((await observer.observe(a.scope,signal)).status,'unavailable')
-console.log('actual rc.4 Session log lifecycle: queued/running/completed/failed/aborted/exact pending stop/foreign/target proof PASS; synthetic events only')
+console.log((rc1?'rc.1':'rc.4')+' actual Session log lifecycle: queued/running/completed/failed/aborted/exact pending stop/foreign/target proof PASS; synthetic events only')

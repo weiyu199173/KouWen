@@ -1,18 +1,18 @@
+import {rc1,fixtureModule,fixtureModuleUrl,fixtureWorkspace} from './official-fixture-runtime.mjs'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import * as api from '../../xk-agent/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js'
-import * as messages from '../../xk-agent/node_modules/@deepseek-ai/dsh-llm/lib/index.js'
-import {Session} from '../../xk-agent/node_modules/@deepseek-ai/dsh-session-store/lib/index.js'
-import {ArraySessionData} from '../../xk-agent/node_modules/@deepseek-ai/dsh-session-data/lib/index.js'
-import {checkSessionLog,buildSessionHeader} from '../../xk-agent/node_modules/@deepseek-ai/dsh-session/lib/index.js'
-import '../../xk-agent/node_modules/@deepseek-ai/dsh-agent/lib/index.js'
+const api=await fixtureModule('dsh-api-session-controller')
+const messages=await fixtureModule('dsh-llm')
+const {Session}=await fixtureModule('dsh-session-store')
+const {ArraySessionData}=await fixtureModule('dsh-session-data')
+const {checkSessionLog,buildSessionHeader}=await fixtureModule('dsh-session')
+await fixtureModule('dsh-agent')
 import {createOfficialDshExecutor} from '../official-dsh-executor.mjs'
 const sha=s=>createHash('sha256').update(s).digest('hex')
 const sessionId=n=>'session-'+n.toString(16).padStart(32,'0')
 const requestId=n=>n.toString(16).padStart(24,'0')
 const sessions=new Map(),agentMap=new Map()
-const workspace={id:'owned-project',path:'/synthetic-owned-project',sessionIds:[]}
-const workspaces={get:id=>id===workspace.id?workspace:undefined,archivedSessionIds:[]}
+const {workspace,workspaces,env}=fixtureWorkspace('owned-project','/synthetic-owned-project')
 let creates=0,followups=0,replacements=0,afterCreate=null,afterFollowup=null
 let current=true,allowed=true
 const controller=Object.create(api.SessionController.prototype)
@@ -118,5 +118,18 @@ assert.equal(creates,3);assert.equal(followups,5)
 afterFollowup=null
 assert.equal((await carrier.dispatch(crash,'ambiguous insertion',signal)).status,'not_admitted')
 assert.equal(creates,3);assert.equal(followups,5)
+if(rc1){
+  env.resources.push({kind:'dir',path:'/unapproved'})
+  const rejected=make(14,'multi-folder denied',{sessionId:sessionId(14)})
+  assert.equal((await carrier.dispatch(rejected,'multi-folder denied',signal)).status,'not_admitted')
+  assert.equal(creates,3);assert.equal(followups,5)
+  env.resources.pop();env.updatedAt='fixture-v2'
+  const changed=make(15,'resource changed at create',{sessionId:sessionId(15)})
+  afterCreate=()=>{env.resources.push({kind:'dir',path:'/unapproved'});env.updatedAt='fixture-v3'}
+  assert.equal((await carrier.dispatch(changed,'resource changed at create',signal)).status,'unknown')
+  assert.equal(creates,4);assert.equal(followups,5)
+  env.resources.pop();afterCreate=null
+  assert.equal((await carrier.dispatch(changed,'resource changed at create',signal)).status,'not_admitted')
+}
 carrier.close();assert.equal((await carrier.dispatch(make(13,'closed',{sessionId:sessionId(13)}),'closed',signal)).status,'not_admitted')
-console.log('official rc.4 D carrier fixture: PASS (original Session+message log; synthetic create/resolve/Agent inbox; no external execution)')
+console.log((rc1?'rc.1':'rc.4')+' official D carrier fixture: PASS (original Session+message log; synthetic create/resolve/Agent inbox; no external execution)')
