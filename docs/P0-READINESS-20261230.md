@@ -94,3 +94,5 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 ### 键盘首轮本机启动整改
 
 真实文字未进入 Host；启动计数 scopeAccepted=3、newOwnerAttempt=2、reuseOwnerAttempt=1，却仅 generationLaunched=1/typedGateReady=1。第一次键盘冷启在原生 owner 准备阶段未成功，实际具体失败类别此前未留证，不能声称已证明唯一原因。增加固定匿名 owner 启动阶段计数。仅独立只读 P0 中收到原 OwnerGeneration 的明确 typed early-exit（真实 brain 已回收并 drain、尚未创建原生客户端，也未提交模型）且原授权仍当前时，允许一次全新代次的安全恢复；任意 RuntimeError/超时或未核实状态不重试，撤权仍拒绝。源码 94/94 回归，新测试覆盖真实惰性子进程退出证明、冷键盘恢复、无证据失败不重试、撤权不恢复。离线重建已安装引擎轮与上一轮比仅 owner_generation.py 及 RECORD 不同，SHA256 3efa6c146ac2761b3bacfa6f44b2d5dc34b9b14703cc0b57023153b935000aa9，实际 import 已核对一致。真实下一次冷启动待复验。
+
+02:10 实际安装版复跑 116/116 通过（原冷启动/权限、直连 ASR、停顿、实际离屏 WebKit、新回复窗口）。新版向导已启动等待真人先冷键盘再开麦，不自动开启或执行。用户询问语音直接答复；已核实官方公开 ASR 文档为整段音频转写，Flash 文档为文本+图像，暂未公开同一音频+图像推理接口，保留可替换传输边界不臆造能力。
