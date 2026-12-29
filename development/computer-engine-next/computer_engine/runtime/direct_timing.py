@@ -12,6 +12,7 @@ WINDOW=128
 COUNTS=("postAttempt","responseHeaders","exhausted","strictVerified")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
+FRAME_COUNTS=("prePostFrameMiss","prePostFrameRenewed")
 ACTION_SPANS=("reserveFrameAge","reserveToFirstInputIntent","inputIntentToAck","ackToNextInputIntent","ackToIndependentEffect","reserveToVerifiedTask")
 
 class DirectTiming:
@@ -39,6 +40,7 @@ class DirectTiming:
                 scale=1 if name=="jpegBytes" else 1e6
                 def q(f):return round(nums[ceil(len(nums)*f)-1]/scale,3)
                 durations[name]={"n":len(nums),"p50":q(.5),"p95":q(.95)}
+            if lane=="native":cn=(*cn,*(n for n in FRAME_COUNTS if (lane,n) in counts))
             out[lane]={"counts":{n:counts.get((lane,n),0) for n in cn},"samples":durations}
         return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out}
     def emit_once(self):
@@ -65,7 +67,7 @@ def checked_summary(raw):
         for lane,node in out["lanes"].items():
             cn=ACTION_COUNTS if lane=="native" else COUNTS
             sn=ACTION_SPANS if lane=="native" else SPANS
-            if (set(node)!={"counts","samples"} or set(node["counts"])!=set(cn) or not set(node["samples"])<=set(sn)
+            if (set(node)!={"counts","samples"} or not set(cn)<=set(node["counts"])<=set(cn+(FRAME_COUNTS if lane=="native" else ())) or not set(node["samples"])<=set(sn)
                     or any(type(v) is not int or not 0<=v<2**53 for v in node["counts"].values())):return None
             for v in node["samples"].values():
                 if (set(v)!={"n","p50","p95"} or type(v["n"]) is not int or not 1<=v["n"]<=WINDOW

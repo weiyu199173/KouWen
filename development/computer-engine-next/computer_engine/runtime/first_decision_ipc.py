@@ -344,6 +344,7 @@ class _Entry:
     state: str = "reserved"
     consumed: bool = False
     execution_barrier: object = None
+    previous_nonce: str | None = None # accepts only exact Stop, never an old request/claim
 
 
 class FirstOwnerIPC:
@@ -461,6 +462,14 @@ class FirstOwnerIPC:
             if value.get("op")=="cancel" and exact(value,base) and self._stop_transferred(value):
                 return {**value,"op":"retired","local_only":True}
             return None
+        # Host Stop may cross the single local pre-POST frame renewal.
+        # Both nonces name this exact input; the old nonce accepts only cancel.
+        if (value.get("op")=="cancel" and exact(value,base) and e.previous_nonce is not None
+                and value["nonce"]==e.previous_nonce and value["v"]==e.header["v"]
+                and value["header_hash"]==e.reserved["header_hash"]
+                and value.get("target_set_hash")==e.header.get("target_set_hash")):
+            self._cancel(e)
+            return self._reply(e,"retired",local_only=True)
         if (value["v"]!=e.header["v"] or value["nonce"]!=e.reserved["nonce"]
                 or value["header_hash"]!=e.reserved["header_hash"]
                 or value.get("target_set_hash")!=e.header.get("target_set_hash")):
@@ -485,10 +494,6 @@ class FirstOwnerIPC:
             if not self._multi_target or not validate(h):raise ValueError("unnegotiated v2 reserve")
         elif not valid_header(h):raise ValueError("invalid first reserve")
         h=deepcopy(h) if is_multi else dict(h)
-        def unavailable():
-            r={"v":h["v"],"op":"unavailable","request_id":h["request_id"],"header_hash":digest(h)}
-            if is_multi:r["target_set_hash"]=h["target_set_hash"]
-            return r
         rid=h["request_id"]
         now=self._now()
         if (self._closed or self._channel() is not True or h["owner_generation"]!=self.generation
@@ -503,7 +508,17 @@ class FirstOwnerIPC:
         if rid in self._seen or rid in self._active:return None
         self._highwater=h["request_seq"]
         self._seen[rid]=h["deadline_ns"]
-        if len(self._active)>=MAX_ACTIVE:return unavailable()
+        return self._open_entry(h)
+
+    def _open_entry(self,h,*,previous=None):
+        # Internal only. A second public reserve can never bypass highwater.
+        # Renewal is available only on a proved unsent original v2 frame miss.
+        rid=h["request_id"];is_multi=h.get("v")==2
+        def unavailable():
+            r={"v":h["v"],"op":"unavailable","request_id":rid,"header_hash":digest(h)}
+            if is_multi:r["target_set_hash"]=h["target_set_hash"]
+            return r
+        if rid in self._active or len(self._active)>=MAX_ACTIVE:return unavailable()
         p=None
         try:
             p=self._prepare(dict(h))
@@ -527,7 +542,15 @@ class FirstOwnerIPC:
                 r={"v":1,"op":"reserved","request_id":rid,"nonce":secrets.token_hex(32),
                    "header_hash":digest(h),"frame_hash":digest(asdict(p.frame)) if p.frame is not None else None,
                    "max_tokens":p.max_tokens}
-            e=_Entry(h,p,r,asyncio.Event())
+            if previous is not None:
+                old=previous.reservation.frame
+                if (previous.header!=h or not is_multi or previous.previous_nonce is not None
+                        or type(old) is not FrameIdentity or type(p.frame) is not FrameIdentity
+                        or p.frame.epoch!=old.epoch or p.frame.mapping!=old.mapping
+                        or p.frame.frame_seq<=old.frame_seq or p.frame.captured_ns<=old.captured_ns
+                        or p.max_tokens!=previous.reservation.max_tokens):
+                    raise ValueError("no fresh same-scope frame for unsent turn")
+            e=_Entry(h,p,r,asyncio.Event(),previous_nonce=previous.reserved["nonce"] if previous else None)
             self._active[rid]=e
             e.timer=asyncio.get_running_loop().call_later(max(0,h["deadline_ns"]-self._now())/1e9,self._cancel,e)
             return dict(r)
@@ -593,6 +616,26 @@ class FirstOwnerIPC:
             if type(result) is not FirstDecisionResult:
                 raise ValueError("invalid actual attempt result")
             e.result=result
+            if (result.status=="not_admitted" and result.preflight_frame_miss is True
+                    and e.header["v"]==2 and e.header.get("direct_grant") and e.previous_nonce is None
+                    and e.header["want_frame"] and e.reservation.frame is not None and self._live(e)):
+                # The attempt returned *before* entering provider.stream. Retire
+                # the stale lease, keep the original request, deadline, user/target
+                # hashes and grants. The Host must acknowledge the new frame and
+                # nonce before any provider can receive anything.
+                self._retire(e)
+                renewed=self._open_entry(e.header,previous=e)
+                if renewed is not None and renewed.get("op")=="reserved":
+                    metrics=getattr(e.reservation.provider,"_kouwen_timing",None)
+                    if metrics is not None:metrics.count("native","prePostFrameRenewed")
+                    try:self._emit(renewed)
+                    except Exception:
+                        fresh=self._active.get(e.header["request_id"])
+                        if fresh is not None and fresh.reserved==renewed:self._retire(fresh)
+                        raise
+                elif self._channel() is True:
+                    self._emit(self._reply(e,"receipt",status="not_admitted",model_terminal=False))
+                return
             if not self._live(e):
                 # No stale answer/proposal leaves the retired grant. A small
                 # local status may still reach the original current pair.
