@@ -32,6 +32,7 @@ class IntentReleaseProbe:
         try:
             rt=self.runtime;g=self.header["direct_grant"]
             return (getattr(rt,"_c3_intent_probe",None) is self and rt.live()
+                    and g.get("c3_intent_generation")==rt._c3_intent_generation
                     and rt._c2_last_transfer==self.old and rt.scope_epoch==self.header["authority_epoch"]
                     and rt.scope_key==rt.key(self.header,g) and time.monotonic_ns()<self.deadline
                     and (self.header["source"]!="voice" or g.get("c3_voice_generation")==rt._c3_voice_generation))
@@ -69,9 +70,19 @@ def retained_plan_ready(rt,h,identity):
         if old is None:return (relation=="new" and held_issue(o) is None),None
         if not _old_exact(rt,old,h):return False,None
         p,ref,j,s=old;task=o.tasks.get(ref.native_task_id)
-        if relation=="new":
-            if task.status!="done":return False,None
-        elif g.get("prior_c")!=asdict(ref) or getattr(s,"_c3_terminal_status",None) not in ("unknown","goal_paused"):
+        closing=relation=="new" and task.status=="queued"
+        if closing:
+            # Host may never have learned the old claim. Only a newer sealed
+            # goal may close this exact superseded park after real release.
+            park=getattr(s,"_c3_user_pause",None)
+            if not (park is not None and park.superseding and park.state in ("paused","unknown")
+                    and park.seed is s and park.ref==ref and park.job is j and park.current()
+                    and rt._c3_new_goal is None and h["task_id"]!=ref.task_id
+                    and g.get("c3_intent_generation")==rt._c3_intent_generation
+                    and g["c3_intent_generation"]>p.grant["c3_intent_generation"]):
+                return False,None
+        elif relation!="new" and (g.get("prior_c")!=asdict(ref)
+                or getattr(s,"_c3_terminal_status",None) not in ("unknown","goal_paused")):
             return False,None
         # No new proposal may overtake a physical release worker, even a
         # positive held report arriving while the release ACK is pending.
@@ -87,9 +98,16 @@ def retained_plan_ready(rt,h,identity):
         floor=getattr(s._proof,"identity",None) or s.binding.frame_identity
         last=max((a.native_clock.mono_ns for a in s.action_ledger.actions if a.native_clock is not None),default=floor.captured_ns)
         current=witness.frame_current(frame,identity) and identity.frame_seq>=floor.frame_seq and identity.captured_ns>=max(floor.captured_ns,last)
-        if current and s.action_ledger.ready and ledger_issue(s) is None:return True,None
-        if release is not None and release.current(probe,frame,identity):
-            probe.physical_release=release;return True,release
+        settled=current and s.action_ledger.ready and ledger_issue(s) is None
+        if settled or release is not None and release.current(probe,frame,identity):
+            if not settled:probe.physical_release=release
+            if not closing:return True,None if settled else release
+            # Reuse the original exact retirement. A subsequent fresh
+            # reserve must independently pass readiness after closure.
+            from .c3_new_goal import supersede_parked_goal,supersede_unknown_goal
+            retire=supersede_parked_goal if settled and park.state=="paused" else supersede_unknown_goal
+            asyncio.create_task(retire(probe))
+            return False,None
         if probe.physical_release is not None:return False,None # already attempted this exact model goal
         if not current or getattr(s,"_c3_terminal_status",None) not in ("unknown","stopped","interrupted","goal_paused"):return False,None
         if not witness.idle_current():return False,None

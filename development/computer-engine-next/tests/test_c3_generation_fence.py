@@ -116,3 +116,96 @@ class GenerationFence(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         self.assertFalse(self.physical())
         self.assertIsNone(self.s._direct_owner_runtime.executing)
+
+    async def test_retained_new_after_unobserved_old_claim_and_late_ack(self):
+        import json
+        from .test_c3_retained_intent_release import RetainedRelease
+        receive=self.s.receive
+        held=[]
+        posted=asyncio.Event()
+
+        async def delay(msg):
+            if not isinstance(msg,bytes) and json.loads(msg).get("type")=="computer.command.results" and not held:
+                held.append(msg)
+                posted.set()
+                return
+            return await receive(msg)
+
+        self.s.receive=delay
+        h,tx=self.tagged(self.transaction(1,source="voice"),1)
+        _,receipt=await self.submit(h,tx)
+        await self.accept(h,tx,receipt)
+        await asyncio.wait_for(posted.wait(),2)
+        seed=self.s._kouwen_active_c_seed
+        # No prior_c, as when Host has not learned the transferred ref.
+        fresh,new=self.tagged(self.transaction(2,source="voice",final="independent synthetic goal"),2)
+        _,decision=await self.submit(fresh,new)
+        self.assertEqual(decision["route"],"C")
+        await self.send(new.accept(decision,now_ns=0,current=lambda *_:True))
+        self.assertTrue((await self.event("retired"))["local_only"])
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08)
+        await self.frame("yellow",self.at+.15)
+        await self.native_state()
+
+        def probe(seq):
+            pair=RetainedRelease.tagged(self,fresh,new,seq,decision["goal"])
+            return self.tagged(pair,2)
+
+        before=len(self.posts)
+        await self.send(probe(3)[0])
+        await self.event("unavailable")
+        self.assertFalse(seed.action_ledger.ready)
+        self.assertEqual(len(self.posts),before)
+        self.assertEqual(len(self.physical()),1)
+        await receive(held[0])
+        await self.frame("cyan",self.at+.15)
+        await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertTrue(seed.action_ledger.ready)
+        self.assertTrue(seed._c3_user_pause.superseding)
+        await self.send(probe(4)[0])
+        await self.event("unavailable")
+        async with asyncio.timeout(1):
+            while self.states[-1]!="stopped":await asyncio.sleep(.01)
+        self.assertEqual(len(self.posts),before)
+        await self.frame("red",self.at+.15)
+        await self.native_state()
+        plan,plan_tx=probe(5)
+        _,planned=await self.submit(plan,plan_tx)
+        self.assertEqual(planned["goal"],decision["goal"])
+        self.assertEqual(len(self.posts),before+1)
+        self.release_continuation=asyncio.Event()
+        claim=await self.accept(plan,plan_tx,planned)
+        self.assertEqual(claim["native_ref"]["task_id"],new.envelope.request.task_id)
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        self.assertEqual(len(self.physical()),2)
+        self.assertNotIn("verified",self.states)
+
+    async def test_delayed_frame_after_park_timeout_allows_released_new_goal(self):
+        from .test_c3_retained_intent_release import RetainedRelease
+        await self.start()
+        fresh,new=self.tagged(self.transaction(2,source="voice",final="independent synthetic goal"),8)
+        _,decision=await self.submit(fresh,new)
+        await self.send(new.accept(decision,now_ns=0,current=lambda *_:True))
+        await self.event("retired")
+        async with asyncio.timeout(6):
+            while self.states[-1]!="unknown":await asyncio.sleep(.02)
+        self.assertEqual(len(self.physical()),1)
+        before=len(self.posts)
+        await self.frame("yellow",self.at+.15)
+        await self.native_state()
+        def probe(seq):
+            return self.tagged(RetainedRelease.tagged(self,fresh,new,seq,decision["goal"]),8)
+        await self.send(probe(3)[0])
+        await self.event("unavailable")
+        async with asyncio.timeout(2):
+            while self.states[-1]!="interrupted":await asyncio.sleep(.01)
+        self.assertEqual(len(self.posts),before)
+        await self.frame("cyan",self.at+.15)
+        await self.native_state()
+        await self.send(probe(4)[0])
+        await self.event("reserved")
+        self.assertNotIn("verified",self.states)
+        self.assertEqual(len(self.physical()),1)
