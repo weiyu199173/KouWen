@@ -163,6 +163,9 @@ class ActionLedger:
                 at=time.monotonic_ns();m.count("native","displayMarkIntent" if display_only else "inputIntent")
                 if not display_only and getattr(self.seed,"_c2",False):
                     label={"click":"c2ClickIntent","scroll":"c2ScrollIntent","type":"c2TypeIntent","press":"c2ReturnIntent"}.get(verb)
+                    if verb=="press":
+                        from .native_key_nav import KEY_NAV_KEYS
+                        if line in {"press "+"+".join(k) for k in KEY_NAV_KEYS}:label="c3KeyNavIntent"
                     if label is not None:m.count("native",label)
                 if not display_only:
                     if not self._observed_input and start is not None:m.sample("native","reserveToFirstInputIntent",at-start)

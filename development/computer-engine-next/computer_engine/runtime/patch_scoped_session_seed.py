@@ -384,6 +384,21 @@ EDITS += [('freefall/brain/loop.py',
   '                    result.status,result.summary="goal_paused","goal retained; actual state/budget '
   'unavailable"')]
 
+# Ordinary nonsecure editable field already positively proved by exact original
+# native click/field receipt. The original unknown-focus space floor should
+# not wrongly reject ordinary text when that positive proof exists. Never
+# replace any original AX facts; Return/submission and known protected fields
+# keep every original deterministic floor.
+EDITS += [('freefall/safety/gate.py',
+  '                native_document_return = cmd.verb == "press"\n'
+  '        if (system := self.system_check',
+  '                native_document_return = cmd.verb == "press"\n'
+  '            editable = getattr(self, "_kouwen_c3_editable_target", None)\n'
+  '            if (editable is not None and not targets and not focus and not under\n'
+  '                    and cmd.verb == "type" and not held and editable(cmd,frame) is True):\n'
+  '                targets = [{"role":"AXTextField","kouwen_native_editable_attested":True}]\n'
+  '        if (system := self.system_check')]
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name

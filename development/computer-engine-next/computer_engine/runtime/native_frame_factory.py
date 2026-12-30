@@ -181,6 +181,7 @@ class NativeFrameReceipt:
     target_signature:str|None=None
     focus:NativeFocusReceipt|None=None
     document_focus:object|None=None # exact NativeDocumentFocus typed sidecar parsed below
+    key_nav:object|None=None # separate actual selected C3 navigation focus, not editable
     def mapping(self):
         return FrameMapping(str(self.display),self.layout_revision,*self.source_size,*self.frame_size,self.region)
     def epoch(self,generation):
@@ -263,9 +264,11 @@ def parse_geometry(owner,raw,event):
     focus=parse_native_focus(owner,d,g,target_signature,now)
     from .native_document_focus import parse_native_document_focus
     document_focus=parse_native_document_focus(owner,d,g,target_signature,now)
+    from .native_key_nav import parse_key_nav
+    key_nav=parse_key_nav(owner,d,g,target_signature,now)
     receipt=NativeFrameReceipt(g["native_session"],g["seq"],g["display"],g["scope_kind"],g["scope_ref"],g["source_ref"],
         g["source_kind"],g["clock_ref"],g["capture_epoch"],g["layout_revision"],tuple(g["source_size"]),tuple(g["frame_size"]),
-        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic,target_signature,focus,document_focus)
+        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic,target_signature,focus,document_focus,key_nav)
     receipt.mapping() # actual dimensions/aspect/region, independently checked
     return frame,receipt
 
@@ -474,6 +477,58 @@ class NativeFrameFactory:
         r=self.receipt_for(frame)
         return r.document_focus if r is not None and C3_DOCUMENT_CAPABILITY in self.owner.capabilities and type(r.document_focus) is NativeDocumentFocus else None
 
+    def key_nav_for(self,frame):
+        from .native_key_nav import C3_KEY_NAV_CAPABILITY,NativeKeyNav
+        r=self.receipt_for(frame)
+        return (r.key_nav if r is not None and C3_KEY_NAV_CAPABILITY in self.owner.capabilities
+                and set(self.owner.displays)=={self.owner.display} and type(r.key_nav) is NativeKeyNav else None)
+
+    def create_c3_key_nav_witness(self,binding,frame,cmd,*,identity=None,max_age_ns=3_000_000_000):
+        """Exact actual original keyboard focus and signed same-display frames.
+        No synthetic point/window role, arbitrary text permission or OS action.
+        """
+        from .native_key_nav import key_nav_command,NativeKeyNav
+        from .verified_readback import native_clock_required
+        try:
+            base=binding.frame_identity;original=base if identity is None else identity
+            o=self.owner;mailbox=self.mailbox
+            if (not key_nav_command(cmd) or not self._c3_source_allowed(binding)
+                    or binding.dsh_session_ref is not None or binding.owner_generation!=self.generation
+                    or type(original) is not FrameIdentity or original.epoch!=base.epoch
+                    or original.mapping!=base.mapping or original.frame_seq<base.frame_seq
+                    or mailbox is None or original.epoch!=mailbox.epoch or self.identity_for(frame)!=original
+                    or not uint(max_age_ns,1,3_000_000_000)):return None
+            focus=self.key_nav_for(frame)
+            if type(focus) is not NativeKeyNav or not focus.permits(cmd):return None
+            def live():
+                return (self._c3_source_allowed(binding) and self.live() and self.mailbox is mailbox
+                    and o.platform=="linux" and o.mode=="drive" and o.consent is True and "drive" in o.modes
+                    and o.capture_mode=="screen" and not o.private_capture and o.frames_held is None
+                    and set(o.displays)=={o.display} and str(o.display)==original.mapping.display_ref
+                    and DISPLAY_WITNESS_CAPABILITY in o.capabilities and native_clock_required(o)
+                    and 0<=self.now_ns()-original.captured_ns<=max_age_ns
+                    and (identity is not None or self.now_ns()<binding.deadline_ns))
+            def signed(f,i):
+                r=self.receipt_for(f);p=self.key_nav_for(f)
+                return (r is not None and r.source_kind=="x11_sync" and r.scope_kind=="screen"
+                        and r.target_signature==focus.target_signature and r.native_session==o.id
+                        and r.display==o.display and r.epoch(self.generation)==i.epoch and r.mapping()==i.mapping
+                        and self.identity_for(f)==i and focus.same_focus(p))
+            def witness(i,latest):
+                try:
+                    if (i!=original or type(latest) is not FrameIdentity or latest!=self.latest
+                            or latest.epoch!=i.epoch or latest.mapping!=i.mapping or not live()
+                            or not 0<=latest.frame_seq-i.frame_seq<16):return False
+                    rows=[(f,k) for f,k,_,_ in self._identities if i.frame_seq<=k.frame_seq<=latest.frame_seq]
+                    if (len(rows)!=latest.frame_seq-i.frame_seq+1 or rows[0][0] is not frame or rows[0][1]!=i
+                            or rows[-1][0] is not self.latest_frame or rows[-1][1]!=latest):return False
+                    return (all(k.frame_seq==n and k.epoch==i.epoch and k.mapping==i.mapping and signed(f,k)
+                                for n,(f,k) in enumerate(rows,i.frame_seq))
+                            and self.latest==latest and live())
+                except Exception:return False
+            return witness if live() and signed(frame,original) else None
+        except Exception:return None
+
     def _c2_source_allowed(self,binding):
         from .chained_trial import is_chain_trial,direct_trial_source_allowed
         trial=getattr(getattr(getattr(self.owner,"_direct_owner_runtime",None),"selection",None),"c_trial",None)
@@ -532,6 +587,9 @@ class NativeFrameFactory:
                 a=cmd.args;x,y,r=a["x"],a["y"],a["r"]
                 return self._create_point_witness(binding,frame,(x-r,y-r),c2=True,
                     source_identity=identity,max_age_ns=max_age_ns,extra_point=(x+r,y+r),clip_c3=True)
+            from .native_key_nav import key_nav_command
+            if key_nav_command(cmd):
+                return self.create_c3_key_nav_witness(binding,frame,cmd,identity=identity,max_age_ns=max_age_ns)
             if cmd.verb not in C3_POINTER_VERBS:return None
             if cmd.verb!="drag":
                 return self._create_point_witness(binding,frame,(cmd.args["x"],cmd.args["y"]),

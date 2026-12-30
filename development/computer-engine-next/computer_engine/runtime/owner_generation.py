@@ -104,7 +104,8 @@ class OwnerGeneration:
                     or not direct_review.get("target_signature")):
                 raise ValueError("scroll trial requires exact reviewed display Drive")
             if is_c3_trial(direct_selection.c_trial):
-                if direct_review.get("action_profile")!=C3_POINTER_PROFILE or "c2_focus" in direct_review:
+                from .native_key_nav import C3_KEY_NAV_PROFILE
+                if direct_review.get("action_profile") not in (C3_POINTER_PROFILE,C3_KEY_NAV_PROFILE) or "c2_focus" in direct_review:
                     raise ValueError("exact C3 native action profile required")
             elif ("action_profile" in direct_review
                     or is_chain_trial(direct_selection.c_trial) and direct_review.get("c2_focus") is not True

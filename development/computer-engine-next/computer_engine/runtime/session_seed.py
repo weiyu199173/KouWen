@@ -169,6 +169,7 @@ class SessionSeed:
         if self._c2:brain.gate._kouwen_c2_navigation_target=self.c2_navigation_target
         if self._c3_goal is not None and self._c3_goal.selection is not None:
             brain.gate._kouwen_c3_document_target=self.c3_document_target
+            brain.gate._kouwen_c3_editable_target=self.c3_editable_target
 
     def plan_request(self, owner, task):
         """Only the original Session.plan may use the verified Host final.
@@ -255,16 +256,23 @@ class SessionSeed:
             from .native_frame_factory import native_factory
             from .chained_trial import C2_FOCUS_CAPABILITY
             o=self._owner;f=native_factory(o)
-            if (not self._c2 or self._c2_focus is None or f is None or
-                    C2_FOCUS_CAPABILITY not in o.capabilities or not self._task_current()):return None
+            if (not self._c2 or f is None or C2_FOCUS_CAPABILITY not in o.capabilities
+                    or not self._task_current()):return None
+            if self._c2_focus is None and not self.c3_pointer_profile():return None
             from .c2_quiescence import held_issue
             if held_issue(o) is not None:return None
             latest=f.latest_fresh(self.lease._age)
             source=f.focus_for(frame);actual=f.focus_for(f.latest_frame)
-            if (latest is None or source is None or actual is None or not source.same_field(self._c2_focus)
-                    or not source.same_field(actual) or (cmd is not None and cmd.verb=="press" and not source.navigation)):
+            if (latest is None or source is None or actual is None or not source.same_field(actual)
+                    or (cmd is not None and cmd.verb=="press" and not source.navigation)):
                 return None
-            return source
+            # The actual editable field may first appear one frame AFTER the
+            # original native click's first mechanical observation. Do not
+            # trap a valid later same-field proof or weaken C2 legacy.
+            if (self._c2_focus is None and self.c3_pointer_profile() and self.action_ledger.ready
+                    and self._c3_document_after_click(source)):
+                self._c2_focus=source
+            return source if source.same_field(self._c2_focus) else None
         except Exception:return None
 
     def _c3_document_after_click(self,focus):
@@ -311,6 +319,15 @@ class SessionSeed:
         return ((cmd.verb=="type" or cmd.verb=="press" and cmd.as_written=="press return")
                 and self.c2_target_current(frame,cmd) and self._c3_document_for(frame,cmd) is not None)
 
+    def c3_editable_target(self,cmd,frame):
+        """Positive native ordinary editable field, not Return or generic focus.
+        Preserve all actual original AX facts and security floors.
+        """
+        from .native_frame_factory import NativeFocusReceipt
+        return (self.c3_pointer_profile() and cmd.verb=="type"
+                and self.c2_target_current(frame,cmd)
+                and type(self._c2_focus_for(frame,cmd)) is NativeFocusReceipt)
+
     def c2_navigation_target(self,cmd,frame):
         """Adapt *only* a positively proved navigation-field capability.
 
@@ -326,13 +343,32 @@ class SessionSeed:
         if type(focus) is not NativeFocusReceipt or focus.navigation is not True:return None
         return {"role":"AXSearchField"} # normalized search/address navigation semantic only
 
+    def _c3_key_nav_for(self,frame,cmd=None):
+        from .native_key_nav import NativeKeyNav
+        from .native_frame_factory import native_factory
+        from .c2_quiescence import held_issue
+        try:
+            o=self._owner;f=native_factory(o)
+            if (not self.c3_pointer_profile() or f is None or not self._task_current()
+                    or held_issue(o) is not None or not self.action_ledger.ready):return None
+            p=f.key_nav_for(frame);current=f.latest_fresh(self.lease._age)
+            if (current is None or type(p) is not NativeKeyNav or not p.same_focus(f.key_nav_for(f.latest_frame))
+                    or cmd is not None and not p.permits(cmd)):return None
+            return p
+        except Exception:return None
+
     def c2_continuation_context(self,frame):
         from .native_document_focus import NativeDocumentFocus
         focus=self.scoped_focus_for(frame)
         goal=self._c3_goal.prompt_context() if self._c3_goal is not None else ""
+        if self.c3_pointer_profile():
+            from .native_key_nav import C3_KEY_NAV_CAPABILITY,focus_prompt
+            if C3_KEY_NAV_CAPABILITY in self._owner.capabilities:goal+=focus_prompt(self._c3_key_nav_for(frame))
         if type(focus) is NativeDocumentFocus:
             return "\nActual native same nonsecure multiline document field attested: short printable type or plain press return for a document newline; no other keys."+goal
-        if focus is None:return "\nNo native editable focus attested for this observation: only pointer actions now."+goal
+        if focus is None:
+            if self.c3_pointer_profile():return "\nNo native editable focus attested: no type or Return. Use actual available pointer or reviewed UI navigation only."+goal
+            return "\nNo native editable focus attested for this observation: only pointer actions now."+goal
         return ("\nActual native verified editable focus present; navigation Return is "
                 +("attested." if focus.navigation else "not attested."))+goal
 
@@ -472,7 +508,8 @@ class SessionSeed:
             if cmd is None:return recover(frame,i,"c2LineRejected") if c3 else reject("c2LineRejected")
             if cmd.verb=="circle" and (not self.c3_mark_profile() or not self._c3_goal.permits_mark()):
                 return reject("c2PlanContextRejected")
-            if cmd.verb in (C3_POINTER_VERBS|{"circle"} if c3 else ("click","scroll")):
+            from .native_key_nav import key_nav_command
+            if cmd.verb in (C3_POINTER_VERBS|{"circle"} if c3 else ("click","scroll")) or c3 and key_nav_command(cmd):
                 witness=(f.create_c3_target_witness(self.binding,frame,cmd,identity=i,max_age_ns=self.lease._age)
                     if c3 else f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
                                                    identity=i,max_age_ns=self.lease._age))
@@ -517,6 +554,14 @@ class SessionSeed:
         if not self._c2:return True
         if not self.c2_target_current(frame,cmd):return False
         from .chained_trial import C3_POINTER_VERBS
+        from .native_key_nav import key_nav_command
+        if self.c3_pointer_profile() and key_nav_command(cmd):
+            p=self._c3_key_nav_for(frame,cmd)
+            if (p is None or any(k in item for k in ("kouwen_focus","kouwen_document_focus","kouwen_key_nav"))
+                    or item.get("target") is not None):return False
+            item["kouwen_key_nav"]=p.wire()
+            return True
+        if "kouwen_key_nav" in item:return False
         if cmd.verb in (C3_POINTER_VERBS|{"circle"} if self.c3_pointer_profile() else ("click","scroll")):
             expected={"x":cmd.args.get("x",cmd.args.get("x1")),
                       "y":cmd.args.get("y",cmd.args.get("y1")),"display":frame.meta.get("display",0)}
@@ -622,6 +667,11 @@ class SessionSeed:
                 if (ok and self._action.verb in C3_POINTER_VERBS
                         and not c3_pointer_receipt_matches(self._c2_action_cmd,reply)):
                     self._c2_count("native","c3PointerReceiptRejected")
+                    return
+                from .native_key_nav import key_nav_command,key_nav_receipt_matches
+                if (ok and key_nav_command(self._c2_action_cmd)
+                        and not key_nav_receipt_matches(self._c2_action_cmd,reply)):
+                    self._c2_count("native","c3KeyNavReceiptRejected")
                     return
             from .verified_readback import COMMAND_CLOCK_FIELD
             self._ack={"cmd_id":cmd_id,"ok":ok,"at":reply["at"]}

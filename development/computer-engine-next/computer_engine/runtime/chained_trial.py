@@ -84,7 +84,9 @@ C3_POINTER_VERBS=frozenset(("move","click","double","drag","scroll"))
 
 def c3_first_verbs(capabilities):
     from .c3_display_mark import C3_MARK_CAPABILITY
-    return C3_POINTER_VERBS|({"circle"} if C3_MARK_CAPABILITY in capabilities else set())
+    from .native_key_nav import C3_KEY_NAV_CAPABILITY
+    return (C3_POINTER_VERBS|({"circle"} if C3_MARK_CAPABILITY in capabilities else set())
+            |({"press"} if C3_KEY_NAV_CAPABILITY in capabilities else set()))
 
 def c3_command_allowed(cmd,*,first=False):
     from freefall.commands import Command
@@ -105,7 +107,8 @@ def c3_command_allowed(cmd,*,first=False):
     if cmd.verb=="scroll":
         return (set(a)=={"x","y","dx","dy"} and all(type(v) is int for v in a.values())
                 and a["dx"]%120==0 and a["dy"]%120==0 and 120<=abs(a["dx"])+abs(a["dy"])<=480)
-    return not first and c2_command_allowed(cmd)
+    from .native_key_nav import key_nav_command
+    return key_nav_command(cmd) or (not first and c2_command_allowed(cmd))
 
 def c3_command_key(cmd):
     import json
@@ -152,7 +155,7 @@ C3_CONTINUE_PROMPT=(
     "move X Y, click X Y [left|right|middle] (single), double X Y or click X Y left x2, "
     "drag X1 Y1 X2 Y2 (different endpoints on selected screen; one bounded straight drag), "
     "scroll X Y DX DY (nonzero multiples of 120, combined magnitude at most 480). "
-    "All use current visible coordinates. No held input, hotkeys, open, clipboard, element IDs, scripts, "
+    "Pointer actions use current visible coordinates. No held input, arbitrary hotkeys, open, clipboard, element IDs, scripts, "
     "or batches. A short printable type line or press return is allowed only with current positively "
     "attested native same safe editable focus (Return requires native navigation or positive multiline document proof). Every action requires actual "
     "native acknowledgement, settled input and a fresh actual observation before the next. "

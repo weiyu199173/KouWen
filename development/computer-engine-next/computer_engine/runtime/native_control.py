@@ -56,7 +56,8 @@ def _direct_review(value):
     if "c2_focus" in value and (value["c2_focus"] is not True
             or value["screen"]!="selected-display" or value["input"]!="selected-display"
             or not _target_signature(value["target_signature"])):return False
-    if "action_profile" in value and (value["action_profile"]!="c3-goal-v1" or type(value["action_profile"]) is not str
+    from .native_key_nav import C3_KEY_NAV_PROFILE
+    if "action_profile" in value and (type(value["action_profile"]) is not str or value["action_profile"] not in ("c3-goal-v1",C3_KEY_NAV_PROFILE)
             or value["screen"]!="selected-display" or value["input"]!="selected-display"
             or not _target_signature(value["target_signature"])):return False
     actual=value["receiver"]
@@ -256,7 +257,8 @@ class NativePipeOwner:
         """
         try:
             if self.stopped_observed:return True
-            if not self.opened or not self.closed or type(self._direct_review) is not dict or self._direct_review.get("action_profile")!="c3-goal-v1":return False
+            from .native_key_nav import C3_KEY_NAV_PROFILE
+            if not self.opened or not self.closed or type(self._direct_review) is not dict or self._direct_review.get("action_profile") not in ("c3-goal-v1",C3_KEY_NAV_PROFILE):return False
             from .first_decision_ipc import strict_pairs
             async with self._poll_lock:
                 for _ in range(64):
