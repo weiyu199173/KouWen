@@ -23,6 +23,8 @@ from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_prio
 
 REPO=Path(__file__).resolve().parents[2]
 KEY_ENV="KOUWEN_FIRST_DEEPSEEK_API_KEY"
+WHOLE_X11_DESKTOP_ID=2147483647 # genuine reserved root target, never a physical monitor ID
+WHOLE_X11_DESKTOP_LABEL="Whole X11 desktop"
 PALETTES=(("black","熔金视界"),("white","冰蓝脉冲"),("silver","银蓝时痕"),("inferno","永恒炼狱"))
 
 @dataclass(frozen=True)
@@ -202,7 +204,12 @@ class Installed:
              "--native-list-owner-displays","--native-owner-executable",str(self.owner),
              "--native-owner-executable-sha256",self.owner_sha]
         r=subprocess.run(cmd,cwd=REPO,env=self.child_env(),capture_output=True,timeout=15,check=True)
-        return display_choices(r.stdout)
+        choices=display_choices(r.stdout)
+        # Only the new continuous desktop trial offers the measured root
+        # canvas. Historical trials keep their physical-display selection.
+        if self.c_trial!=C_TRIAL_GOAL_CONTINUOUS:
+            choices=[d for d in choices if d.id!=WHOLE_X11_DESKTOP_ID]
+        return choices
     def command(self,selected,*,consent,timings):
         if consent is not True or type(selected) is not Display:raise ValueError("explicit scope required")
         return [str(self.python),"-B","-m","desktop.qa.native_direct_entry",
@@ -248,10 +255,11 @@ def guide_scope_text(scope):
                       "X11：Command/Super + Shift + M 可切换麦克风；若快捷键被占用，仍可点击麦克风按钮。"))
     else:
         lines.append("仅键盘诊断：禁用麦克风与 ASR。请先正常退出已打开的 DSH。")
-    lines.append("显示器："+str(scope.target_label))
+    whole=scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and scope.target_label==WHOLE_X11_DESKTOP_LABEL
+    lines.append("屏幕范围：整个桌面（所有已连接显示器）" if whole else "显示器："+str(scope.target_label))
     if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and scope.input=="selected-display":
         lines.extend(("开麦至关麦为同一语音控制会话；云端首脑决定暂停、继续、改口或替换旧目标。键盘使用同一意图逻辑，不需逐动作授权。",
-                      "当前原生范围：指针移动、单双击、有限拖动与滚轮、对当前实际系统焦点输入短文本及回车，不依赖应用辅助功能接口；由首脑根据当前画面和你的明确指令决定输入内容。独立透明屏幕绘制：圈选、线条、箭头、自由笔触、高亮边框、中文及 Unicode 数学公式文字、区域擦除、撤销与清空（圈选10秒、其他绘制最多60秒，不抢占鼠标、不修改应用）。有限键盘导航：Esc、Tab/Shift+Tab、方向键、Home/End、PageUp/PageDown、Super、Alt+Tab、Ctrl+L；每步等待实际输入释放与新画面。目标未完成继续观察规划，未知动作不盲目重发。",
+                      "当前原生范围：指针移动、单双击、有限拖动与滚轮、系统原生短文本及回车，不需要程序焦点确认或应用辅助功能接口；由首脑根据当前画面和你的明确指令决定输入内容。独立透明屏幕绘制：圈选、线条、箭头、自由笔触、高亮边框、中文及 Unicode 数学公式文字、区域擦除、撤销与清空（圈选10秒、其他绘制最多60秒，不抢占鼠标、不修改应用）。有限键盘导航：Esc、Tab/Shift+Tab、方向键、Home/End、PageUp/PageDown、Super、Alt+Tab、Ctrl+L；每步等待实际输入释放与新画面。目标未完成继续观察规划，未知动作不盲目重发。",
                       f"运行资源：{scope.c3_max_actions} 动作 / {scope.c3_max_seconds//60} 分钟；资源用尽暂停保留目标，绝不是任务完成。",
                       "系统许可、Stop、撤权始终有效。旧C2及旧C3范围不继承；本原生候选不启用DSH，不允许后台输入、密码、未列出的快捷键或任意命令。"))
     elif scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and scope.input=="selected-display":
@@ -702,7 +710,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     add(permission,label(trial_title,"section-title"))
     scope_lines=label("先完成环境检测并选择显示器。","secondary",True)
     scope_lines.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);add(permission,scope_lines)
-    consent=Gtk.CheckButton(label="同意上述接收方、用途和选定显示器，直至我撤销");add(permission,consent)
+    consent=Gtk.CheckButton(label="同意上述接收方、用途及屏幕范围，直至我撤销");add(permission,consent)
     saved_scope_info=label("已授权此范围 · 可直接启动；开麦仍由你决定。" if installed.audio_transport=="direct"
                            else "已授权此范围 · 可直接启动（仅键盘）。","done",True)
     saved_scope_info.set_no_show_all(True);add(permission,saved_scope_info)
@@ -783,14 +791,20 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         checkrows.show_all();state.update(detecting=False,detected=True,ok=ok,displays=displays)
         checkstate.set_text("环境就绪 · 未采集音画" if ok else "检查未通过，请重试或退出至离线待命。")
         selected.remove_all()
-        for d in displays:selected.append(str(d.id),f"{d.label}  ·  {d.width} × {d.height}")
+        for d in displays:
+            name="整个桌面（所有已连接显示器）" if d.id==WHOLE_X11_DESKTOP_ID and d.label==WHOLE_X11_DESKTOP_LABEL else d.label
+            selected.append(str(d.id),f"{name}  ·  {d.width} × {d.height}")
         if displays:
-            # On an unchanged multi-display installation, do not default to
-            # a different monitor and manufacture a new review requirement.
-            try:prior=_saved_guide_display(installed,displays) if not design_preview else None
-            except (ValueError,OSError,sqlite3.Error):prior=None
-            if prior is not None:selected.set_active_id(str(prior.id))
-            else:selected.set_active(0)
+            whole=next((d for d in displays if d.id==WHOLE_X11_DESKTOP_ID and d.label==WHOLE_X11_DESKTOP_LABEL),None)
+            if installed.c_trial==C_TRIAL_GOAL_CONTINUOUS and whole is not None:
+                # Default to measured whole desktop. Previous physical-screen
+                # grant cannot match this new genuine target or expand silently.
+                selected.set_active_id(str(whole.id))
+            else:
+                try:prior=_saved_guide_display(installed,displays) if not design_preview else None
+                except (ValueError,OSError,sqlite3.Error):prior=None
+                if prior is not None:selected.set_active_id(str(prior.id))
+                else:selected.set_active(0)
         dsh_status=next((value for title,value,_ in rows if title=="官方 DSH"),"未就绪")
         versionline.set_text("官方 DSH · "+dsh_status)
         installconfirm.set_active(False);display_changed();retry.set_sensitive(True);gate();return False
