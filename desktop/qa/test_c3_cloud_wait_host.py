@@ -33,7 +33,8 @@ class CloudWaitHost(goal.GoalHost):
         self.warm()
         first="first computer goal";second="queued ordinary question"
         self.writer.plans[first]=("C","new","first goal")
-        self.writer.held_text.add(first);self.native_send(first)
+        self.writer.held_text.add(first)
+        self.writer.hold_claim_text.add(first);self.native_send(first)
         self.eventually(lambda:self.writer.pending)
         self.native_send(second)
         q=self.eventually(lambda:next((t for t in self.app.ingress._turns.values()
@@ -43,14 +44,21 @@ class CloudWaitHost(goal.GoalHost):
         self.assertFalse(any(t["alias"]=="t1" for t in q.header["targets"]))
         self.send_peer(self.writer.pending)
         self.eventually(lambda:self.answered(second))
-        old=self.app.native_c_prior();self.assertIsNotNone(old)
+        # The queued question may enter the model before the old physical
+        # claim is confirmed. It must not adopt an unconfirmed native ref.
+        self.assertIsNone(self.app.native_c_prior())
         h=self.writer.headers[original.request_id]
         self.assertEqual(h["request_seq"],original.request_seq)
         self.assertEqual(h["utterance_id"],original.utterance_id)
         self.assertEqual(h["deadline_ns"],original.deadline_ns)
-        self.assertEqual(h["direct_grant"]["prior_c"],asdict(old))
+        self.assertNotIn("prior_c",h["direct_grant"])
+        self.assertFalse(any(t["alias"]=="t1" for t in h["targets"]))
         self.assertIs(self.writer.observed_inputs[original.request_id],original)
         self.assertEqual(sum(m["text"]==second for m in self.writer.model_requests),1)
+        rid=self.eventually(lambda:next(iter(self.writer.delayed_claims),None))
+        self.send_peer(self.writer.delayed_claims[rid])
+        old=self.eventually(lambda:self.app.native_c_prior())
+        self.assertEqual(old.request_id,rid)
 
     def test_vad_fence_persists_after_asr_until_cloud_ordinary_answer_claim(self):
         self.warm();driver=Driver(self,ordered=True)
