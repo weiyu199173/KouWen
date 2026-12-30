@@ -292,6 +292,8 @@ def valid_reply_wire(value):
                     if r["native_task_id"] is not None and n["native_task_id"]!=r["native_task_id"]:return False
         elif extra or op in ("computer_state","reobserve"):return False
         legacy=_legacy_message(value)
+        if op=="receipt" and route=="A" and value.get("status")=="completed" and value.get("disposition") in ("pause","end"):
+            legacy["disposition"]="ready"
         # Only this v2 new C terminal wire may express clean retirement
         # without independent visual outcome. The v1 enum remains unchanged.
         if op=="computer_state" and value.get("status") in ("goal_paused","interrupted"):
@@ -367,6 +369,15 @@ def accept_message(header,reserved,receipt,*,retained_final=None,retained_goal_d
         raise ValueError("unbound completed result")
     row=_target_row(header,receipt);g=header["direct_grant"]
     route,rel=receipt["route"],receipt.get("relation")
+    if route=="A" and receipt.get("disposition") in ("pause","end"):
+        # Bind semantic control to the authenticated exact prior manifest,
+        # never to model-supplied native IDs or a generic A grant.
+        prior=next((t for t in header["targets"] if t["alias"]=="t1"),None)
+        if (header["source"]!="voice" or "c3_voice_generation" not in g
+                or not valid_native_c_ref(g.get("prior_c")) or prior is None
+                or prior["native_task_id"]!=g["prior_c"]["native_task_id"]
+                or reserved["frame_hash"] is None or g["input"]!="selected-display"):
+            raise ValueError("exact C3 voice goal control authority required")
     if [route,rel] not in g["allowed"] or route=="C" and reserved["frame_hash"] is None:
         raise ValueError("route not granted")
     direct={"route":route,"relation":rel,"task_id":header["task_id"] if row is None else row["task_id"],

@@ -109,6 +109,7 @@ class _Permit:
     retired:bool=False
     allow_new_transition:bool=False
     transition:str|None=None
+    model_control:str|None=None
     allow_suspend:bool=False
     suspended_resume:_SuspendedC|None=None
     resume_foreground:NativeCTaskRef|None=None
@@ -336,65 +337,72 @@ class NativeFirstApplication:
                         and admission.receipt.source._listening.approval.activation is a)
         except (AttributeError,TypeError):return False
 
-    def handle_voice_goal_control(self,receipt,scope):
-        """Only the original ingress after its one-use ListeningFinal claim."""
-        from computer_engine.runtime.c3_voice_control import voice_control_phrase
-        from computer_engine.runtime.multi_target_wire import valid_request_wire
-        command=voice_control_phrase(receipt.text)
-        if command is None or scope is None or scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS:return None
+    def _model_control_target(self,ticket):
+        # Only a current, claimed, reviewed voice ticket for the exact
+        # existing prior may control that prior. Model text/IDs never
+        # authorize a different task, microphone activation or scope.
+        p=ticket.selection.target
+        ref=self.native_c_prior();entry=self._c_observed
+        if (p.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or ticket.input.source!="voice"
+                or not self._voice_c_live(ticket.input,p.scope,p.consent)
+                or ref is None or ref!=p.c_prior or entry is None or entry[4]!=p.scope
+                or self._c_observed_voice_activation is not ticket.input.voice_activation
+                or self._c_observed_voice_generation!=ticket.input.source_generation
+                or entry[9] not in ("scheduled","running","goal_paused","unknown","handoff")
+                or not any(t.alias=="t1" and (t.task_id,t.prior_revision,t.native_task_id)==
+                   (ref.task_id,ref.revision,ref.native_task_id) for t in p.targets or ())):
+            return None
+        return ref,entry
+
+    async def apply_model_goal_control(self,ticket,fact,header):
+        """Only after the original model's exact verified C3-v2 A claim."""
+        from dataclasses import asdict
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt,valid_request_wire
         try:
-            activation=receipt.source._listening.approval.activation
-            ref=self.native_c_prior();entry=self._c_observed
-            if (not voice_activation_current(activation,scope,self.host._interaction_consent,receipt.generation)
-                    or ref is None or entry is None or entry[4]!=scope):return False
-            same_voice=(self._c_observed_voice_activation is activation
-                        and self._c_observed_voice_generation==activation.generation)
-            if command=="continue":
-                pending=self._c3_pause_pending
-                if same_voice and pending is not None and pending[:2]==(ref,activation):
-                    if pending[2] is not None:return False
-                    self._c3_pause_pending=(ref,activation,receipt)
+            with self.host.lock:
+                current=self._model_control_target(ticket)
+                if (type(fact) is not VerifiedTargetReceipt or fact.request_binding is not ticket.binding
+                        or fact.route!="A" or fact.disposition not in ("pause","end")
+                        or fact.target is not None or current is None or not self.grant_current(ticket)
+                        or ticket.selection.target.route!="A"):return False
+                ref,entry=current;activation=ticket.input.voice_activation
+                grant=header.get("direct_grant",{})
+                if (grant.get("prior_c")!=asdict(ref)
+                        or grant.get("c3_voice_generation")!=ticket.input.source_generation):return False
+                if fact.disposition=="pause" and entry[9]=="goal_paused":
+                    self._c3_user_paused=ref
+                    self.projection._items.pop(ticket.binding.request_id,None)
                     return True
-                if same_voice and entry[9]=="goal_paused":return None
-                # A still-unfinished temporary foreground is not permission
-                # to leap back to an older goal. Only the actual terminal
-                # foreground and exact original voice activation may offer
-                # explicit top-of-stack continuation in the existing FIFO.
-                return None if self._c3_suspended_top(scope,activation,receipt.generation,ref) is not None else False
-            if not same_voice:return False
-            if command=="end":
-                self._c3_pause_pending=None
-                return self.stop_task(ref.task_id,ref.revision) is True
-            if entry[9]=="goal_paused":
-                self._c3_user_paused=ref
-                return True
-            if self._c3_pause_pending is not None:return True
-            if entry[9] not in ("running","scheduled"):return False
-            wire=self.native_c_cancel(ref.task_id,ref.revision)
-            if wire is None:return False
-            wire=dict(wire,op="pause")
-            if not valid_request_wire(wire):return False
-            self._c3_pause_pending=(ref,activation,None)
-            async def submit():
-                try:
-                    with self.host.lock:
-                        pending=self._c3_pause_pending
-                        if (pending is None or pending[:2]!=(ref,activation) or self.native_c_prior()!=ref
-                                or not voice_activation_current(activation,scope,self.host._interaction_consent,receipt.generation)):return
-                    await self.pipe.send("kouwen.first.v1",wire)
-                    # No missing or rejected control may leave the Host
-                    # permanently blocking subsequent turns. An actual
-                    # goal_paused/unknown/terminal receipt clears earlier.
+                if fact.disposition=="pause" and entry[9] not in ("running","scheduled"):return False
+                wire=self.native_c_cancel(ref.task_id,ref.revision)
+                if wire is None:return False
+                if fact.disposition=="pause":
+                    wire=dict(wire,op="pause")
+                    if self._c3_pause_pending is not None:
+                        return self._c3_pause_pending[:2]==(ref,activation)
+                    self._c3_pause_pending=(ref,activation,None)
+                else:
+                    self._c3_pause_pending=None;self._c3_end_requested=ref
+                    self.ingress.stop(ref.task_id,ref.revision,c_prior=ref)
+                if not valid_request_wire(wire):return False
+            # Send the exact old native reserved identity before the current
+            # semantic decision can release its temporary VAD speech fence.
+            await self.pipe.send("kouwen.first.v1",wire)
+            with self.host.lock:
+                self.projection._items.pop(ticket.binding.request_id,None)
+            if fact.disposition=="pause":
+                async def expire():
                     await asyncio.sleep(6)
                     with self.host.lock:
-                        if self._c3_pause_pending is not None and self._c3_pause_pending[:2]==(ref,activation):
-                            self._c3_pause_pending=None
-                except Exception:
-                    with self.host.lock:
-                        if self._c3_pause_pending is not None and self._c3_pause_pending[:2]==(ref,activation):self._c3_pause_pending=None
-            asyncio.run_coroutine_threadsafe(submit(),self.loop)
+                        pending=self._c3_pause_pending
+                        if pending is not None and pending[:2]==(ref,activation):self._c3_pause_pending=None
+                asyncio.create_task(expire())
             return True
-        except Exception:return False
+        except Exception:
+            with self.host.lock:
+                pending=self._c3_pause_pending
+                if pending is not None and pending[1] is ticket.input.voice_activation:self._c3_pause_pending=None
+            return False
 
     def retire_voice_activation(self,activation):
         # Mute is the end of this voice control session. Veto only C from
@@ -440,47 +448,30 @@ class NativeFirstApplication:
         candidate_id=admission.request_id;allow_new_transition=False;allow_suspend=False
         suspended_resume=None;resume_foreground=None
         if cap.c_trial==C_TRIAL_GOAL_CONTINUOUS:
-            from computer_engine.runtime.c3_voice_control import voice_control_phrase
-            exact_continue=admission.source=="voice" and voice_control_phrase(admission.text)=="continue"
-            # Outer listening is independent. An unfinished goal permits
-            # same-goal correction or a distinct new goal via the same
-            # model. Actual native settlement remains independently owned.
+            # Every complete utterance goes through the model: the manifest
+            # offers the exact current old goal and a fresh independent goal
+            # without interpreting words locally. No pending candidate is
+            # physical authority; only actual claim/release may execute.
             if (c_trial_source_allowed(cap.c_trial,admission.source)
                     and self._voice_c_live(admission,scope,consent) and h._dsh_task is None):
                 resume=admission.retained_new
+                selectable=self._c3_prior_selectable(c_prior,scope)
                 if resume is not None:
                     if self._c3_resume_new_current(admission,scope,c_prior,starting=True):
                         candidate_id=resume.execution_ref.task_id;fresh.add(("C","new"))
-                elif exact_continue and self._c3_pause_pending is None:
-                    suspended_resume=self._c3_suspended_top(scope,admission.voice_activation,
-                         admission.source_generation,c_prior,admission.request_id)
-                    if suspended_resume is not None:
-                        resume_foreground=c_prior;c_prior=suspended_resume.ref
-                if resume is None and suspended_resume is None:
-                    if not exact_continue and self._c3_pause_pending is None and self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial):
-                        fresh.add(("C","new"))
-                    if not exact_continue and self._c3_pause_pending is None and self._c3_prior_selectable(c_prior,scope):
-                        allow_new_transition=self._c3_new_transition_permitted(c_prior,admission.request_id)
-                        if allow_new_transition:
-                            fresh.add(("C","new"))
-                            allow_suspend=self._c3_can_suspend(admission,scope,c_prior)
-                if suspended_resume is not None:
-                    # Exact archived old TaskID/native ID with one explicit
-                    # next revision; no fresh goal/other old target exposed.
-                    context=suspended_resume.goal.encode()[:256].decode("utf-8","ignore") if cap.context_allowed else ""
-                    targets.append(ExecutionTarget("t1",c_prior.task_id,c_prior.revision+1,
-                        frozenset({("C","continue")}),prior_revision=c_prior.revision,
-                        native_task_id=c_prior.native_task_id,context=context,context_allowed=cap.context_allowed))
-                elif resume is None and self._c3_pause_pending is None and self._c3_prior_selectable(c_prior,scope) and (not exact_continue or self._c_observed[9]=="goal_paused" and self._c_observed_voice_generation==admission.source_generation):
+                elif selectable:
+                    allow_new_transition=self._c3_new_transition_permitted(c_prior,admission.request_id)
+                    if allow_new_transition:fresh.add(("C","new"))
+                elif self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial):
+                    fresh.add(("C","new"))
+                if resume is None and selectable:
                     entry=self._c_observed
                     raw=entry[11] if len(entry)>11 else ""
-                    if self._c3_user_paused==c_prior and entry[9]=="goal_paused":
-                        # The model sees the actual user-pause fact, not an
-                        # inferred intention from prior app/screen content.
-                        raw="用户明确暂停旧目标（原生已确认暂停）。旧目标："+raw
+                    if entry[9]=="goal_paused":raw="旧目标已实际暂停。旧目标："+raw
+                    elif entry[9]=="unknown":raw="旧目标效果未知，未确认完成。旧目标："+raw
                     context=raw.encode()[:256].decode("utf-8","ignore") if cap.context_allowed else ""
                     targets.append(ExecutionTarget("t1",c_prior.task_id,c_prior.revision+1,
-                        frozenset({("C","continue")} if exact_continue else {("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
+                        frozenset({("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
                         native_task_id=c_prior.native_task_id,context=context,context_allowed=cap.context_allowed))
         elif cap.c_trial is not None:
             # Exact reviewed C1 input sources only; no continuation,
@@ -556,10 +547,9 @@ class NativeFirstApplication:
         return parked
 
     def _c3_restore_current(self,p):
-        from computer_engine.runtime.c3_voice_control import voice_control_phrase
         a=p.admission;k=p.suspended_resume
         if (type(k) is not _SuspendedC or p.c_prior!=k.ref or p.resume_foreground is None
-                or a.source!="voice" or voice_control_phrase(a.text)!="continue"
+                or a.source!="voice"
                 or p.suspended_resume is not self._c3_suspended_top(p.scope,a.voice_activation,
                         a.source_generation,p.resume_foreground,a.request_id)):return False
         return True
@@ -574,10 +564,7 @@ class NativeFirstApplication:
     def _c3_new_transition_permitted(self,prior,request_id):
         # A candidate is not a task or input grant. This only reserves one
         # explicit new goal alongside the exact existing logical target.
-        return (self._c_observed is not None and self._c3_prior_selectable(prior,self._c_observed[4])
-                and self.ingress.pending_c3_new() is None
-                and not any(rid!=request_id and ("C","new") in t.ticket.selection.allowed
-                            for rid,t in self.ingress._turns.items()))
+        return self._c_observed is not None and self._c3_prior_selectable(prior,self._c_observed[4])
 
     def _c3_resume_new_current(self,admission,scope,prior,*,starting=False):
         k=admission.retained_new;e=self._c_observed
@@ -747,6 +734,9 @@ class NativeFirstApplication:
         h=self.host;p=ticket.selection.target;r=proposal["route"];rel=proposal.get("relation")
         if (not h.lock._is_owned() or not self.current(ticket) or p.route is not None
                 or (r,rel) not in p.allowed):return False
+        if r=="A" and proposal.get("disposition") in ("pause","end"):
+            if self._model_control_target(ticket) is None:return False
+            p.model_control=proposal["disposition"]
         if r=="C" and (not self._voice_c_live(ticket.input,p.scope,p.consent) or reserved["frame_hash"] is None or p.scope.input=="none"
                 or not p.capability.inline_image):return False
         if p.capability.c_trial is not None and r!="A":
@@ -764,10 +754,8 @@ class NativeFirstApplication:
                     if (proposal.get("transition") is not None or proposal.get("goal")!=k.goal
                             or not self._c3_resume_new_current(ticket.input,p.scope,p.c_prior)):return False
                 elif trial==C_TRIAL_GOAL_CONTINUOUS and p.allow_new_transition:
-                    if (proposal.get("transition") not in ("replace","queue","suspend")
-                            or not self._c3_new_transition_permitted(p.c_prior,ticket.binding.request_id)
-                            or proposal.get("transition")=="suspend" and
-                               (not p.allow_suspend or not self._c3_can_suspend(ticket.input,p.scope,p.c_prior))):return False
+                    if (proposal.get("transition")!="replace"
+                            or not self._c3_new_transition_permitted(p.c_prior,ticket.binding.request_id)):return False
                 elif (proposal.get("transition") is not None
                         or not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id,c_trial=trial)):return False
             elif (trial!=C_TRIAL_GOAL_CONTINUOUS or rel not in ("continue","revise")
@@ -833,7 +821,7 @@ class NativeFirstApplication:
         if type(p) is not _Permit or p.admission is not admission or p.retired:return
         p.retired=True
         if (reason=="declined" and p.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
-                and p.route=="C" and (p.relation=="new" or p.suspended_resume is not None)
+                and p.route=="C"
                 and self._c_trial_claim==admission.request_id):
             # Only the exact authenticated local-only no-claim from the
             # original native owner frees this candidate. Unknown never does.
@@ -843,9 +831,11 @@ class NativeFirstApplication:
         # C/deferred task. D durable original task slot also stays attached.
         self._retire_input(selection,reason)
         if (p.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and admission.source=="voice"
-                and reason in ("claimed","deferred")):
+                and reason in ("claimed","deferred") and p.model_control is None):
             # Only a decided and claimed final can release this exact VAD
-            # hold. Earlier/retained finals cannot clear a newer cue. A
+            # hold. A semantic pause/end intentionally leaves input held
+            # until a later cloud decision or native voice retirement.
+            # Earlier/retained finals cannot clear a newer cue. A
             # transport failure or an unknown decision never resumes old
             # input; a new full utterance or mic close can still intervene.
             listener=getattr(self.host,"_listening_fixture",None)
@@ -1085,11 +1075,7 @@ class NativeFirstApplication:
             if new=="stopped" and self._c3_end_requested==ref:self._c3_end_requested=None
             if pending is not None and pending[0]==ref and new not in ("running","scheduled"):
                 self._c3_pause_pending=None
-                activation,final=pending[1:]
                 if new=="goal_paused":self._c3_user_paused=ref
-                if new=="goal_paused" and final is not None and voice_activation_current(activation,entry[4],self.host._interaction_consent,final.generation):
-                    # The source was already claimed exactly once. No second ASR.
-                    self.ingress._enqueue_locked(final.text,"voice",final.generation,final.epoch,final.ordinal,final)
             return True
 
     def publish_answer(self,ticket,answer,disposition):

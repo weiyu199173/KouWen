@@ -177,14 +177,11 @@ class DirectCScheduler:
                         or suspended.ref!=previous or latest is None or not suspended.fresh(i,latest)
                         or new_c_issue(permit.runtime,permit) is not None):
                     return reject("exact suspended goal/current physical release unavailable","owner_input_unavailable")
-            if c3 and b.source=="voice":
-                from .c3_voice_control import voice_control_phrase
-                if voice_control_phrase(b.final_text)=="continue":
-                    old=suspended.old if suspended is not None else permit.runtime._c2_last_transfer
-                    goal=getattr(old[3],"_c3_goal",None) if old is not None else None
-                    if (d.relation!="continue" or old is None or old[1]!=previous or goal is None
-                            or goal.state!="paused" or d.goal!=goal.goal_text):
-                        return reject("exact paused original goal required for explicit continue","owner_input_unavailable")
+            if c3 and b.source=="voice" and d.relation=="continue":
+                old=suspended.old if suspended is not None else permit.runtime._c2_last_transfer
+                goal=getattr(old[3],"_c3_goal",None) if old is not None else None
+                if (old is None or old[1]!=previous or goal is None or d.goal!=goal.goal_text):
+                    return reject("exact original goal required for model-selected continue","owner_input_unavailable")
             if continuation:
                 if c3 and h["source"]=="voice" and suspended is None:
                     old=permit.runtime._c2_last_transfer

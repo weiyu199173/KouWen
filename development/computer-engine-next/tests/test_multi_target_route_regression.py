@@ -56,6 +56,31 @@ def grant(env,alias,route,relation,**extra):
     return TargetAuthority(env,True,True,(TargetGrant(env.target(alias),route,relation,**extra),))
 
 class MultiTargetRouteTests(unittest.TestCase):
+    def test_c3_voice_model_control_is_typed_and_no_streamed_chat_answer(self):
+        from computer_engine.runtime.chained_trial import C3_TRIAL
+        b=binding(frame())
+        old=ExecutionTarget("t1","actual-computer-task",9,frozenset({("C","continue"),("C","revise")}),8,
+                             native_task_id=11,context="原目标",context_allowed=True)
+        new=ExecutionTarget("new",b.task_id,1,frozenset({("C","new")}))
+        env=TargetSet(b,(new,old))
+        raw='{"v":2,"route":"A","disposition":"pause"}\n收到'
+        t=MultiTargetDecisionTurn(env,allow_c_object_end=True,scroll_trial=C3_TRIAL,allow_new_transition=True)
+        p=Provider()
+        self.assertEqual(t.feed(p,raw),"") # never display model as completion
+        p.complete();proposal=t.finish(p,exhausted=True)
+        self.assertEqual(proposal.decision.disposition,"pause")
+        claim=t.claim(TargetAuthority(env,True,True),now_ns=50)
+        self.assertIsNone(claim.execution)
+        for badenv,kw in ((env,{}),
+                          (TargetSet(replace(b,source="text"),(new,old)),dict(allow_c_object_end=True,scroll_trial=C3_TRIAL,allow_new_transition=True)),
+                          (TargetSet(b,(new,)),dict(allow_c_object_end=True,scroll_trial=C3_TRIAL))):
+            t=MultiTargetDecisionTurn(badenv,**kw);p=Provider()
+            t.feed(p,raw);p.complete()
+            self.assertIsNone(t.finish(p,exhausted=True))
+        t=DecisionTurn(b);p=Provider()
+        t.feed(p,raw.replace('"v":2','"v":1'));p.complete()
+        self.assertIsNone(t.finish(p,exhausted=True))
+
     def test_new_d_does_not_overwrite_selected_old_d_or_c(self):
         b=binding();m=targets(b);t,p=receive(m,header("D","new","new"))
         self.assertIsNotNone(p);self.assertIs(p.decision.binding,b)

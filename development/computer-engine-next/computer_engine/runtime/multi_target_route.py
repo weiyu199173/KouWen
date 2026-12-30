@@ -8,7 +8,7 @@ Never mutate/reconstruct the original request Binding into an execution
 binding after the model chooses a target.
 """
 from __future__ import annotations
-from dataclasses import dataclass,field
+from dataclasses import dataclass,field,replace
 from hashlib import sha256
 import json,re,threading
 from freefall.providers.base import StreamTiming
@@ -231,6 +231,12 @@ class MultiTargetDecisionTurn:
                  {t.alias for t in envelope.targets}!={"new","t1"})):
             raise ValueError("C3 exact old plus distinct new goal required")
         self._allow_new_transition=allow_new_transition;self._transition=None
+        # Typed semantic control is a C3-voice-only model result. Reuse the
+        # old strict A stream validator without widening the V1 grammar.
+        t1=envelope.target("t1")
+        self._allow_control=(is_c3_trial(scroll_trial) and envelope.request.source=="voice"
+                             and t1 is not None and t1.native_task_id is not None)
+        self._goal_control=None
         self._allow_c_object_end=allow_c_object_end
         self.c_object_without_newline=False
         self.envelope=envelope;self._legacy=DecisionTurn(envelope.request)
@@ -269,6 +275,10 @@ class MultiTargetDecisionTurn:
         self.diagnostic="firstHeaderFields"
         if route=="A":
             if set(obj)!={"v","route","disposition"}:raise ValueError("A has no execution target")
+            if obj["disposition"] in ("pause","end"):
+                if not self._allow_control:raise ValueError("no exact C3 voice goal control target")
+                self._goal_control=obj["disposition"]
+                obj["disposition"]="ready"
         elif route in ("C","D"):
             fields={"v","route","target","relation","goal"}|({"proposal"} if route=="C" else set())
             transition=(self._allow_new_transition and route=="C" and obj.get("target")=="new"
@@ -327,7 +337,7 @@ class MultiTargetDecisionTurn:
                 body=self._legacy.feed(provider,delta)
                 if self._legacy.failure:self._failure=self._legacy.failure;return ""
                 self.diagnostic=None
-                return body
+                return body if self._goal_control is None else ""
             except (ValueError,TypeError,RecursionError,UnicodeError):
                 self._failure="invalid_v2_stream";self._header="";return ""
 
@@ -345,6 +355,10 @@ class MultiTargetDecisionTurn:
                 self.diagnostic="firstTerminalBodyRejected" if self._failure=="missing_answer" else "firstTerminalStreamRejected"
                 return None
             # Original request Binding remains the very same object.
+            if self._goal_control is not None:
+                # The model's acknowledgement is not an execution receipt.
+                # It must never be rendered as a completed pause/stop.
+                result=replace(result,disposition=self._goal_control)
             self._proposal=TargetProposal(self.envelope,result,self._alias,self._transition)
             return self._proposal
 

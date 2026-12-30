@@ -224,8 +224,34 @@ class SelectedPause(SelectedGoal):
                        prior_c=prior,target_signature=self.fixture_witness_signature,
                        c3_voice_generation=getattr(self,"fixture_voice_generation",1) if source=="voice" else None)
         h=reserve_message(env,request_seq=seq,clock_ref=CLOCK,direct=g)
-        self.first_wire_override=json.dumps(dict(v=2,route="C",target="t1",relation=relation,goal=final,proposal=self.proposal))
+        old=self.s._direct_owner_runtime._c2_last_transfer
+        goal=old[3]._c3_goal.goal_text if relation=="continue" and old is not None else final
+        self.first_wire_override=json.dumps(dict(v=2,route="C",target="t1",relation=relation,goal=goal,proposal=self.proposal))
         return h,HostTargetTransaction(env,h)
+
+    async def test_model_pause_disposition_has_no_native_execution_grant(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        initial=await self.start_c()
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        prior=initial["native_ref"]
+        h,tx=self.followup(prior,final="合成自然语气，不是固定口令")
+        self.first_wire_override='{"v":2,"route":"A","disposition":"pause"}\n收到'
+        _,r=await self.submit(h,tx)
+        self.assertEqual((r["route"],r["disposition"]),("A","pause"))
+        self.assertNotIn("target_alias",r)
+        msg=tx.accept(r,now_ns=0,current=lambda *_:True)
+        self.assertIsNotNone(msg)
+        self.assertIsNone(msg["direct_accept"]["relation"])
+        await self.send(msg)
+        claimed=await self.event("claimed")
+        fact=tx.claim(claimed,now_ns=0,current=lambda *_:True)
+        self.assertEqual(fact.disposition,"pause")
+        self.assertIsNone(fact.execution)
+        # A model proposal alone cannot stop/launch a physical task.
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.s._kouwen_active_c_seed._c3_goal.state,"running")
+        self.release_continuation.set()
+        await self.finish()
 
     async def test_exact_paused_stop_blocks_stale_revision(self):
         self.desired=9

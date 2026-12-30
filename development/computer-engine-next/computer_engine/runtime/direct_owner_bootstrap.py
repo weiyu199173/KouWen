@@ -497,21 +497,26 @@ class DirectOwnerBootstrap:
                         and header["context_allowed"] is True and b.frame_identity is not None
                         and fact is not None and fact[:3]==(self.scope_epoch,self.scope_key,b.frame_identity.epoch)):
                     prior_scroll=fact[3]
-                from .c3_voice_control import voice_control_phrase
-                resumed=None
-                if is_c3_trial(self.selection.c_trial) and b.source=="voice" and voice_control_phrase(b.final_text)=="continue" and targets is not None and len(targets.targets)==1 and targets.targets[0].alias=="t1":
+                resumed=None;continuation_goal=None
+                if is_c3_trial(self.selection.c_trial) and b.source=="voice" and targets is not None and targets.target("t1") is not None:
+                    # The model selects continue versus revise/new/A from the
+                    # complete final. Exact old goal is context, not a local
+                    # keyword test, and is bound to the actual prior.
+                    from dataclasses import asdict
                     old=suspended_resume.old if suspended_resume is not None else self._c2_last_transfer
-                    goal=old[3]._c3_goal if old is not None else None
-                    if goal is not None and goal.state=="paused":resumed=goal.goal_text
+                    goal=old[3]._c3_goal if old is not None and asdict(old[1])==g.get("prior_c") else None
+                    if goal is not None:
+                        continuation_goal=goal.goal_text
+                        if suspended_resume is not None and goal.state=="paused":resumed=goal.goal_text
                 if suspended_resume is not None and (resumed is None or not suspended_resume.header_matches(header)):
-                    raise ValueError("exact sealed explicit suspended-goal continue required")
+                    raise ValueError("exact suspended-goal target required")
                 return FirstDecisionAttempt(b,p.provider,session=self.owner,verbs=verbs,frame_lease=p.lease,
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
                     on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial,
                     prior_verified_scroll=prior_scroll,allow_new_transition=g.get("c3_new_goal") is True,
                     retained_goal=self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else resumed,
-                    retained_goal_relation="continue" if resumed is not None else "new")
+                    retained_goal_relation="continue" if resumed is not None else "new",continuation_goal=continuation_goal)
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return None

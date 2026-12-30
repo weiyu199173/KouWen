@@ -314,10 +314,6 @@ class HostFirstIngress:
                 self._last_audio=(ids,receipt.source,receipt.token)
                 text_hash(receipt.text)
                 if not receipt.text.strip():return False
-                app=getattr(self.host,"_native_first_application",None)
-                if app is not None and app.ingress is self:
-                    handled=app.handle_voice_goal_control(receipt,self.selected())
-                    if handled is not None:return handled is True
                 return self._enqueue_locked(receipt.text,"voice",ids[0],ids[1],ids[2],receipt)
             except Exception:return False
 
@@ -740,7 +736,7 @@ class HostFirstIngress:
     def _retain_c_multi(self,t,receipt,envelope,target):
         from computer_engine.runtime.multi_target_wire import execution_ref
         prior=t.ticket.selection.target.c_prior;b=t.ticket.binding;x=execution_ref(envelope,target.alias)
-        now=self._now();transition=receipt.get("transition")
+        now=self._now();transition=receipt.get("transition");superseded=None
         if (len(self._kept_c)>=MAX_ACTIVE or now>=b.deadline_ns or t.veto.is_set()
                 or envelope is not t.target_tx.envelope or target.alias in t.target_veto
                 or prior is None or t.header["direct_grant"].get("prior_c")!=asdict(prior)):return None
@@ -749,11 +745,21 @@ class HostFirstIngress:
             # and explicitly requested replacement or queue. It may wait
             # beyond that first model TTL, bounded by reviewed C3 scope.
             if (transition not in ("replace","queue","suspend") or t.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS
-                    or receipt["relation"]!="new" or target.alias!="new" or self.pending_c3_new() is not None
+                    or receipt["relation"]!="new" or target.alias!="new"
                     or t.header["direct_grant"].get("c3_new_goal") is not True
                     or (x.task_id,x.revision,x.prior_revision,x.native_task_id)!=(b.task_id,1,None,None)
                     or x.task_id==prior.task_id or type(receipt.get("goal")) is not str
                     or not receipt["goal"].strip()):return None
+            superseded=self.pending_c3_new()
+            if superseded is not None:
+                # A newer model-identified replacement supersedes the
+                # exact older retained candidate, never a different owner
+                # or activation. Do not cancel the original park before
+                # the native owner sees the newer exact replacement.
+                if (transition!="replace" or superseded.prior!=prior or superseded.scope!=t.ticket.scope
+                        or superseded.profile is not t.ticket.profile or superseded.project!=t.ticket.project
+                        or superseded.voice_activation is not t.ticket.input.voice_activation
+                        or superseded.generation!=t.ticket.input.source_generation):return None
             deadline=now+t.ticket.scope.c3_max_seconds*1_000_000_000
         else:
             if (x.task_id,x.prior_revision,x.native_task_id)!=(prior.task_id,prior.revision,prior.native_task_id) or x.revision!=prior.revision+1:return None
@@ -767,6 +773,8 @@ class HostFirstIngress:
         if (k.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and b.source=="voice"
                 and not voice_activation_current(k.voice_activation,k.scope,self.host._interaction_consent,k.generation)):
             return None
+        if superseded is not None:
+            self._drop_kept(superseded) # no stale ready -> no later old allocation
         self._kept_c[k.request_id]=k
         k.expiry=self.loop.call_later(max(0.,(k.deadline-self._now())/1e9),self._drop_kept,k,"computer_update_expired")
         return k
@@ -1095,8 +1103,8 @@ class HostFirstIngress:
             reply=await self._next(t)
             with self.host.lock:
                 from .native_c_trial import native_focus_trial
-                if (route=="C" and ((rel=="new" and receipt.get("target_alias")=="new" and native_focus_trial(tkt.scope.c_trial))
-                        or (restored and rel=="continue" and receipt.get("target_alias")=="t1" and tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS))
+                if (route=="C" and (tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
+                        or (rel=="new" and receipt.get("target_alias")=="new" and native_focus_trial(tkt.scope.c_trial)))
                         and reply.get("v")==2 and reply.get("op")=="retired" and reply.get("local_only") is True
                         and reply.get("request_id")==tkt.binding.request_id and reply.get("nonce")==reserved["nonce"]
                         and reply.get("header_hash")==reserved["header_hash"]
@@ -1113,12 +1121,18 @@ class HostFirstIngress:
                 t.target_claim=fact
                 if route=="A":
                     self._mark(t,"claimedA")
-                    if not self._task_live(t) or self._answer(tkt,fact.answer,fact.disposition) is not True:
-                        raise RuntimeError("answer withheld")
-                    self._mark(t,"publishedA")
-                    return True
-                if fact.execution is None:raise RuntimeError("unconfirmed exact selected execution")
-                self._status(t,"target_claimed",fact,after_claim=True) # projection only; never changes Binding
+                    if fact.disposition not in ("pause","end"):
+                        if not self._task_live(t) or self._answer(tkt,fact.answer,fact.disposition) is not True:
+                            raise RuntimeError("answer withheld")
+                        self._mark(t,"publishedA")
+                        return True
+                    # The model's typed goal-control is not a chat answer or
+                    # a visual effect receipt. Send the old exact owner wire
+                    # outside Host lock, before retiring this speech decision.
+                    if not self._task_live(t):return False
+                else:
+                    if fact.execution is None:raise RuntimeError("unconfirmed exact selected execution")
+                    self._status(t,"target_claimed",fact,after_claim=True) # projection only; never changes Binding
                 if route=="C":
                     if fact.deferred:
                         if (kept is None or self._kept_c.get(kept.request_id) is not kept
@@ -1141,6 +1155,14 @@ class HostFirstIngress:
                         for state in t.c_states:self._report_c_state(state)
                     t.c_states.clear()
                     return True
+            if route=="A":
+                app=getattr(self.host,"_native_first_application",None)
+                if (app is None or app.ingress is not self
+                        or await app.apply_model_goal_control(tkt,fact,t.header) is not True):
+                    self._mark(t,"rejected")
+                    self._status(t,"route_not_authorized",after_claim=True)
+                    return False
+                return True
             # Actual professional executor consumes exact selected target,
             # with durable CAS on original delegation ledger. No v1 slot,
             # no Session ref from base candidate, and no automatic retry.

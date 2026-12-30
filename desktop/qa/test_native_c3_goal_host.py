@@ -46,7 +46,7 @@ class GoalPeer(base.AOnlyWriter):
             transition=plan[3] if len(plan)==4 and "c3_reobserve_new" not in h["direct_grant"] else None
             self._reply(wire.owner_reply(h,r,"submitted",local_only=True))
             attrs=dict(status="completed",model_terminal=True,route=route)
-            if route=="A":attrs.update(answer="合成答复："+text,disposition="ready")
+            if route=="A":attrs.update(answer="合成答复："+text,disposition=rel or "ready")
             else:
                 attrs.update(relation=rel,goal=goal,target_alias="new" if rel=="new" else "t1",proposal_hash="c"*64)
                 if transition is not None:attrs["transition"]=transition
@@ -153,21 +153,18 @@ class GoalHost(unittest.TestCase):
         self.assertEqual(len(self.processes),1)
         self.assertEqual(self.app.native_c_prior(),ref)
 
-    def test_sealed_voice_pause_continue_then_end_preserves_open_mic(self):
+    def test_sealed_voice_cloud_pause_continue_then_end_preserves_open_mic(self):
         from desktop.voice.test_continuous import Driver
-        from computer_engine.runtime.c3_voice_control import voice_control_phrase
-        for text,expected in (("停。","pause"),("等一下！","pause"),("停止","pause"),("暂停","pause"),
-                              ("先停一下","pause"),("停一下","pause"),("先等一下","pause"),("先暂停","pause"),
-                              ("暂停一下","pause"),("稍等一下","pause"),("让它先停一下","pause"),
-                              ("继续","continue"),("继续吧","continue"),("接着做","continue"),("结束任务","end"),
-                              ("请介绍一下停止的含义",None),("等一下帮我打开网页",None),
-                              ("不停",None),("停一下然后帮我查论文",None)):
-            self.assertEqual(voice_control_phrase(text),expected)
         self.warm();driver=Driver(self,ordered=True)
         goal="synthetic long paper goal";start="合成任务目标"
-        self.writer.plans[start]=("C","new",goal);self.writer.plans["继续"]=("C","continue",goal)
+        pause="好，先等我一下吧";resume="接着它刚才还没做完的事情";end="这一件事作罢"
+        ordinary="请介绍一下暂停这个词的含义"
+        self.writer.plans[start]=("C","new",goal)
+        self.writer.plans[pause]=("A","pause",None)
+        self.writer.plans[resume]=("C","continue",goal)
+        self.writer.plans[end]=("A","end",None)
         with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,
-                          side_effect=[start,"让它先停一下","继续","结束任务"]):
+                          side_effect=[start,ordinary,pause,resume,end]):
             src=self.open_voice(driver);activation=self.consent._active
             driver.utterance(3700,voiced=10,quiet=33)
             old=self.eventually(lambda:self.app.native_c_prior())
@@ -175,20 +172,23 @@ class GoalHost(unittest.TestCase):
             self.send_peer(self.writer.state(old.request_id,"running"))
             self.eventually(lambda:self.app._c_observed[9]=="running")
             driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:self.answered(ordinary))
+            self.assertEqual(self.writer.pauses,[])
+            self.assertEqual(self.app._c_observed[9],"running")
+            driver.utterance(3700,voiced=10,quiet=33)
             self.eventually(lambda:self.writer.pauses)
             self.assertEqual(self.writer.pauses[0],dict(self.app.native_c_cancel(old.task_id,old.revision),op="pause"))
-            self.assertFalse(any(m["text"]=="让它先停一下" for m in self.writer.model_requests))
+            self.assertTrue(any(m["text"]==pause for m in self.writer.model_requests))
+            self.assertFalse(self.answered(pause))
             self.assertEqual(self.app._c_observed[9],"running")
-            # Fast continue is retained, not prematurely routed on old inputs.
-            driver.utterance(3700,voiced=10,quiet=33)
-            self.eventually(lambda:self.app._c3_pause_pending and self.app._c3_pause_pending[2] is not None)
-            self.assertFalse(any(m["text"]=="继续" for m in self.writer.model_requests))
             self.send_peer(self.writer.state(old.request_id,"goal_paused"))
+            self.eventually(lambda:self.app._c_observed[9]=="goal_paused")
+            driver.utterance(3700,voiced=10,quiet=33)
             new=self.eventually(lambda:(r if (r:=self.app.native_c_prior()) and r.revision==2 else None))
             self.eventually(lambda:self.app.ingress._active_turn is None)
             self.assertEqual((new.task_id,new.native_task_id),(old.task_id,old.native_task_id))
-            self.assertEqual(self.latest_header()["targets"][0]["allowed"],[["C","continue"]])
-            self.assertEqual(len(self.latest_header()["targets"]),1)
+            self.assertEqual({t["alias"] for t in self.latest_header()["targets"]},{"new","t1"})
+            self.assertTrue(any(m["text"]==resume for m in self.writer.model_requests))
             self.assertEqual(self.app._c_observed[11],goal)
             self.assertIs(self.consent._active,activation)
             self.send_peer(self.writer.state(new.request_id,"running"))
@@ -196,7 +196,8 @@ class GoalHost(unittest.TestCase):
             driver.utterance(3700,voiced=10,quiet=33)
             self.eventually(lambda:self.writer.cancelled)
             self.assertEqual(self.writer.cancelled[-1],self.app.native_c_cancel(new.task_id,new.revision))
-            self.assertFalse(any(m["text"]=="结束任务" for m in self.writer.model_requests))
+            self.assertTrue(any(m["text"]==end for m in self.writer.model_requests))
+            self.assertFalse(self.answered(end))
             self.send_peer(self.writer.state(new.request_id,"stopped"))
             self.eventually(lambda:self.app._c_observed[9]=="stopped")
             self.assertIs(self.consent._active,activation)
@@ -342,7 +343,7 @@ class GoalHost(unittest.TestCase):
     def pending_new(self,transition,text="another goal",goal="new independent full goal"):
         self.writer.plans[text]=("C","new",goal,transition)
         self.native_send(text)
-        k=self.eventually(lambda:(v if (v:=self.app.ingress.pending_c3_new()) is not None and v.confirmed else None))
+        k=self.eventually(lambda:(v if (v:=self.app.ingress.pending_c3_new()) is not None and v.confirmed and v.binding.final_text==text else None))
         self.eventually(lambda:self.app.ingress._active_turn is None)
         self.assertEqual(k.transition,transition)
         self.assertEqual(k.goal,goal)
@@ -367,7 +368,7 @@ class GoalHost(unittest.TestCase):
         self.send_peer(dict(ready,transition="queue"))
         self.native_send("A while old still active");self.eventually(lambda:self.answered("A while old still active"))
         self.assertIs(self.app.ingress.pending_c3_new(),k);self.assertEqual(self.app.native_c_prior(),old)
-        self.assertEqual([t["alias"] for t in self.latest_header()["targets"]],["t1"])
+        self.assertEqual([t["alias"] for t in self.latest_header()["targets"]],["new","t1"])
         self.send_peer(self.writer.state(old.request_id,"interrupted"));self.eventually(lambda:self.app._c_observed[9]=="interrupted")
         self.send_peer(ready)
         now=self.eventually(lambda:(r if (r:=self.app.native_c_prior()) and r.task_id==k.execution_ref.task_id else None))
@@ -388,18 +389,18 @@ class GoalHost(unittest.TestCase):
         self.assertEqual(self.app.native_c_prior(),now)
         self.assertEqual(len([m for m in self.writer.model_requests if m["text"]=="now open paper"]),2)
 
-    def test_queue_voice_outer_session_stays_open_after_old_goal_feedback(self):
+    def test_replace_voice_outer_session_stays_open_after_old_goal_feedback(self):
         from desktop.voice.test_continuous import Driver
         self.warm();old=self.start_goal();driver=Driver(self,ordered=True)
-        text="queue new paper";goal="Read paper after current goal"
-        self.writer.plans[text]=("C","new",goal,"queue")
+        text="open new paper";goal="Read paper instead of current goal"
+        self.writer.plans[text]=("C","new",goal,"replace")
         with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=text):
             src=self.open_voice(driver);activation=self.consent._active
             driver.utterance(3700,voiced=10,quiet=33)
             k=self.eventually(lambda:(v if (v:=self.app.ingress.pending_c3_new()) is not None and v.confirmed else None))
-            self.assertEqual(k.transition,"queue");self.assertIs(k.voice_activation,activation)
+            self.assertEqual(k.transition,"replace");self.assertIs(k.voice_activation,activation)
             self.assertEqual(self.app.native_c_prior(),old)
-            self.native_send("independent A during queue");self.eventually(lambda:self.answered("independent A during queue"))
+            self.native_send("independent A during replacement");self.eventually(lambda:self.answered("independent A during replacement"))
             self.assertEqual(self.app.native_c_prior(),old)
             self.send_peer(self.writer.state(old.request_id,"verified"));self.eventually(lambda:self.app._c_observed[9]=="verified")
             self.assertTrue(self.h.snapshot(native=True)["voice"]["active"]);self.assertIs(self.consent._active,activation)
@@ -413,8 +414,8 @@ class GoalHost(unittest.TestCase):
             self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
         self.assertEqual(len(self.processes),1)
 
-    def test_queued_new_stop_only_cancels_own_retained_nonce_not_old(self):
-        self.warm();old=self.start_goal();k=self.pending_new("queue")
+    def test_pending_replace_stop_only_cancels_own_retained_nonce_not_old(self):
+        self.warm();old=self.start_goal();k=self.pending_new("replace")
         self.assertIsNone(self.app.ingress.retained_prior_for_stop(k.execution_ref.task_id,1))
         self.assertFalse(self.app.stop_task(k.execution_ref.task_id,2))
         self.assertTrue(self.app.stop_task(k.execution_ref.task_id,1))
@@ -429,7 +430,7 @@ class GoalHost(unittest.TestCase):
     def test_retained_new_voice_mute_cancels_only_that_generation(self):
         from desktop.voice.test_continuous import Driver
         self.warm();old=self.start_goal();driver=Driver(self,ordered=True)
-        text="queue voice goal";self.writer.plans[text]=("C","new","independent goal","queue")
+        text="replace voice goal";self.writer.plans[text]=("C","new","independent goal","replace")
         with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=text):
             src=self.open_voice(driver);activation=self.consent._active
             driver.utterance(3700,voiced=10,quiet=33)
@@ -447,9 +448,9 @@ class GoalHost(unittest.TestCase):
             self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src2.join(2))
 
     def test_fresh_resume_cannot_change_retained_exact_goal(self):
-        self.warm();old=self.start_goal();k=self.pending_new("queue")
+        self.warm();old=self.start_goal();k=self.pending_new("replace")
         self.send_peer(self.writer.state(old.request_id,"verified"));self.eventually(lambda:self.app._c_observed[9]=="verified")
-        self.writer.plans["another goal"]=("C","new","a different invented goal","queue")
+        self.writer.plans["another goal"]=("C","new","a different invented goal","replace")
         n=len(self.writer.accepted)
         self.send_peer(self.writer.reobservations["another goal"])
         self.eventually(lambda:any(c["request_id"]==k.request_id for c in self.writer.cancelled))
@@ -459,7 +460,7 @@ class GoalHost(unittest.TestCase):
                             for r in self.app.projection.conversation()))
 
     def test_old_revision_changed_while_new_waits_no_silent_rebinding(self):
-        self.warm();old=self.start_goal();k=self.pending_new("queue")
+        self.warm();old=self.start_goal();k=self.pending_new("replace")
         self.writer.plans["correct old task"]=("C","revise","Changed only old goal")
         self.native_send("correct old task")
         newer=self.eventually(lambda:(r if (r:=self.app.native_c_prior()) and r.revision==2 else None))
@@ -481,6 +482,41 @@ class GoalHost(unittest.TestCase):
         self.native_send("A after unverified release");self.eventually(lambda:self.answered("A after unverified release"))
         self.assertEqual(len([m for m in self.writer.model_requests if m["text"]=="another goal"]),1)
         self.assertEqual(self.app.native_c_prior(),old)
+
+    def test_latest_model_replacement_supersedes_old_retained_candidate(self):
+        self.warm();old=self.start_goal()
+        self.send_peer(self.writer.state(old.request_id,"running"))
+        self.eventually(lambda:self.app._c_observed[9]=="running")
+        first=self.pending_new("replace","first new goal","First independent goal")
+        second=self.pending_new("replace","second new goal","Latest independent goal")
+        self.assertNotEqual(first.request_id,second.request_id)
+        self.assertEqual(self.app.ingress.pending_c3_new(),second)
+        self.assertNotIn(first.request_id,self.app.ingress._kept_c)
+        self.assertFalse(any(c["request_id"]==first.request_id for c in self.writer.cancelled))
+        self.send_peer(self.writer.reobservations["first new goal"])
+        self.native_send("ordinary while replacing");self.eventually(lambda:self.answered("ordinary while replacing"))
+        self.assertEqual(self.app.native_c_prior(),old)
+        self.assertIs(self.app.ingress.pending_c3_new(),second)
+        self.send_peer(self.writer.state(old.request_id,"interrupted"))
+        self.eventually(lambda:self.app._c_observed[9]=="interrupted")
+        self.send_peer(self.writer.reobservations["second new goal"])
+        now=self.eventually(lambda:(r if (r:=self.app.native_c_prior()) and r.task_id==second.execution_ref.task_id else None))
+        self.assertNotEqual(now.task_id,first.execution_ref.task_id)
+        self.assertEqual(self.app._c_observed[11],second.goal)
+        self.assertEqual(len([m for m in self.writer.model_requests if m["text"]=="first new goal"]),1)
+
+    def test_obsolete_automatic_queue_or_suspend_does_not_override_replace_policy(self):
+        self.warm();old=self.start_goal()
+        n=len(self.writer.accepted)
+        for transition in ("queue","suspend"):
+            text="obsolete mode "+transition
+            self.writer.plans[text]=("C","new","independent new goal",transition)
+            self.native_send(text)
+            self.eventually(lambda:any(m["text"]==text for m in self.writer.model_requests))
+            self.eventually(lambda:self.app.ingress._active_turn is None)
+            self.assertEqual(len(self.writer.accepted),n)
+            self.assertIsNone(self.app.ingress.pending_c3_new())
+            self.assertEqual(self.app.native_c_prior(),old)
 
     def test_transition_new_goal_without_required_mode_rejected(self):
         self.warm();old=self.start_goal()
