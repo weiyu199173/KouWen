@@ -124,7 +124,11 @@ class CloudWaitHost(goal.GoalHost):
             src=self.open_voice(driver);activation=self.consent._active
             driver.utterance(3700,voiced=10,quiet=33)
             rid=self.wait_voice(lambda:next(iter(self.writer.delayed_claims),None),driver,src)
-            self.assertTrue(self.app.ingress._active_turn.accepted)
+            # Native claim now lives independently from the cloud FIFO.
+            claim=self.app.ingress._turns[rid]
+            self.assertTrue(claim.accepted)
+            self.assertTrue(self.app.ingress._claim_lane(claim))
+            self.assertIsNone(self.app.ingress._active_turn)
             errors=[]
             def feed():
                 try:
