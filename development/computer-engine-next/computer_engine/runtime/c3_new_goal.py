@@ -214,8 +214,9 @@ async def supersede_parked_goal(slot):
                 or slot.transition!="replace" and not user_park
                 or task is None or task.status!="queued" or not slot.job.done()
                 or o.job is not slot.job or rt.executing is not None or slot.old_permit.phase!="retired"
-                or handoffs(o) or not old.action_ledger.ready or idle_issue(o) is not None
-                or ledger_issue(old) is not None):return None
+                or handoffs(o) or idle_issue(o) is not None
+                or not (prior_release_current(slot) if slot.transition=="replace" else
+                        old.action_ledger.ready and ledger_issue(old) is None)):return None
         # The existing exact parked Stop seam, not a synthetic task.done or
         # a fabricated native release. This closes a logical goal only.
         stopped=rt.stop_paused_goal(ref.native_task_id)
@@ -225,7 +226,8 @@ async def supersede_parked_goal(slot):
         if (not slot.live() or task is None or task.status!="done"
                 or goal.state!="stopped" or getattr(old,"_c3_terminal_status",None)!="stopped"
                 or rt.executing is not None or idle_issue(o) is not None
-                or not old.action_ledger.ready or ledger_issue(old) is not None):return None
+                or not (prior_release_current(slot) if slot.transition=="replace" else
+                        old.action_ledger.ready and ledger_issue(old) is None)):return None
         if rt.metrics is not None:rt.metrics.count("native","c3ParkedGoalStopped")
         return time.monotonic_ns()
     except asyncio.CancelledError:raise
@@ -273,7 +275,10 @@ async def supersede_unknown_goal(slot):
 def prior_release_current(slot,frame=None,identity=None):
     if slot.physical_release is not None:
         return slot.physical_release.current(slot,frame,identity)
-    return slot.seed.action_ledger.ready and ledger_issue(slot.seed) is None
+    # Suspend/queue preserve their historical full ledger and resumability.
+    # Only an exact independent replacement retires the old semantics.
+    return (ledger_issue(slot.seed,retired_c3_input_only=True) is None if slot.transition=="replace"
+            else slot.seed.action_ledger.ready and ledger_issue(slot.seed) is None)
 
 async def ensure_prior_release(slot):
     if prior_release_current(slot):return True
@@ -318,8 +323,9 @@ async def observe_new_goal(o,header,receipt,emit):
                     if closed_ns is None:return
                 elif terminal=="goal_paused":
                     task=o.tasks.get(ref.native_task_id)
-                    if goal.state!="paused" or task is None or task.status!="queued" or not old.action_ledger.ready:return
+                    if goal.state!="paused" or task is None or task.status!="queued":return
                     if slot.transition=="suspend":
+                        if not old.action_ledger.ready:return
                         slot.parked_for_new=True
                         closed_ns=time.monotonic_ns()
                     else:

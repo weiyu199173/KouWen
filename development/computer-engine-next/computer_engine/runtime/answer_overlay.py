@@ -12,7 +12,7 @@ from .c3_display_mark import ANNOTATION_VERBS, C3_TEXT_CAPABILITY, available_ver
 
 CAPABILITY="kouwen.c3.answer-overlay.v1"
 TEXT={"text","text18","text24"}
-VERBS=ANNOTATION_VERBS|TEXT
+VERBS=ANNOTATION_VERBS|TEXT|{"retain"}
 MAX_LINES=8
 MAX_BYTES=6000
 # Fixed numeric diagnostic names; no model text, coordinates or image retained.
@@ -59,8 +59,8 @@ MODEL_PROMPT=(
     +json.dumps(dict(v=2,route="A",disposition="ready",answer="解答和过程",
         overlay=[dict(kind="text",x=120,y=320,size=18,text="解答第一步")]),ensure_ascii=False,separators=(",",":"))+
     '。示例坐标仅说明格式，你必须根据本次画面选择真实位置。x,y 是图像左上起算0–1000的整数，分别按横纵归一化，'
-    'size 只选13、18、24磅，text 是一行实际精简内容（不超过120字）；需要多行自行给不同 x,y，最多8条。'
-    '需要保留旧字就直接加文字，需要清空则第一个对象为 {"kind":"clear"}。'
+    'size 只选13、18、24磅，text 是一行实际精简内容（不超过120字）；需要多行自行给不同 x,y；按真实字号保留足够行距（24磅建议至少50物理像素），最多8条。'
+    '每次普通新答案默认替换上一轮答案，但保留独立画图。若意图明确需要保留旧答案，首项写 {"kind":"retain"}；若明确清除全部标记，首项写 {"kind":"clear"}。两者只能择一。'
     '可以辅助用现有 arrow/line/stroke/highlight 字符串指令，至少一个 text 对象。'
     '只有用户明确不写屏、确实没有安全留白，或者澄清/暂停/结束时，才能让 overlay 为 []（澄清/控制也可以省略）；'
     '不要为了默认气泡而省略 ready 的 overlay。不要遮挡题目/重要控件或超出屏幕。'
@@ -109,8 +109,8 @@ def _structured_line(mark):
             return None,"aInkShapeBounds"
         verb={13:"text",18:"text18",24:"text24"}[size]
         return f"{verb} {x} {y} {quote(t)}",None
-    if kind=="clear":
-        return ("clear",None) if exact(()) else (None,"aInkShapeFields")
+    if kind in ("clear","retain"):
+        return (kind,None) if exact(()) else (None,"aInkShapeFields")
     if kind=="erase" and exact(("id",)):
         return ("erase @last",None) if mark["id"]=="last" else (None,"aInkShapeFields")
     if kind=="stroke":
@@ -158,7 +158,7 @@ def inspect_plan(raw):
                     or len(line.encode())>2048):return (),"aInkShapeLine"
             lines.append(line)
         if not any(line.partition(" ")[0] in TEXT for line in lines):return (),"aInkShapeNoText"
-        if "clear" in lines[1:]:return (),"aInkShapeClearOrder"
+        if any(line in ("clear","retain") for line in lines[1:]) or any(line.startswith("retain ") for line in lines):return (),"aInkShapeClearOrder"
         if len(json.dumps(lines,ensure_ascii=False,separators=(",",":")).encode())>MAX_BYTES:
             return (),"aInkShapeBytes"
         return tuple(lines),"aInkPlanStructured" if structured else "aInkPlanLegacy"
@@ -173,7 +173,7 @@ def _commands_with_issue(lines,frame,space,capabilities):
     if not lines or plan_lines(list(lines))!=lines:return (),"aInkFailPlanParse"
     verbs=available_verbs(capabilities)&VERBS
     out=[]
-    for line in lines:
+    for line in lines[1:] if lines[0]=="retain" else lines:
         verb,_,args=line.partition(" ")
         if verb in TEXT:line="text "+args
         try:
@@ -257,7 +257,8 @@ async def present(owner,result,current):
         if lease.original_for_presentation() is not frame:return lease_fail(lease)
         key="answer_"+uuid.uuid4().hex
         lines=[src.partition(" ")[0]+c.raw[4:] if c.verb=="text" else c.raw
-               for src,c in zip(p.answer_overlay,cmds)]
+               for src,c in zip(p.answer_overlay[1:] if p.answer_overlay[0]=="retain" else p.answer_overlay,cmds)]
+        if p.answer_overlay[0]=="retain":lines.insert(0,"retain")
         body=json.dumps(lines,ensure_ascii=False,separators=(",",":"))
         if len(body.encode())>MAX_BYTES:return fail("aInkFailPlanBytes")
         owner._answer_overlay_pending=key

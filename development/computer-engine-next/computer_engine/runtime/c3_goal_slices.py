@@ -235,12 +235,14 @@ def configure_selected_goal(seed,brain,permit,*,prior_context=""):
             recovered_unknown=(permit._c3_unknown_revision is old and old is not None
                 and getattr(old_seed,"_c3_terminal_status",None)=="unknown"
                 and old_goal is not None and old_goal.state not in ("completed","interrupted"))
+            recovered_paused=(old is not None and getattr(permit,"_c3_retired_paused_revision",None) is old
+                and old_goal is not None and old_goal.state=="paused" and suspended is None)
             if (old_goal is None or old_goal.selection is not sel or old_goal.state not in ("paused","handoff") and not recovered_unknown
                     or old[1].revision!=seed.execution.prior_revision or old[1].native_task_id!=ref.native_task_id
-                    or not old_seed.action_ledger.ready and not (recovered_unknown and permit._c3_intent_release is not None)):return False
+                    or not old_seed.action_ledger.ready and not (recovered_unknown or recovered_paused)):return False
             earlier_verified=old_goal.earlier_verified+old_seed.action_ledger.verified_effect_count
-            if recovered_unknown and not old_seed.action_ledger.ready:
-                # The fixed RELEASE is not a missing old action ACK or
+            if (recovered_unknown or recovered_paused) and not old_seed.action_ledger.ready:
+                # The checked old physical settlement or fixed RELEASE is not a missing old action ACK or
                 # semantic success. Only positively settled historical rows
                 # are counted as observations; unknown effect remains old.
                 earlier_observed=old_goal.earlier_observed+sum(old_seed.action_ledger.settled_native_result(a) for a in old_seed.action_ledger.actions if not a.cleanup)

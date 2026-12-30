@@ -75,10 +75,17 @@ def retained_plan_ready(rt,h,identity):
             # Host may never have learned the old claim. Only a newer sealed
             # goal may close this exact superseded park after real release.
             park=getattr(s,"_c3_user_pause",None)
-            if not (park is not None and park.superseding and park.state in ("paused","unknown")
-                    and park.seed is s and park.ref==ref and park.job is j and park.current()
-                    and rt._c3_new_goal is None and h["task_id"]!=ref.task_id
-                    and g.get("c3_intent_generation")==rt._c3_intent_generation
+            parked=(park is not None and park.superseding and park.state in ("paused","unknown")
+                    and park.seed is s and park.ref==ref and park.job is j and park.current())
+            # A selected goal can also have naturally paused (for example
+            # after an unconfirmed display-only command). Its exact retired
+            # queued row is safe to close for a genuinely newer model goal
+            # without requiring a second, artificial cooperative park.
+            naturally_paused=(s._c3_goal.state=="paused" and getattr(s,"_c3_terminal_status",None)=="goal_paused")
+            if not ((parked or naturally_paused) and rt._c3_new_goal is None and h["task_id"]!=ref.task_id
+                    and type(g.get("c3_intent_generation")) is int
+                    and type(p.grant.get("c3_intent_generation")) is int
+                    and g["c3_intent_generation"]==rt._c3_intent_generation
                     and g["c3_intent_generation"]>p.grant["c3_intent_generation"]):
                 return False,None
         elif relation!="new" and (g.get("prior_c")!=asdict(ref)
@@ -98,14 +105,18 @@ def retained_plan_ready(rt,h,identity):
         floor=getattr(s._proof,"identity",None) or s.binding.frame_identity
         last=max((a.native_clock.mono_ns for a in s.action_ledger.actions if a.native_clock is not None),default=floor.captured_ns)
         current=witness.frame_current(frame,identity) and identity.frame_seq>=floor.frame_seq and identity.captured_ns>=max(floor.captured_ns,last)
-        settled=current and s.action_ledger.ready and ledger_issue(s) is None
+        # Old semantic/display evidence remains unresolved in its original
+        # ledger. The *retired* physical lane needs checked physical ACKs
+        # and current held-empty, never a successful old annotation/effect.
+        settled=current and ledger_issue(s,retired_c3_input_only=True) is None
         if settled or release is not None and release.current(probe,frame,identity):
             if not settled:probe.physical_release=release
             if not closing:return True,None if settled else release
             # Reuse the original exact retirement. A subsequent fresh
             # reserve must independently pass readiness after closure.
             from .c3_new_goal import supersede_parked_goal,supersede_unknown_goal
-            retire=supersede_parked_goal if settled and park.state=="paused" else supersede_unknown_goal
+            retire=(supersede_parked_goal if settled and (naturally_paused or park is not None and park.state=="paused")
+                    else supersede_unknown_goal)
             asyncio.create_task(retire(probe))
             return False,None
         if probe.physical_release is not None:return False,None # already attempted this exact model goal
@@ -146,7 +157,7 @@ def tagged_new_ready(rt,permit,result):
         floor=getattr(s._proof,"identity",None) or s.binding.frame_identity
         last=max((a.native_clock.mono_ns for a in s.action_ledger.actions if a.native_clock is not None),default=floor.captured_ns)
         if not checker.frame_current(frame,i) or i.frame_seq<floor.frame_seq or i.captured_ns<max(floor.captured_ns,last):return False
-        if not (s.action_ledger.ready and ledger_issue(s) is None or intent_release_current(rt,permit,frame,i)):return False
+        if not (ledger_issue(s,retired_c3_input_only=True) is None or intent_release_current(rt,permit,frame,i)):return False
         if getattr(s,"_c3_terminal_status",None)=="unknown":
             s._c3_goal.state="interrupted";s._c3_goal.reason="retained_model_goal_replaced_unknown"
             emit=getattr(s,"_kouwen_c_state_emit",None)

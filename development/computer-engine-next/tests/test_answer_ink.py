@@ -11,7 +11,7 @@ class AnswerInk(unittest.TestCase):
         frame=SimpleNamespace(width=1280,height=800)
         caps={C3_ANNOTATION_CAPABILITY,C3_TEXT_CAPABILITY}
         text=dict(kind="text",x=250,y=500,size=18,text='解："x²" = 4')
-        for raw in (text,[text],[dict(kind="clear"),text]):
+        for raw in (text,[text],[dict(kind="clear"),text],[dict(kind="retain"),text]):
             lines,shape=inspect_plan(raw)
             self.assertEqual(shape,"aInkPlanStructured")
             cmd=commands(lines,frame,NORM1000,caps)[-1]
@@ -25,7 +25,7 @@ class AnswerInk(unittest.TestCase):
         cases=[(dict(good,x=1.5),"aInkShapeBounds"),(dict(good,x=True),"aInkShapeBounds"),
             (dict(good,size=20),"aInkShapeBounds"),(dict(good,text="a\nb"),"aInkShapeBounds"),
             (dict(good,extra=1),"aInkShapeFields"),({k:v for k,v in good.items() if k!="x"},"aInkShapeFields"),
-            ({"kind":"click","x":100,"y":200},"aInkShapeFields"),([good,{"kind":"clear"}],"aInkShapeClearOrder"),
+            ({"kind":"click","x":100,"y":200},"aInkShapeFields"),([good,{"kind":"clear"}],"aInkShapeClearOrder"),([good,{"kind":"retain"}],"aInkShapeClearOrder"),([{"kind":"retain"},{"kind":"clear"},good],"aInkShapeClearOrder"),
             ([{"kind":"arrow","x1":100,"y1":100,"x2":200,"y2":200}],"aInkShapeNoText")]
         for raw,shape in cases:self.assertEqual(inspect_plan(raw),((),shape))
         lines,shape=inspect_plan([good,{"kind":"arrow","x1":100,"y1":100,"x2":200,"y2":200}])

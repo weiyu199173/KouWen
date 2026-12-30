@@ -65,7 +65,7 @@ fn ring_rows(w:u16,h:u16,inset:f64,thickness:f64)->Vec<Rectangle>{
     out
 }
 fn area(rows:&[Rectangle])->u64{rows.iter().map(|r|u64::from(r.width)*u64::from(r.height)).sum()}
-struct Layer{born:Instant,window:Window,rect:Rect,expiry:Instant}
+struct Layer{born:Instant,window:Window,rect:Rect,expiry:Instant,answer:bool,answer_text:bool}
 struct Renderer{conn:RustConnection,screen:usize,layers:Vec<Layer>,accent:u32,text:Option<&'static TextApi>}
 impl Renderer{
     fn connect()->Result<Self,String>{
@@ -101,9 +101,9 @@ impl Renderer{
         let bound=ring_rows(r.w,r.h,0.,thick);
         let accent=ring_rows(r.w,r.h,0.8,(thick-1.6).max(1.));
         if area(&bound)>=u64::from(r.w)*u64::from(r.h){return Err("mark outline unavailable".into())}
-        self.paint_rows(r,&bound,&accent,TTL_MS)
+        self.paint_rows(r,&bound,&accent,TTL_MS,false,false)
     }
-    fn paint_rows(&mut self,r:Rect,bound:&[Rectangle],accent:&[Rectangle],ttl:u64)->Result<(),String>{
+    fn paint_rows(&mut self,r:Rect,bound:&[Rectangle],accent:&[Rectangle],ttl:u64,answer:bool,answer_text:bool)->Result<(),String>{
         self.expire()?;
         let c=&self.conn;let s=&c.setup().roots[self.screen];let root=s.root;
         if self.layers.len()>=32||self.layers.iter().map(|l|u64::from(l.rect.w)*u64::from(l.rect.h)).sum::<u64>()+
@@ -131,7 +131,7 @@ impl Renderer{
         // structural surface for the existing native input exclusion.
         c.create_window(s.root_depth,w,root,r.x,r.y,r.w,r.h,0,WindowClass::INPUT_OUTPUT,s.root_visual,
             &CreateWindowAux::new().override_redirect(1).background_pixmap(pix)).map_err(err)?.check().map_err(err)?;
-        self.layers.push(Layer{born:Instant::now(),window:w,rect:r,expiry:Instant::now()+Duration::from_millis(ttl)});
+        self.layers.push(Layer{born:Instant::now(),window:w,rect:r,expiry:Instant::now()+Duration::from_millis(ttl),answer,answer_text});
         let pid=c.intern_atom(false,b"_NET_WM_PID").map_err(err)?.reply().map_err(err)?.atom;
         c.change_property32(xproto::PropMode::REPLACE,w,pid,AtomEnum::CARDINAL,&[std::process::id()]).map_err(err)?.check().map_err(err)?;
         c.shape_rectangles(shape::SO::SET,shape::SK::BOUNDING,ClipOrdering::UNSORTED,w,0,0,&bound).map_err(err)?.check().map_err(err)?;
@@ -243,7 +243,7 @@ fn annotation_raster(plan:&CapturePlan,size:[u32;2],shape:&Annotation,text:Optio
         _=>None
     }
 }
-fn paint_annotation(renderer:&mut Renderer,plan:&CapturePlan,size:[u32;2],shape:&Annotation,raster:Option<(Rect,Vec<bool>)>)->Result<(),String>{
+fn paint_annotation(renderer:&mut Renderer,plan:&CapturePlan,size:[u32;2],shape:&Annotation,raster:Option<(Rect,Vec<bool>)>,answer:bool)->Result<(),String>{
     if plan.keep.is_some()||plan.target_pid.is_some()||size.contains(&0){return Err("annotation requires exact selected display".into())}
     match shape{
         Annotation::Clear=>renderer.clear(),
@@ -261,9 +261,31 @@ fn paint_annotation(renderer:&mut Renderer,plan:&CapturePlan,size:[u32;2],shape:
         _=>{
             let (r,bits)=raster.ok_or("annotation raster unavailable")?;
             let bound=rows(&halo(&bits,r.w,r.h),r.w,r.h);let accent=rows(&bits,r.w,r.h);
-            renderer.paint_rows(r,&bound,&accent,u64::from(shape.ttl_ms()))
+            renderer.paint_rows(r,&bound,&accent,u64::from(shape.ttl_ms()),answer,answer&&matches!(shape,Annotation::Text(..)|Annotation::SizedText(..)))
         }
     }
+}
+// Model coordinates select the column/anchor; only genuine text rectangle
+// collisions get native typography spacing. Never move C marks or other A
+// geometries; never cross the selected scope/private rectangles. Search the
+// closest free row below, then above as a bounded fallback at the screen edge.
+fn answer_text_rect(plan:&CapturePlan,r:Rect,existing:impl Iterator<Item=Rect>)->Option<Rect>{
+    let existing:Vec<_>=existing.collect();
+    let x=i32::from(r.x);let y=i32::from(r.y);let w=i32::from(r.w);let h=i32::from(r.h);
+    let gap=4;
+    let conflict=|a:Rect,b:Rect| x<i32::from(b.x)+i32::from(b.w)+gap
+        &&i32::from(b.x)<x+w+gap
+        &&i32::from(a.y)<i32::from(b.y)+i32::from(b.h)+gap
+        &&i32::from(b.y)<i32::from(a.y)+h+gap;
+    if !existing.iter().any(|b|conflict(r,*b)){return Some(r)}
+    // Candidate rows come only from actual measured rectangle boundaries,
+    // not arbitrary offsets. Prefer the requested vertical flow.
+    let mut down:Vec<_>=existing.iter().map(|b|i32::from(b.y)+i32::from(b.h)+gap).filter(|v|*v>y).collect();
+    down.sort_unstable();down.dedup();
+    let mut up:Vec<_>=existing.iter().map(|b|i32::from(b.y)-h-gap).filter(|v|*v<y).collect();
+    up.sort_unstable_by(|a,b|b.cmp(a));up.dedup();
+    down.into_iter().chain(up).filter_map(|v|checked_rect(plan,x,v,w,h))
+        .find(|a|!existing.iter().any(|b|conflict(*a,*b)))
 }
 struct FrameInfo{seq:u32,plan:CapturePlan,size:[u32;2],seen:Instant}
 pub struct X11Mark{renderer:Option<Renderer>,active:bool,frames:VecDeque<FrameInfo>}
@@ -271,6 +293,42 @@ impl X11Mark{
     pub fn connect()->Result<Self,String>{Ok(Self{renderer:Some(Renderer::connect()?),active:true,frames:VecDeque::new()})}
     fn clear_mark(&mut self){
         if self.renderer.as_mut().is_some_and(|r|r.clear().is_err()){self.renderer.take();}
+    }
+    fn annotate(&mut self,seq:u32,shape:&Annotation,answer:bool,first:Option<bool>)->Result<C3MarkReceipt,String>{
+        if !self.c3_annotation_available(){return Err("actual X11 annotation unavailable".into())}
+        let f=self.frames.iter().find(|f|f.seq==seq&&f.seen.elapsed()<=Duration::from_secs(8)).ok_or("stale native annotation frame")?;
+        let current=self.frames.back().ok_or("current native annotation frame unavailable")?;
+        if f.plan!=current.plan||f.size!=current.size{return Err("native annotation mapping changed".into())}
+        let renderer=self.renderer.as_mut().ok_or("native annotation renderer unavailable")?;
+        // Bad model geometry or unavailable glyphs must fail without
+        // removing valid prior annotations. Resolve raster before X calls.
+        let mut raster=if matches!(shape,Annotation::Clear|Annotation::Erase(..)|Annotation::Undo){None}
+            else{Some(annotation_raster(&f.plan,f.size,shape,renderer.text).ok_or("annotation outside actual visible geometry or font unavailable")?)};
+        if answer{
+            if let Err(e)=renderer.expire(){self.renderer.take();return Err(e)}
+            // A new answer replaces only prior A surfaces after the first
+            // valid raster is known. Explicit clear/erase retains its normal
+            // semantics; C drawing is not otherwise removed.
+            let replace=first==Some(false)&&raster.is_some();
+            if matches!(shape,Annotation::Text(..)|Annotation::SizedText(..)){
+                if let Some((r,_))=raster.as_mut(){
+                    let adjusted=answer_text_rect(&f.plan,*r,renderer.layers.iter()
+                        .filter(|l|l.answer_text&&!replace).map(|l|l.rect))
+                        .ok_or("annotation outside actual visible geometry or font unavailable")?;
+                    if adjusted!=*r&&std::env::var_os("KOUWEN_CORE_METRICS").is_some(){eprintln!("kw_ink answer_text_spacing=1");}
+                    *r=adjusted;
+                }
+            }
+            if replace{if let Err(e)=renderer.remove(|l|l.answer){self.renderer.take();return Err(e)}}
+        }
+        let result=paint_annotation(renderer,&f.plan,f.size,shape,raster,answer);
+        if let Err(e)=result{
+            // An X error cannot prove map/unmap state. Remove the dedicated
+            // connection and all its surfaces rather than reporting success.
+            self.renderer.take();return Err(e)
+        }
+        if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){eprintln!("kw_ink kind={}",shape.kind())}
+        Ok(C3MarkReceipt{v:2,kind:shape.kind(),mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:shape.ttl_ms(),geometry:None})
     }
 }
 impl NativeEffects for X11Mark{
@@ -300,25 +358,8 @@ impl NativeEffects for X11Mark{
     }
     fn c3_annotation_available(&self)->bool{self.c3_mark_available()}
     fn c3_annotation_text_available(&self)->bool{self.active&&self.renderer.as_ref().is_some_and(|r|r.text.is_some())}
-    fn c3_annotation(&mut self,seq:u32,shape:&Annotation)->Result<C3MarkReceipt,String>{
-        if !self.c3_annotation_available(){return Err("actual X11 annotation unavailable".into())}
-        let f=self.frames.iter().find(|f|f.seq==seq&&f.seen.elapsed()<=Duration::from_secs(8)).ok_or("stale native annotation frame")?;
-        let current=self.frames.back().ok_or("current native annotation frame unavailable")?;
-        if f.plan!=current.plan||f.size!=current.size{return Err("native annotation mapping changed".into())}
-        let renderer=self.renderer.as_mut().ok_or("native annotation renderer unavailable")?;
-        // Bad model geometry or unavailable glyphs must fail without
-        // removing valid prior annotations. Resolve raster before X calls.
-        let raster=if matches!(shape,Annotation::Clear|Annotation::Erase(..)|Annotation::Undo){None}
-            else{Some(annotation_raster(&f.plan,f.size,shape,renderer.text).ok_or("annotation outside actual visible geometry or font unavailable")?)};
-        let result=paint_annotation(renderer,&f.plan,f.size,shape,raster);
-        if let Err(e)=result{
-            // An X error cannot prove map/unmap state. Remove the dedicated
-            // connection and all its surfaces rather than reporting success.
-            self.renderer.take();return Err(e)
-        }
-        if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){eprintln!("kw_ink kind={}",shape.kind())}
-        Ok(C3MarkReceipt{v:2,kind:shape.kind(),mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:shape.ttl_ms(),geometry:None})
-    }
+    fn c3_annotation(&mut self,seq:u32,shape:&Annotation)->Result<C3MarkReceipt,String>{self.annotate(seq,shape,false,None)}
+    fn c3_answer_annotation(&mut self,seq:u32,shape:&Annotation,first:Option<bool>)->Result<C3MarkReceipt,String>{self.annotate(seq,shape,true,first)}
     // Never inherit the old generic registered-app/legacy draw adapter.
     fn open(&mut self,_:&str,_:Option<TargetBinding>,_:bool)->Result<Value,String>{Err("C3 mark is presentation only".into())}
     fn supports_draw(&self,_:&WireCommand)->bool{false}

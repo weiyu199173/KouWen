@@ -101,7 +101,7 @@ class ActualA(fixture.SelectedGoal):
                             r.update(ok=False,error=self.native_error)
                         elif c and c["line"].startswith("answer_overlay ") and not self.bad_ack:
                             lines=json.loads(c["line"].split(" ",1)[1])
-                            kinds=["text" if line.split()[0].startswith("text") else line.split()[0] for line in lines]
+                            kinds=["text" if line.split()[0].startswith("text") else line.split()[0] for line in lines if line!="retain"]
                             r["observed"]={"kouwen_c3_answer_overlay":[dict(v=2,kind=k,
                                 mapped=True,input_passthrough=True,frame_seq=c["frame_seq"],
                                 ttl_ms=0 if k in ("clear","erase") else 60000) for k in kinds]}
@@ -149,6 +149,15 @@ class ActualA(fixture.SelectedGoal):
         self.assertIn("A ready 必须同时给完整 answer 和 overlay 数组",self.posts[0]["messages"][0]["content"])
     def native_counts(self):
         return self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
+
+    async def test_explicit_retain_is_native_batch_policy_not_ink_receipt_or_input(self):
+        self.first_wire_override=json.dumps(a(overlay=[{"kind":"retain"},{"kind":"text","x":100,"y":200,"size":18,"text":"continued"}]))
+        h,tx=self.transaction(final="synthetic ordinary question",allowed=frozenset())
+        _,r=await self.submit(h,tx)
+        claim=await self.accept(h,tx,r)
+        self.assertTrue(claim["overlay_presented"])
+        self.assertEqual(json.loads(self.commands[0]["line"].split(" ",1)[1]),["retain",'text18 32 36 "continued"'])
+        self.assertFalse(self.physical())
 
     async def test_dynamic_a_only_signed_same_display_draws_without_physical_candidate(self):
         h,tx=self.transaction(final="synthetic ordinary question",allowed=frozenset())

@@ -57,7 +57,7 @@ class PhysicalRelease:
                     or o.tasks.get(ref.native_task_id) is None
                     or o.tasks.get(ref.native_task_id).status not in ("queued","done")
                     or ledger.incomplete or any(a.conflict or a.source.epoch!=base.epoch
-                          or a.source.mapping!=base.mapping for a in ledger.actions)
+                          or a.source.mapping!=base.mapping for a in ledger.actions if not a.display_only)
                     or not native_clock_required(o) or handoffs(o) or idle_issue(o) is not None
                     or any(type(k) is str and CMD_ID.fullmatch(k)
                         and (not own_pending or k!=self.command_id) for k in o.pending)):

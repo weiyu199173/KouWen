@@ -53,7 +53,7 @@ class NativeOrphan:
         except Exception:return False
 
     def mechanical_frame_current(self,frame,identity):
-        if not self.live() or ledger_issue(self.seed) is not None:return False
+        if not self.live() or ledger_issue(self.seed,retired_c3_input_only=True) is not None:return False
         try:
             # Already settled old native ACKs are NOT visual success. A new
             # plain proposal may act only against a frame no earlier than

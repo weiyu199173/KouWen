@@ -56,7 +56,7 @@ def _released_unknown_revision(runtime,permit,result,prior):
                 or getattr(seed,"_c3_terminal_status",None)!="unknown"
                 or seed.binding.authority_epoch!=permit.binding.authority_epoch
                 or runtime.key(old_permit.header,old_permit.grant)!=runtime.key(permit.header,permit.grant)
-                or not fixed and not seed.action_ledger.ready or o.last_planned!=(ref.native_task_id,seed._brain)
+                or o.last_planned!=(ref.native_task_id,seed._brain)
                 or o.tasks.get(ref.native_task_id) is None or o.tasks.get(ref.native_task_id).status!="done"
                 or not fixed and new_c_issue(runtime,permit) is not None):return None
         # Read-only view of the same checked native recovery frame criteria.
@@ -398,15 +398,22 @@ class DirectCScheduler:
                     old=permit.runtime._c2_last_transfer
                     goal=getattr(old_seed,"_c3_goal",None)
                     floor=proof.identity if proof is not None else old_seed.binding.frame_identity
-                    return (old is not None and old[1]==prior and old[2] is old_job and old[3] is old_seed
+                    # The exact paused old seed is retired; the model chose
+                    # this fresh revision, not a resumption of its old plan.
+                    # Preserve actual mechanical proof even if a display-only
+                    # receipt or semantic readback of that old goal is absent.
+                    last=max((a.native_clock.mono_ns for a in old_seed.action_ledger.actions
+                              if not a.display_only and a.native_clock is not None),default=floor.captured_ns)
+                    ready=(old is not None and old[1]==prior and old[2] is old_job and old[3] is old_seed
                             and goal is not None and goal.state=="paused" and goal.selection is permit.runtime.selection
                             and (o.last_planned==(tid,old_brain) or (old_brain is None and not old_seed._sent and
                                 getattr(getattr(old_seed,"_c3_user_pause",None),"state",None)=="paused"))
-                            and old_seed.action_ledger.ready
                             and old_seed.binding.authority_epoch==b.authority_epoch
                             and floor.epoch==i.epoch and floor.mapping==i.mapping
-                            and i.frame_seq>floor.frame_seq and i.captured_ns>floor.captured_ns
+                            and i.frame_seq>floor.frame_seq and i.captured_ns>floor.captured_ns and i.captured_ns>=last
                             and new_c_issue(permit.runtime,permit) is None)
+                    if ready:permit._c3_retired_paused_revision=old
+                    return ready
                 return (o.last_planned==(tid,old_brain) and old_seed._brain is old_brain
                     and old_seed._owner is o and old_seed._native_id==tid
                     and prior.matches(old_seed.execution,tid) and tid not in o.stopped

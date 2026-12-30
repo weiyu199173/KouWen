@@ -6,7 +6,10 @@ def core(s):
     s=once(s,'    fn c3_mark_available(&self)->bool{false}', '''    fn c3_mark_available(&self)->bool{false}
     fn c3_annotation_available(&self)->bool{false}
     fn c3_annotation_text_available(&self)->bool{false}
-    fn c3_annotation(&mut self,_seq:u32,_shape:&crate::c3_annotation::Annotation)->Result<C3MarkReceipt,String>{Err("native C3 annotation unavailable".into())}''')
+    fn c3_annotation(&mut self,_seq:u32,_shape:&crate::c3_annotation::Annotation)->Result<C3MarkReceipt,String>{Err("native C3 annotation unavailable".into())}
+    // Only the authentic A batch passes first-mark policy; C marks remain
+    // independent. The default implementation preserves old test backends.
+    fn c3_answer_annotation(&mut self,seq:u32,shape:&crate::c3_annotation::Annotation,_first:Option<bool>)->Result<C3MarkReceipt,String>{self.c3_annotation(seq,shape)}''')
     # Native presentation retains only signed geometry, not screenshot bytes.
     s=once(s,'    native_c3_mark_capable:bool,','    c3_answer_frames:VecDeque<(u32,Mapping,u64,u64,u64)>,\n    native_c3_mark_capable:bool,')
     s=once(s,'native_c3_mark_capable:false,','c3_answer_frames:VecDeque::new(),native_c3_mark_capable:false,')
@@ -58,7 +61,7 @@ def core(s):
             ||now.checked_sub(source.4)?>8_000_000_000||now.checked_sub(latest.4)?>3_000_000_000{return None}
         Some(source.1)
     }
-    fn run_c3_annotation(&mut self,c:&WireCommand,answer_overlay:bool)->Result<Value,String>{
+    fn run_c3_annotation(&mut self,c:&WireCommand,answer_overlay:bool,answer_first:Option<bool>)->Result<Value,String>{
         use crate::c3_annotation::{self,Annotation};
         let err=||"actual reviewed C3 annotation unavailable".to_string();
         if !self.owner_verified||!self.c3_pointer_capable()||!self.native_c3_annotation_capable||self.stopped
@@ -92,7 +95,8 @@ def core(s):
         }
         if self.poll_user()?!=Decision::Ignore||self.stopped||!self.c3_annotation_lane_current(answer_overlay){return Err(err())}
         let kind=shape.kind();let ttl=shape.ttl_ms();
-        let receipt=self.native_effects.as_mut().filter(|e|e.c3_annotation_available()).ok_or_else(err)?.c3_annotation(seq,&shape)?;
+        let effects=self.native_effects.as_mut().filter(|e|e.c3_annotation_available()).ok_or_else(err)?;
+        let receipt=if answer_overlay{effects.c3_answer_annotation(seq,&shape,answer_first)}else{effects.c3_annotation(seq,&shape)}?;
         if receipt.v!=2||receipt.kind!=kind||!receipt.mapped||!receipt.input_passthrough
             ||receipt.frame_seq!=seq||receipt.ttl_ms!=ttl{
             if let Some(e)=self.native_effects.as_mut(){e.clear();}
@@ -105,17 +109,19 @@ def core(s):
         let err=||"actual reviewed answer overlay unavailable".to_string();
         if !self.native_c3_annotation_text_capable||!c.cmd_id.strip_prefix("answer_").is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))||c.line.len()>8192{return Err(err())}
         let body=c.line.strip_prefix("answer_overlay ").ok_or_else(err)?;
-        let lines:Vec<String>=serde_json::from_str(body).map_err(|_|err())?;
-        if lines.is_empty()||lines.len()>8||lines.iter().skip(1).any(|l|l=="clear")||!lines.iter().any(|l|l.starts_with("text ")||l.starts_with("text18 ")||l.starts_with("text24 ")){return Err(err())}
+        let mut lines:Vec<String>=serde_json::from_str(body).map_err(|_|err())?;
+        if lines.is_empty()||lines.len()>8||lines.iter().skip(1).any(|l|l=="clear"||l=="retain")||!lines.iter().any(|l|l.starts_with("text ")||l.starts_with("text18 ")||l.starts_with("text24 ")){return Err(err())}
+        let retain=lines.first().is_some_and(|l|l=="retain");
+        if retain{lines.remove(0);}
         let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
         let m=self.c3_answer_mapping(seq).ok_or_else(err)?;
         // Parse every primitive before clearing/drawing anything. The original
         // display mapper and renderer independently recheck each primitive.
         if lines.iter().any(|l|crate::c3_annotation::parse_answer(l,m.frame).is_none()){return Err(err())}
         let mut receipts=Vec::new();
-        for line in lines{
+        for (index,line) in lines.into_iter().enumerate(){
             let mut item=c.clone();item.line=line;
-            let observed=self.run_c3_annotation(&item,true)?;
+            let observed=self.run_c3_annotation(&item,true,(index==0).then_some(retain))?;
             receipts.push(observed.get("kouwen_c3_mark").cloned().ok_or_else(err)?);
         }
         Ok(json!({"kouwen_c3_answer_overlay":receipts}))
@@ -140,7 +146,7 @@ def core(s):
             return self.run_c3_answer_overlay(c);
         }
         if self.cfg.c3_goal&&crate::c3_annotation::is_annotation(&c.line){
-            return self.run_c3_annotation(c,false);
+            return self.run_c3_annotation(c,false,None);
         }
         // Legacy drawings post no OS input: Guide mode may draw.''')
     s=s.replace('if let Some(e)=self.native_effects.as_mut(){e.frame_lost();}', 'self.c3_answer_frames.clear();if let Some(e)=self.native_effects.as_mut(){e.frame_lost();}')
