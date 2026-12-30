@@ -133,9 +133,10 @@ class NativeFirstApplication:
         capability,capability_current,os_permission,authorize_owner,claimed_c_current,
         retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,dsh_target_current=None,
         dsh_owner_access=None,
-        now_ns=None):
+        now_ns=None,enable_intent_only=False):
         standalone=(gateway is None and getattr(host,"_native_direct_only",False) is True)
-        if ((not standalone and (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
+        if (type(enable_intent_only) is not bool or enable_intent_only and not standalone or
+                (not standalone and (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
                 or gateway.listening_native is not True)) or host.dsh is not gateway
                 or standalone and any(x is not None for x in (dsh_describe,dsh_dispatch,dsh_owner_access,first_provider_access,dsh_target_current))
                 or not host._dsh_text_only or type(pipe) is not NativePipeOwner
@@ -150,7 +151,8 @@ class NativeFirstApplication:
         self._retire_input=retire_input;self._stop_c=stop_c;self._close_owner=close_owner
         self._closing=False;self._shutdown_future=None;self._display_key=None;self._display_scope=None
         self._dsh_retired_on_shutdown=False
-        self._last_selected=None
+        self._last_selected=None;self._last_cap=None;self._last_selection=None
+        self._physical_detached=False;self._enable_intent_only=enable_intent_only
         self._c_observed=None  # last typed native receipt, scoped to this selected execution owner only
         self._c_observed_voice_generation=None
         self._c_observed_voice_activation=None
@@ -180,7 +182,9 @@ class NativeFirstApplication:
            os_permission=self.os_permission,bind_input=self.bind_input,current=self.current,
            authorize=self.authorize,finish_input=self.finish_input,publish_answer=self.publish_answer,
            report=self.report,report_retained=self.report_retained,report_c_state=self.report_c_state,dsh_executor=None if self.dsh is None else self.dsh.adapter(),
-           dsh_target_executor=None if self.dsh is None else self.dsh.run_target,now_ns=now_ns)
+           dsh_target_executor=None if self.dsh is None else self.dsh.run_target,now_ns=now_ns,
+           **(dict(intent_provider=self._intent_provider,intent_current=self._intent_current,
+                    intent_control=self._intent_control,offline_scope=self._offline_scope) if enable_intent_only else {}))
         # Keep the original native process/owner's event callback. No
         # second pipe poller or competing native owner.
         if first_provider_access is not None and not self.ingress.bind_official_first_provider(first_provider_access):
@@ -230,7 +234,7 @@ class NativeFirstApplication:
         scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver,
                                target_signature=c.target_signature,target_label=c.target_label,c_trial=c.c_trial,
                                c3_max_actions=c.c3_max_actions,c3_max_seconds=c.c3_max_seconds)
-        self._last_selected=scope
+        self._last_selected=scope;self._last_cap=c;self._last_selection=self.host._visual_selection
         return c,scope
 
     def selected(self):
@@ -303,13 +307,14 @@ class NativeFirstApplication:
         if not h.lock._is_owned():return None
         standalone=self._standalone_c3(scope)
         if not standalone and (h.task is not None or h._local_reply is not None):return None
-        sample=self._sample();grant=self._consent(scope)
+        offline=admission.offline_intent and self._physical_detached and self.offline_scope_available(scope)
+        sample=(self._last_cap,scope) if offline else self._sample();grant=self._consent(scope)
         if sample is None or sample[1]!=scope or grant is None:return None
         # Standalone's concrete native callback checks selected scope and
         # actual Gate evidence itself. Avoid rereading the same selected
         # capability through os_permission() immediately after _sample().
         if standalone:
-            if self._os(scope) is not True:return None
+            if not offline and self._os(scope) is not True:return None
         elif not self.os_permission(scope):return None
         cap=sample[0];consent,grant_revision,profile_ref=grant
         d_prior=self.dsh.prior() if self.dsh is not None and h._dsh_task is not None else None
@@ -371,6 +376,92 @@ class NativeFirstApplication:
                         and a.local_current() and a.generation==admission.source_generation
                         and admission.receipt.source._listening.approval.activation is a)
         except (AttributeError,TypeError):return False
+
+    def _offline_scope(self):
+        scope=self._last_selected
+        return scope if self.offline_scope_available(scope) else None
+
+    def offline_scope_available(self,scope):
+        # Current durable model recipient + selected review, independent of
+        # physical native evidence. The actual ListeningFinal still needs its
+        # same live activation at admission; no microphone grant is minted.
+        h=self.host
+        with h.lock:
+            if (not self._enable_intent_only or self._closing or h._closing or scope is None
+                    or not self._standalone_c3(scope) or scope!=self._last_selected or self._last_cap is None
+                    or h._visual_selection is not self._last_selection or h.dsh is not self.gateway):return False
+            return self._consent(scope) is not None
+
+    def detach_physical(self):
+        with self.host.lock:
+            if not self.offline_scope_available(self._last_selected):return False
+            self._physical_detached=True
+            if self.ingress.detach_physical():return True
+            self._physical_detached=False;return False
+
+    def admit_offline(self,receipt):
+        if not self._physical_detached or self._offline_scope() is None:return False
+        return self.ingress.admit_offline(receipt)
+
+    def _intent_current(self,ticket):
+        # Deliberately independent of the current frame and physical owner
+        # lease. Verify the exact original persisted cloud receiver grant
+        # and the actual still-open voice generation (or keyboard gesture).
+        h=self.host;p=ticket.selection.target
+        if (type(p) is not _Permit or self._closing or h._closing
+                or not self._standalone_c3(p.scope) or self.gateway is not h.dsh
+                or ticket.scope!=p.scope or ticket.profile is not p.profile or h.assistant is not p.profile
+                or h.dsh_project!=p.project or h._visual_selection is not p.selection
+                or h._interaction_consent is not p.consent or ticket.binding.authority_epoch!=p.consent_revision):return False
+        g=self._consent(p.scope)
+        return (g is not None and g[0] is p.consent and g[1:]==(p.consent_revision,ticket.binding.profile_ref)
+                and self._voice_c_live(ticket.input,p.scope,p.consent))
+
+    def _intent_provider(self,ticket,current):
+        from freefall.config import Config
+        from computer_engine.runtime.direct_first_provider import (BASE_URL,KEY_SLOT,NAME,DirectFirstReceiver,reserve_direct_first)
+        r=ticket.scope.model_receiver;expected=DirectFirstReceiver()
+        if (r.provider,r.endpoint,r.configuration,ticket.binding.provider_name)!=(expected.provider,expected.endpoint,expected.configuration,NAME) or not current():return None
+        # Same pinned original provider and dedicated env slot; no DSH key,
+        # alternate URL, visual input or second brain/session created here.
+        cfg=Config(provider=NAME,key_envs={"deepseek":[KEY_SLOT]},base_urls={"deepseek":BASE_URL},max_tokens=ticket.selection.max_tokens)
+        return reserve_direct_first(cfg,expected,owner_current=current)
+
+    async def _intent_control(self,ticket,decision):
+        from computer_engine.runtime.c3_intent_only import IntentOnlyDecision
+        from computer_engine.runtime.multi_target_wire import valid_request_wire
+        try:
+            with self.host.lock:
+                t=self.ingress._turns.get(ticket.binding.request_id)
+                if (type(decision) is not IntentOnlyDecision or t is None or t.ticket is not ticket
+                        or t.target_tx is None or decision.envelope is not t.target_tx.envelope
+                        or t.request_sent and not t.proven_unsent or not t.intent_started or not self._intent_current(ticket)):return False
+                old=self._model_control_target(ticket)
+                if old is None:
+                    # A new goal is still valid when there is no exact old
+                    # Host claim; native scheduler will independently check
+                    # any orphan physical state on fresh planning.
+                    return decision.route=="C" and decision.relation=="new"
+                ref,entry=old
+                if decision.route=="A" and decision.disposition not in ("pause","end"):return False
+                end=(decision.route=="A" and decision.disposition=="end" or decision.route=="C" and decision.relation=="new")
+                if not end and entry[9]=="goal_paused":return True
+                if not end and entry[9] not in ("running","scheduled"):
+                    # Never pretend an unknown old state is paused; the
+                    # current voice fence and native evidence remain intact.
+                    return decision.route=="C"
+                wire=self.native_c_cancel(ref.task_id,ref.revision)
+                if wire is None:return decision.route=="C"
+                if not end:wire=dict(wire,op="pause")
+                if not valid_request_wire(wire):return False
+            try:await self.pipe.send("kouwen.first.v1",wire)
+            except Exception:
+                # Do not reject clear new semantic intent merely because
+                # mechanical release is pending or a physical pipe failed.
+                # Only future original native proof can enable input.
+                return decision.route=="C" and self._intent_current(ticket)
+            return self._intent_current(ticket)
+        except Exception:return False
 
     def _model_control_target(self,ticket):
         # Only a current reviewed user input ticket for the exact existing
@@ -479,7 +570,7 @@ class NativeFirstApplication:
     def _bind_multi(self,admission,scope,cap,consent,grant_revision,profile_ref,c_prior):
         from computer_engine.runtime.multi_target_route import ExecutionTarget,MAX_TARGETS
         h=self.host;fresh=set();targets=[];priors=[]
-        candidate_id=admission.request_id;allow_new_transition=False;allow_suspend=False
+        candidate_id=(admission.intent_plan.decision.envelope.request.task_id if admission.intent_plan is not None and admission.intent_plan.decision.relation=="new" else admission.request_id);allow_new_transition=False;allow_suspend=False
         suspended_resume=None;resume_foreground=None
         if cap.c_trial==C_TRIAL_GOAL_CONTINUOUS:
             # Every complete utterance goes through the model: the manifest
@@ -743,6 +834,7 @@ class NativeFirstApplication:
     def current(self,ticket):
         h=self.host;p=ticket.selection.target
         if not self.grant_current(ticket):return False
+        if (ticket.input.offline_intent or self._physical_detached) and p.route is None:return self._intent_current(ticket)
         if p.route=="A":
             # Model receipt already claimed: unrelated physical pipe/mic
             # retirement does not revoke the exact accepted direct reply.
@@ -782,7 +874,7 @@ class NativeFirstApplication:
 
     def authorize(self,ticket,proposal,reserved):
         h=self.host;p=ticket.selection.target;r=proposal["route"];rel=proposal.get("relation")
-        if (not h.lock._is_owned() or not self.current(ticket) or p.route is not None
+        if (self._physical_detached or ticket.input.offline_intent or not h.lock._is_owned() or not self.current(ticket) or p.route is not None
                 or (r,rel) not in p.allowed):return False
         if r=="A" and proposal.get("disposition") in ("pause","end"):
             if self._model_control_target(ticket) is None:return False
@@ -884,7 +976,7 @@ class NativeFirstApplication:
         # C/deferred task. D durable original task slot also stays attached.
         self._retire_input(selection,reason)
         if (p.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and admission.source=="voice"
-                and reason in ("claimed","deferred") and p.model_control is None):
+                and reason in ("claimed","deferred","intent_answer") and p.model_control is None):
             # Only a decided and claimed final can release this exact VAD
             # hold. A semantic pause/end intentionally leaves input held
             # until a later cloud decision or native voice retirement.
@@ -893,7 +985,8 @@ class NativeFirstApplication:
             # input; a new full utterance or mic close can still intervene.
             listener=getattr(self.host,"_listening_fixture",None)
             if listener is not None:
-                listener.decision_done(admission.source_generation,admission.ordinal)
+                plan=admission.intent_plan
+                listener.decision_done(admission.source_generation,plan.latest_ordinal if plan is not None else admission.ordinal)
 
     def capture_hint(self,generation,ordinal,active=True):
         if (type(generation) is not int or generation<=0 or type(ordinal) is not int or ordinal<=0

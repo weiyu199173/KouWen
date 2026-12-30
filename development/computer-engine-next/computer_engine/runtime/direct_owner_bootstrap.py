@@ -406,7 +406,7 @@ class DirectOwnerBootstrap:
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
-        if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation"}&set(g) and not is_c3_trial(self.selection.c_trial):return unavailable("c3ReserveMalformed")
+        if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation","c3_intent_plan"}&set(g) and not is_c3_trial(self.selection.c_trial):return unavailable("c3ReserveMalformed")
         if is_c3_trial(self.selection.c_trial) and header["source"]=="voice":
             from .c3_voice_generation import C3_VOICE_GENERATION_CAPABILITY,advance_voice_generation
             # Validate exact original reviewed owner before a generation
@@ -569,8 +569,9 @@ class DirectOwnerBootstrap:
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
                     on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial,
                     prior_verified_scroll=prior_scroll,allow_new_transition=g.get("c3_new_goal") is True,
-                    retained_goal=self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else resumed,
-                    retained_goal_relation="continue" if resumed is not None else "new",continuation_goal=continuation_goal)
+                    retained_goal=b.final_text if "c3_intent_plan" in g else self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else resumed,
+                    retained_goal_relation=g.get("c3_intent_plan","continue" if resumed is not None else "new"),continuation_goal=continuation_goal,
+                    intent_plan="c3_intent_plan" in g)
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return unavailable("c3ReserveProvider")

@@ -107,7 +107,7 @@ def valid_header(value):
         TargetSet(base,targets)  # uniqueness, exact candidate, one old C owner
         g=value["direct_grant"]
         grant_keys={"configuration","dsh_configuration","screen","input","allowed"}
-        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation"}
+        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation","c3_intent_plan"}
                 or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
                 or not hex64(g["configuration"])
                 or g["dsh_configuration"] is not None and not hex64(g["dsh_configuration"])

@@ -1,0 +1,98 @@
+"""Actual trusted native editor and sealed PCM final entry with fictional pipe.
+
+The no-image model is the original DeepSeek provider with MockTransport.
+The native peer and frames are synthetic typed events, never real input.
+"""
+import json,time,unittest
+from unittest.mock import patch
+import httpx
+from freefall.providers import _http
+from computer_engine.runtime.first_decision_ipc import digest
+from computer_engine.runtime.direct_first_provider import ENDPOINT
+from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS
+from desktop.assistant.native_first_application import NativeFirstApplication
+from desktop.qa import test_native_direct_asr_p0 as base
+from desktop.qa import test_native_c3_goal_host as goal_fixture
+GoalPeer=goal_fixture.GoalPeer
+from desktop.qa.test_direct_native_launcher import Writer
+
+class BlindPeer(GoalPeer):
+    blind=False
+    refuse_after_reserve=False
+    def write(self,raw):
+        ctl=json.loads(raw)
+        if ctl["kind"]=="input" and ctl["event"]["type"]=="first_decision":
+            d=ctl["event"]["request"]
+            if d["op"]=="reserve" and self.blind:
+                Writer.write(self,raw);self.headers[d["request_id"]]=d
+                self._reply(dict(v=2,op="unavailable",request_id=d["request_id"],header_hash=digest(d),target_set_hash=d["target_set_hash"]))
+                return
+            if d["op"]=="request" and self.refuse_after_reserve:
+                from computer_engine.runtime import multi_target_wire as wire
+                Writer.write(self,raw);h=self.headers[d["request_id"]];r=self.reservations[d["request_id"]]
+                self._reply(wire.owner_reply(h,r,"receipt",status="not_admitted",model_terminal=False));return
+        super().write(raw)
+
+class NoFrameHost(unittest.TestCase):
+    c_trial=C_TRIAL_GOAL_CONTINUOUS
+    capture_with_driver=True
+    native_send=goal_fixture.GoalHost.native_send
+    guide_review=goal_fixture.GoalHost.guide_review
+    answered=goal_fixture.GoalHost.answered
+    eventually=goal_fixture.GoalHost.eventually
+    open_voice=goal_fixture.GoalHost.open_voice
+    warm=goal_fixture.GoalHost.warm
+    def setUp(self):
+        self.enterContext(patch.object(base,"AOnlyWriter",BlindPeer))
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.NativeFirstApplication",side_effect=lambda *a,**k:NativeFirstApplication(*a,**dict(k,enable_intent_only=True))))
+        base.StandaloneIntegration.setUp(self)
+        self.warm();self.initial=len(self.writer.model_requests)
+        self.calls=[];self.outputs={}
+        async def respond(req):
+            assert str(req.url)==ENDPOINT
+            p=json.loads(await req.aread());assert "image_url" not in json.dumps(p)
+            content=p["messages"][1]["content"]
+            if type(content) is list:content=content[-1]["text"]
+            final=json.loads(content)["utterance"];self.calls.append(final)
+            raw=self.outputs[final]
+            chunks=[{"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":raw},"finish_reason":None}]},
+                    {"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}]
+            return httpx.Response(200,headers={"content-type":"text/event-stream"},content="".join("data: "+json.dumps(x)+"\n\n" for x in chunks)+"data: [DONE]\n\n")
+        self.client=httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        self.enterContext(patch.object(_http,"client",return_value=self.client))
+        self.addCleanup(lambda:__import__('asyncio').run(self.client.aclose()))
+    def frame(self,n=1):
+        self.launcher.loop.call_soon_threadsafe(self.writer.push,dict(type="frame",sent=True,frame_seq=n))
+    def test_keyboard_answer_during_frame_outage(self):
+        self.writer.blind=True;self.outputs["question"]='{"v":2,"route":"A","disposition":"ready"}\nreal text-only answer'
+        self.native_send("question")
+        self.eventually(lambda:any(r.get("text")=="real text-only answer" for r in self.app.projection.view()))
+        self.assertEqual(self.calls,["question"]);self.assertEqual(len(self.writer.model_requests),self.initial)
+        self.assertIsNone(self.app.native_c_prior())
+    def test_voice_goal_waits_for_actual_frame_and_plans_once(self):
+        from desktop.voice.test_continuous import Driver
+        from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess
+        final="请打开计算器并计算七乘八";goal="Open calculator and compute 7 times 8"
+        self.writer.blind=True;self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=final):
+            driver=Driver(self,ordered=True);src=self.open_voice(driver);driver.utterance(3700,voiced=10,quiet=33)
+            k=self.eventually(lambda:self.app.ingress._intent_wait)
+            self.assertEqual(k.goal,goal);self.assertEqual(self.calls,[final]);self.assertEqual(len(self.writer.model_requests),self.initial)
+            self.assertIsNone(self.app.native_c_prior());self.assertEqual(len(self.writer.accepted),self.initial)
+            self.frame(1) # stale/incorrect hint cannot grant input, actual owner still unavailable
+            self.eventually(lambda:len(self.writer.headers)>=3)
+            self.assertEqual(len(self.writer.model_requests),self.initial)
+            self.writer.blind=False;self.writer.plans[goal]=("C","new",goal)
+            self.frame(2)
+            ref=self.eventually(lambda:self.app.native_c_prior())
+            self.assertEqual(ref.task_id,k.decision.envelope.request.task_id)
+            self.assertEqual(self.writer.model_requests[-1]["text"],goal)
+            self.assertEqual(self.writer.headers[ref.request_id]["direct_grant"]["c3_intent_plan"],"new")
+            self.assertEqual(self.calls,[final]);self.assertEqual(len(self.writer.model_requests),self.initial+1)
+            self.frame(3);time.sleep(.1);self.assertEqual(len(self.writer.model_requests),self.initial+1)
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+    def test_exact_unsent_refusal_after_reserve_allows_text_intent(self):
+        self.writer.refuse_after_reserve=True;self.outputs["question after reserve"]='{"v":2,"route":"A","disposition":"ready"}\nno image answer'
+        self.native_send("question after reserve")
+        self.eventually(lambda:any(r.get("text")=="no image answer" for r in self.app.projection.view()))
+        self.assertEqual(self.calls,["question after reserve"]);self.assertEqual(len(self.writer.model_requests),self.initial)
