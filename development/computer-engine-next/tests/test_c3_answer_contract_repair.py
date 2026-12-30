@@ -123,6 +123,19 @@ class ActualA(fixture.SelectedGoal):
         self.assertEqual(len(self.commands),1)
         self.assertIn("text18",self.commands[0]["line"])
         self.assertIn('"answer":"完整解答与过程"',self.posts[0]["messages"][0]["content"])
+    async def test_no_physical_candidate_still_one_a_overlay(self):
+        h,tx=self.transaction(final="synthetic ordinary question",allowed=frozenset())
+        _,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"A")
+        self.assertEqual(r["overlay_count"],2)
+        claim=await self.accept(h,tx,r)
+        self.assertTrue(claim["overlay_presented"])
+        self.assertEqual(self.lanes,["first"]);self.assertFalse(self.physical())
+        self.assertEqual(len(self.s.tasks.list()),0)
+        prompt=self.posts[0]["messages"][0]["content"]
+        self.assertNotIn("首行必须为完整JSON对象，随后换行",prompt)
+        self.assertIn("本轮没有 C 候选，只允许 A 对象",prompt)
+
     async def test_native_failure_preserves_full_answer(self):
         self.bad_ack=True
         r,c=await self.answer()

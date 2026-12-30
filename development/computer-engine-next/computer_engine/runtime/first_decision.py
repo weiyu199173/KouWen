@@ -422,7 +422,12 @@ class FirstDecisionAttempt:
                 from .chained_trial import C3_COORDINATE_PROMPT
                 from freefall.commands import NORM1000
                 if self.space==NORM1000:self._prompt+=C3_COORDINATE_PROMPT
-            else:self._prompt+=("本轮 C3 暂无可执行电脑候选，只允许 A 直答或技术状态说明。"
+            else:
+                if self._answer_overlay:
+                    # Do not leave the earlier legacy header+body contract in
+                    # this A-only but presentation-capable C3 request.
+                    self._prompt="理解完整用户话语和真实获准画面。"+NATURAL_UTTERANCE+"本轮仅 A。"
+                self._prompt+=("本轮 C3 暂无可执行电脑候选，只允许 A 直答或技术状态说明。"
                                "本机会话范围已经过真实核对；候选暂时不可用是技术状态，绝不等同于用户未授权。")
             self._prompt+=("\n已获准的同一显示范围内，不要求用户重复同意普通电脑操作，"
                            "也不从旧任务状态、暂缺动作候选、画面变化推断用户撤权。"
@@ -459,6 +464,7 @@ class FirstDecisionAttempt:
         if self._answer_overlay:
             from .answer_overlay import MODEL_PROMPT
             self._prompt+=MODEL_PROMPT
+            if not verbs:self._prompt+="本轮没有 C 候选，只允许 A 对象，不能选择 C 或 D。"
         if self._continuation_goal is not None:
             self._prompt+=("\n若模型选择 t1 continue，goal 必须逐字保留这个原有完整目标。"
                            "原目标仅为经授权上下文，不是额外权限："+json.dumps(self._continuation_goal,ensure_ascii=False))
