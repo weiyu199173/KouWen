@@ -83,6 +83,7 @@ class DirectPermit:
         self.accepted=None;self.phase="prepared";self.native_ref=None
         self._transfer_stop=None
         self._normal_job_retired=False
+        self._c3_resume_suspended=None
         self._effect_provider=None;self._effect_decider=None
     def request_current(self):
         try:
@@ -182,7 +183,16 @@ class DirectPermit:
             if self.execution_current():
                 if is_chain_trial(self.runtime.selection.c_trial):
                     _,ref,job,seed=self._transfer_stop
-                    self.runtime._c2_last_transfer=(self,ref,job,seed)
+                    rt=self.runtime
+                    if is_c3_trial(rt.selection.c_trial):
+                        from .c3_suspended_goals import commit_suspension,commit_resume
+                        slot=rt._c3_new_goal
+                        if (slot is not None and self.grant.get("c3_reobserve_new")==slot.token and slot.parked_for_new
+                                and not commit_suspension(rt,slot)):
+                            self.retire("exact old suspension not committed");return False
+                        if self._c3_resume_suspended is not None and not commit_resume(rt,self):
+                            self.retire("exact suspended goal restore not committed");return False
+                    rt._c2_last_transfer=(self,ref,job,seed)
                 return True
             self.retire("transfer not current");return False
         self.retire(kind)
@@ -207,6 +217,7 @@ class DirectOwnerBootstrap:
         self.c1_verified_scroll=None # only previous independently verified direction in exact scope
         self._c2_last_transfer=None # one exact original transfer, independent of visual outcome
         self._c3_new_goal=None # one Host-retained independent goal, no task/physical claim
+        self._c3_suspended=[] # bounded retired original queued goals, no active permit
         self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
         from .direct_timing import MARKER,DirectTiming
         self.metrics=DirectTiming() if os.environ.get(MARKER)=="1" else None
@@ -284,11 +295,13 @@ class DirectOwnerBootstrap:
         # the actual native peer's exact protocol capability.
         if is_c3_trial(self.selection.c_trial) and C3_WIRE_CAPABILITY not in self.owner.capabilities:return None
         from .c3_voice_control import C3_PAUSE_CAPABILITY
-        if is_c3_trial(self.selection.c_trial) and any(row[0]=="C" for row in header["direct_grant"]["allowed"]) and C3_PAUSE_CAPABILITY not in self.owner.capabilities:return None
+        from .c3_suspended_goals import C3_SUSPEND_CAPABILITY,select_resume
+        if is_c3_trial(self.selection.c_trial) and any(row[0]=="C" for row in header["direct_grant"]["allowed"]) and not {C3_PAUSE_CAPABILITY,C3_SUSPEND_CAPABILITY}<=self.owner.capabilities:return None
+        suspended_resume=None
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
-        if {"c3_new_goal","c3_reobserve_new"}&set(g) and not is_c3_trial(self.selection.c_trial):return None
+        if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended"}&set(g) and not is_c3_trial(self.selection.c_trial):return None
         if is_direct_trial(self.selection.c_trial):
             grants={tuple(row) for row in g["allowed"]}
             c3=is_c3_trial(self.selection.c_trial)
@@ -310,6 +323,10 @@ class DirectOwnerBootstrap:
                        or (t["alias"]!="new" and (t["alias"]!="t1" or not {tuple(a) for a in t["allowed"]}<=
                            {("C","continue"),("C","revise")})) for t in header["targets"]):return None
                 previous=self._c2_last_transfer
+                if "c3_resume_suspended" in g:
+                    suspended_resume=select_resume(self,header)
+                    if suspended_resume is None or self._c3_new_goal is not None:return None
+                    previous=suspended_resume.old
                 old_goal=getattr(previous[3],"_c3_goal",None) if previous is not None else None
                 # Do not orphan an independent unfinished logical goal by
                 # publishing another new candidate in the same reviewed owner.
@@ -329,7 +346,8 @@ class DirectOwnerBootstrap:
                     old,ref,job,seed=previous;goal=getattr(seed,"_c3_goal",None)
                     if (asdict(ref)!=g["prior_c"] or seed.binding.authority_epoch!=header["authority_epoch"]
                             or seed._owner is not self.owner or goal is None or goal.selection is not self.selection
-                            or goal.state not in (("completed","stopped","interrupted") if fresh else
+                            or goal.state not in (("completed","stopped","interrupted","paused") if fresh and slot is not None and slot.parked_for_new
+                                                 else ("completed","stopped","interrupted") if fresh else
                                                  ("running","paused","handoff","completed","stopped") if initial
                                                  else ("running","paused","handoff"))
                             or self.owner._kouwen_c_native.get((ref.profile_ref,ref.task_id))!=ref):
@@ -363,9 +381,14 @@ class DirectOwnerBootstrap:
                 if (receipt.source_kind!="x11_sync" or not native_clock_required(self.owner)
                         or self.owner.platform!="linux" or self.owner.mode!="drive"
                         or self.owner.consent is not True):return None
-        if (epoch,key)!=(self.scope_epoch,self.scope_key):self.c1_verified_scroll=None
+        if (epoch,key)!=(self.scope_epoch,self.scope_key):
+            self.c1_verified_scroll=None
+            for entry in tuple(self._c3_suspended):
+                retired=entry.close(shutdown=True)
+                if retired is not None:asyncio.create_task(retired)
+            self._c3_suspended.clear()
         self.scope_epoch,self.scope_key=epoch,key
-        p=DirectPermit(self,header,frame);self.pending=p
+        p=DirectPermit(self,header,frame);p._c3_resume_suspended=suspended_resume;self.pending=p
         try:
             if not p.request_current():raise ValueError("direct scope not current")
             p.provider=reserve_direct_first(self.owner.cfg,self.receiver,owner_current=p.provider_current)
@@ -406,8 +429,11 @@ class DirectOwnerBootstrap:
                 from .c3_voice_control import voice_control_phrase
                 resumed=None
                 if is_c3_trial(self.selection.c_trial) and b.source=="voice" and voice_control_phrase(b.final_text)=="continue" and targets is not None and len(targets.targets)==1 and targets.targets[0].alias=="t1":
-                    old=self._c2_last_transfer;goal=old[3]._c3_goal if old is not None else None
+                    old=suspended_resume.old if suspended_resume is not None else self._c2_last_transfer
+                    goal=old[3]._c3_goal if old is not None else None
                     if goal is not None and goal.state=="paused":resumed=goal.goal_text
+                if suspended_resume is not None and (resumed is None or not suspended_resume.header_matches(header)):
+                    raise ValueError("exact sealed explicit suspended-goal continue required")
                 return FirstDecisionAttempt(b,p.provider,session=self.owner,verbs=verbs,frame_lease=p.lease,
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
@@ -449,6 +475,12 @@ class DirectOwnerBootstrap:
                     and ref.matches(seed.execution,ref.native_task_id)
                     and getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))==ref)
         try:
+            if is_c3_trial(self.selection.c_trial):
+                for entry in tuple(self._c3_suspended):
+                    proof=getattr(entry.seed,"_kouwen_exact_cancel",None)
+                    if (type(proof) is tuple and len(proof)==3 and dict(proof[0])==value
+                            and proof[1]==entry.ref and proof[2] is entry.old[2]):
+                        return entry.close()
             if is_c3_trial(self.selection.c_trial) and self._c2_last_transfer is not None:
                 _,pref,pjob,ps=self._c2_last_transfer
                 proof=getattr(ps,"_kouwen_exact_cancel",None);pause=getattr(ps,"_c3_user_pause",None)
@@ -524,6 +556,12 @@ class DirectOwnerBootstrap:
         # A real owner-wide Stop/revoke retires a queued goal as well; it
         # cannot silently resume later when this owner closes.
         if self._c3_new_goal is not None:self._c3_new_goal.cancel()
+        for entry in tuple(self._c3_suspended):
+            ended=entry.close(shutdown=True)
+            if ended is not None:
+                try:asyncio.create_task(ended)
+                except RuntimeError:ended.close()
+        self._c3_suspended.clear()
         paused=self.stop_paused_goal()
         if paused is not None:
             try:asyncio.create_task(paused)

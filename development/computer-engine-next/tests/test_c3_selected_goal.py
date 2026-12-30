@@ -27,6 +27,8 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
                 if getattr(self,"fixture_wire_capability",True):caps.append(C3_WIRE_CAPABILITY)
                 from computer_engine.runtime.c3_voice_control import C3_PAUSE_CAPABILITY
                 if getattr(self,"fixture_pause_capability",True):caps.append(C3_PAUSE_CAPABILITY)
+                from computer_engine.runtime.c3_suspended_goals import C3_SUSPEND_CAPABILITY
+                if getattr(self,"fixture_suspend_capability",True):caps.append(C3_SUSPEND_CAPABILITY)
                 return await create(owner,dict(data,capabilities=caps))
         with patch.object(ComputerSession,"create",selected_create):
             await fixture.C2Trial.asyncSetUp(self)

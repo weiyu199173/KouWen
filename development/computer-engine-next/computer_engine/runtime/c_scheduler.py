@@ -199,6 +199,8 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             from .chained_trial import is_c3_trial
             rt=getattr(owner,"_direct_owner_runtime",None)
             old=getattr(rt,"_c2_last_transfer",None)
+            parked=getattr(getattr(rt,"pending",None),"_c3_resume_suspended",None)
+            if parked is not None and parked.ref==prior and parked.parked():old=parked.old
             paused_goal=(is_c3_trial(getattr(getattr(rt,"selection",None),"c_trial",None))
                          and old is not None and old[1]==prior and old[3]._c3_goal is not None
                          and old[3]._c3_goal.state=="paused"
@@ -213,7 +215,8 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                 lease.cancel()
                 return CDispatchReceipt("not_admitted","prior same-owner task/revision unavailable",prior)
             last=getattr(owner,"last_planned",None)
-            if last and last[0]==prior.native_task_id:prior_brain=last[1]
+            if parked is not None and paused_goal and parked.ref==prior:prior_brain=parked.seed._brain
+            elif last and last[0]==prior.native_task_id:prior_brain=last[1]
             if resume_current(result,claim,prior,prior_brain) is not True:
                 lease.cancel()
                 return CDispatchReceipt("blocked_prior_outcome","prior release/outcome not independently established",prior)

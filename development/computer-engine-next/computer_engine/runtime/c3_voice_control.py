@@ -68,7 +68,7 @@ async def park_task(owner,task,pause):
     except Exception:pass
     return True
 
-def begin_pause(runtime,value):
+def begin_pause(runtime,value,*,suspending=None):
     from .chained_trial import is_c3_trial
     o=runtime.owner;p=runtime.executing;old=runtime._c2_last_transfer
     try:
@@ -82,7 +82,10 @@ def begin_pause(runtime,value):
                 or o.job is not job or job.done() or getattr(o,"_kouwen_active_c_seed",None) is not s
                 or s._c3_goal is None or s._c3_goal.state!="running"
                 or getattr(s,"_c3_user_pause",None) is not None
-                or runtime._c3_new_goal is not None or getattr(o,"_kouwen_c_handoffs",{})):return None
+                or (runtime._c3_new_goal is not None if suspending is None else
+                    (runtime._c3_new_goal is not suspending or suspending.transition!="suspend"
+                     or not suspending.live() or (suspending.old_permit,suspending.prior,suspending.job,suspending.seed)!=old))
+                or getattr(o,"_kouwen_c_handoffs",{})):return None
         text=""
         memory=s._c3_progress_memory
         checkpoint=getattr(memory,"_checkpoint",None)
@@ -97,6 +100,16 @@ def begin_pause(runtime,value):
         s.cancel();p.retire("exact user voice pause")
         job.cancel()
         return finish_pause(pause)
+    except Exception:return None
+
+def begin_suspend(runtime,slot):
+    """Existing original pause machinery authorized only by retained exact
+    independent suspend claim; never a raw model command."""
+    try:
+        if runtime._c3_new_goal is not slot or slot.transition!="suspend" or not slot.live():return None
+        original=slot.old_permit._transfer_stop
+        if original is None:return None
+        return begin_pause(runtime,dict(original[0],op="pause"),suspending=slot)
     except Exception:return None
 
 async def finish_pause(p):

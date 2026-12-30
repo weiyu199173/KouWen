@@ -228,7 +228,8 @@ def configure_selected_goal(seed,brain,permit,*,prior_context=""):
                 or len(seed.decision_goal.encode("utf-8"))>4096):return False
         earlier_verified=0;earlier_observed=0
         if seed.execution.prior_revision is not None:
-            old=rt._c2_last_transfer
+            suspended=permit._c3_resume_suspended
+            old=suspended.old if suspended is not None else rt._c2_last_transfer
             old_seed=old[3] if old is not None else None
             old_goal=old_seed._c3_goal if old_seed is not None else None
             if (old_goal is None or old_goal.selection is not sel or old_goal.state not in ("paused","handoff")

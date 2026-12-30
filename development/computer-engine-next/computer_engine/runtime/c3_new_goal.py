@@ -22,13 +22,13 @@ _FINAL_FIELDS=("profile_ref","project_ref","owner_generation","source","source_e
 
 class PendingNewGoal:
     __slots__=("runtime","old_permit","prior","job","seed","header","token","deadline","transition",
-               "goal","cancel_witness","state","handoff","worker","frame_floor")
+               "goal","cancel_witness","state","handoff","worker","frame_floor","parked_for_new")
     def __init__(self,rt,old,header,a,goal):
         self.runtime=rt;self.old_permit,self.prior,self.job,self.seed=old
         self.header=deepcopy(header);self.token=a["retained_final"];self.deadline=a["retained_goal_deadline_ns"]
         self.transition=a["transition"];self.goal=goal
         self.cancel_witness=None;self.state="retained";self.handoff=None;self.worker=None
-        self.frame_floor=None
+        self.frame_floor=None;self.parked_for_new=False
     def live(self):
         rt=self.runtime;o=rt.owner
         return (rt._c3_new_goal is self and self.state not in ("cancelled","expired","spent")
@@ -79,6 +79,11 @@ class PendingNewGoal:
         if self.handoff is not None:
             lane=native_channel(self.runtime.owner)
             return lane is not None and lane.release_current(self.handoff,frame,identity)
+        if self.parked_for_new:
+            task=self.runtime.owner.tasks.get(self.prior.native_task_id)
+            return (self.transition=="suspend" and self.seed._c3_goal.state=="paused"
+                    and self.seed.action_ledger.ready and task is not None and task.status=="queued"
+                    and idle_issue(self.runtime.owner) is None and ledger_issue(self.seed) is None)
         return True
     def consume(self):
         if self.runtime._c3_new_goal is not self or self.state!="ready":return False
@@ -90,7 +95,7 @@ def retain_new_goal(rt,permit,result,claim):
         o=rt.owner;old=rt._c2_last_transfer;h=permit.header;a=permit.accepted
         if (not is_c3_trial(rt.selection.c_trial) or rt._c3_new_goal is not None
                 or h["direct_grant"].get("c3_new_goal") is not True
-                or claim.proposal.transition not in ("queue","replace") or claim.proposal.transition!=a.get("transition")
+                or claim.proposal.transition not in ("queue","replace","suspend") or claim.proposal.transition!=a.get("transition")
                 or claim.execution.revision!=1 or claim.execution.native_task_id is not None
                 or claim.execution.task_id!=h["task_id"] or old is None or asdict(old[1])!=h["direct_grant"]["prior_c"]
                 or old[1].task_id==h["task_id"] or not hex64(a.get("retained_final"))
@@ -101,6 +106,10 @@ def retain_new_goal(rt,permit,result,claim):
                 or old[3]._c3_goal.state not in ("running","paused","completed","stopped")
                 or C3_POINTER_CAPABILITY not in o.capabilities):
             return None
+        if a["transition"]=="suspend":
+            from .c3_suspended_goals import C3_SUSPEND_CAPABILITY,MAX_SUSPENDED_GOALS
+            if (C3_SUSPEND_CAPABILITY not in o.capabilities or h["source"]!="voice" or old[3].binding.source!="voice"
+                    or len(rt._c3_suspended)>=MAX_SUSPENDED_GOALS):return None
         if a["transition"]=="replace" and not old[2].done() and (
                 not native_required(o) or C3_NEW_HANDOFF_CAPABILITY not in o.capabilities):return None
         slot=PendingNewGoal(rt,old,h,a,result.decision.goal)
@@ -178,7 +187,27 @@ async def observe_new_goal(o,header,receipt,emit):
         left=(slot.deadline-time.monotonic_ns())/1e9
         async with asyncio.timeout(left):
             old=slot.seed;goal=old._c3_goal;ref=slot.prior;closed_ns=None
-            if slot.transition=="replace" and not slot.job.done():
+            if slot.transition=="suspend":
+                from .c3_voice_control import begin_suspend
+                if not slot.job.done():
+                    park=begin_suspend(rt,slot)
+                    if park is None:return
+                    # Cancellation of the temporary new candidate never
+                    # abandons the exact old job cancellation/settlement.
+                    park_worker=asyncio.create_task(park)
+                    await asyncio.shield(park_worker)
+                await asyncio.sleep(0)
+                if not slot.live() or idle_issue(o) is not None or slot.old_permit.phase!="retired" or ledger_issue(old) is not None:return
+                terminal=getattr(old,"_c3_terminal_status",None)
+                if terminal=="goal_paused":
+                    task=o.tasks.get(ref.native_task_id)
+                    if goal.state!="paused" or task is None or task.status!="queued" or not old.action_ledger.ready:return
+                    slot.parked_for_new=True
+                    closed_ns=time.monotonic_ns()
+                elif terminal not in ("verified","stopped"):return
+                # A naturally completed old task is not fabricated into a
+                # suspended entry; new may still start after exact release.
+            elif slot.transition=="replace" and not slot.job.done():
                 if (o.current!=ref.native_task_id or o.job is not slot.job
                         or o._kouwen_active_c_seed is not old or goal.state!="running"
                         or handoffs(o) or C3_NEW_HANDOFF_CAPABILITY not in o.capabilities):
@@ -204,6 +233,7 @@ async def observe_new_goal(o,header,receipt,emit):
                 if not slot.live() or idle_issue(o) is not None or slot.old_permit.phase!="retired":return
                 if ledger_issue(old) is not None:return
                 if getattr(old,"_c3_terminal_status",None)=="goal_paused":
+                    if slot.transition!="replace":return # never close a parked old goal for queue
                     closed_ns=await supersede_parked_goal(slot)
                     if closed_ns is None:return
                 elif getattr(old,"_c3_terminal_status",None) not in ("verified","stopped"):

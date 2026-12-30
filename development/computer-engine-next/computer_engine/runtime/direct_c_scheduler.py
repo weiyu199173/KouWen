@@ -163,10 +163,19 @@ class DirectCScheduler:
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")
+            suspended=permit._c3_resume_suspended
+            if suspended is not None:
+                from .c3_suspended_goals import latest_physical_terminal
+                from .c2_quiescence import new_c_issue
+                latest=latest_physical_terminal(permit.runtime)
+                if (not c3 or not suspended.header_matches(h) or d.relation!="continue"
+                        or suspended.ref!=previous or latest is None or not suspended.fresh(i,latest)
+                        or new_c_issue(permit.runtime,permit) is not None):
+                    return reject("exact suspended goal/current physical release unavailable","owner_input_unavailable")
             if c3 and b.source=="voice":
                 from .c3_voice_control import voice_control_phrase
                 if voice_control_phrase(b.final_text)=="continue":
-                    old=permit.runtime._c2_last_transfer
+                    old=suspended.old if suspended is not None else permit.runtime._c2_last_transfer
                     goal=getattr(old[3],"_c3_goal",None) if old is not None else None
                     if (d.relation!="continue" or old is None or old[1]!=previous or goal is None
                             or goal.state!="paused" or d.goal!=goal.goal_text):
@@ -182,6 +191,8 @@ class DirectCScheduler:
             from .active_c_handoff import handoffs
             pending_handoff=handoffs(o).get((x.profile_ref,x.task_id))
             busy=(o.current is not None or o.planning is not None or o.turn_busy() or o.tasks.active() is not None)
+            if suspended is not None and (busy or handoffs(o)):
+                return reject("suspended goal requires settled current physical owner","owner_input_unavailable")
             if continuation and (busy or pending_handoff is not None and pending_handoff.phase!="ready"):
                 from .direct_c_handoff import retain_and_freeze
                 return await retain_and_freeze(o,result,claim,permit,previous)
@@ -248,6 +259,13 @@ class DirectCScheduler:
             try:
                 if not (advance(r,c,prior) and previous_current()):return False
                 tid=prior.native_task_id
+                if suspended is not None:
+                    from .c3_suspended_goals import latest_physical_terminal
+                    from .c2_quiescence import new_c_issue
+                    latest=latest_physical_terminal(permit.runtime)
+                    return (suspended.ref==prior and suspended.header_matches(h) and suspended.parked()
+                            and old_brain is suspended.seed._brain and latest is not None
+                            and suspended.fresh(i,latest) and new_c_issue(permit.runtime,permit) is None)
                 if pending_handoff is not None:
                     from .native_handoff_wire import native_channel
                     lane=native_channel(o);hs=pending_handoff

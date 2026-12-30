@@ -17,7 +17,7 @@ class IndependentGoal(SelectedGoal):
     test_c3_observe_wait_real_fresh_frame_then_action_progress=None
     test_c3_observe_no_fresh_frame_pauses_not_success=None
 
-    def new_goal(self,prior,seq=2,transition="replace",base=None):
+    def new_goal(self,prior,seq=2,transition="replace",base=None,token="a"*64,goal="preserved strict independent goal"):
         initial=base is None
         c={("C","new")}|({("C","continue"),("C","revise")} if initial else set())
         b,_=self.header(seq,{("A",None)}|c,scope="selected-display",input_scope="selected-display",
@@ -32,19 +32,19 @@ class IndependentGoal(SelectedGoal):
         e=TargetSet(b,tuple(targets))
         g=direct_grant(CONFIGURATION,None,"selected-display","selected-display",{("A",None)}|c,
                        prior_c=prior,target_signature=self.fixture_witness_signature,
-                       **({"c3_new_goal":True} if initial else {"c3_reobserve_new":"a"*64}))
+                       **({"c3_new_goal":True} if initial else {"c3_reobserve_new":token}))
         h=reserve_message(e,request_seq=seq,clock_ref=CLOCK,direct=g)
-        p=dict(v=2,route="C",target="new",relation="new",goal="preserved strict independent goal",proposal="click 750 500")
+        p=dict(v=2,route="C",target="new",relation="new",goal=goal,proposal="click 750 500")
         if initial:p["transition"]=transition
         self.first_wire_override=json.dumps(p)
         return h,HostTargetTransaction(e,h)
 
-    async def retain(self,prior,transition):
-        h,tx=self.new_goal(prior,transition=transition)
+    async def retain(self,prior,transition,*,seq=2,token="a"*64,goal="preserved strict independent goal"):
+        h,tx=self.new_goal(prior,seq=seq,transition=transition,token=token,goal=goal)
         _,r=await self.submit(h,tx)
         self.assertEqual(r["transition"],transition)
         deadline=time.monotonic_ns()+20_000_000_000
-        a=tx.accept(r,now_ns=time.monotonic_ns(),current=lambda *_:True,retained_final="a"*64,
+        a=tx.accept(r,now_ns=time.monotonic_ns(),current=lambda *_:True,retained_final=token,
                     retained_goal_deadline_ns=deadline)
         self.assertIsNotNone(a)
         await self.send(a);d=await self.event("deferred")
@@ -149,6 +149,14 @@ class IndependentGoal(SelectedGoal):
         self.assertTrue(seed.action_ledger.ready)
         # New independent explicit goal, not a same-goal continuation.
         h=await self.retain(prior,transition)
+        if transition=="queue":
+            ready=await self.event("reobserve")
+            self.assertEqual(ready["status"],"unverified")
+            self.assertEqual(self.states,["running","goal_paused"])
+            self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+            self.assertFalse(self.s._direct_owner_runtime._c3_suspended)
+            self.assertEqual(len(self.physical()),9)
+            return
         async with asyncio.timeout(2):
             while self.states[-1]!="stopped":await asyncio.sleep(.01)
         self.assertEqual(self.states,["running","goal_paused","stopped"])
@@ -170,7 +178,7 @@ class IndependentGoal(SelectedGoal):
     async def test_explicit_replace_after_long_user_pause(self):
         await self._pause_long_then_new("replace")
 
-    async def test_model_queue_after_long_user_pause_starts_independent_goal(self):
+    async def test_explicit_later_queue_after_long_pause_never_ends_or_resumes_old(self):
         await self._pause_long_then_new("queue")
 
     async def test_paused_new_with_incomplete_ledger_never_supersedes_or_inputs(self):
@@ -190,4 +198,172 @@ class IndependentGoal(SelectedGoal):
         self.assertEqual(self.states,["running","goal_paused"])
         self.assertEqual(seed._c3_goal.state,"paused")
         self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        self.assertEqual(len(self.physical()),1)
+
+    def suspended_continue(self,prior,goal,token,seq=4):
+        b,_=self.header(seq,{("A",None),("C","continue")},scope="selected-display",input_scope="selected-display",
+                        target_signature=self.fixture_witness_signature)
+        b=replace(b,source="voice",final_text="继续",deadline_ns=time.monotonic_ns()+10_000_000_000)
+        target=ExecutionTarget("t1",prior["task_id"],prior["revision"]+1,
+            frozenset({("C","continue")}),prior_revision=prior["revision"],
+            native_task_id=prior["native_task_id"],context=goal,context_allowed=True)
+        e=TargetSet(b,(target,))
+        g=direct_grant(CONFIGURATION,None,"selected-display","selected-display",{("A",None),("C","continue")},
+                       prior_c=prior,target_signature=self.fixture_witness_signature,c3_resume_suspended=token)
+        h=reserve_message(e,request_seq=seq,clock_ref=CLOCK,direct=g)
+        self.first_wire_override=json.dumps(dict(v=2,route="C",target="t1",relation="continue",goal=goal,proposal="click 750 500"))
+        return h,HostTargetTransaction(e,h)
+
+    async def _long_temporary_goal(self):
+        before=asyncio.Event();block=asyncio.Event()
+        self.desired=14
+        async def hold_after_nine():
+            if len(self.physical())==9:
+                before.set();await block.wait()
+        self.before_continuation=hold_after_nine
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(before.wait(),4)
+        seed=self.s._kouwen_active_c_seed;rt=self.s._direct_owner_runtime
+        # A *single* explicit independent temporary goal while old running:
+        # the exact retained suspend transaction parks old before fresh new.
+        h=await self.retain(prior,"suspend")
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08)
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertEqual(seed._c3_goal.state,"paused")
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        self.assertEqual(len(self.physical()),9)
+        self.assertFalse(rt._c3_suspended) # no actual new claim yet
+        await asyncio.sleep(.05)
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        ready=await self.event("reobserve")
+        self.before_continuation=None;self.desired=10
+        new=await self.fresh(prior,h,ready)
+        self.assertEqual(len(self.physical()),10)
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual(len(rt._c3_suspended),1)
+        entry=rt._c3_suspended[-1]
+        self.assertEqual(entry.ref.native_task_id,prior["native_task_id"])
+        self.assertEqual(entry.ref.task_id,prior["task_id"])
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        self.assertIs(entry.seed,seed)
+        return prior,new,entry
+
+    async def test_long_temporary_goal_finish_then_explicit_resume_original(self):
+        prior,new,entry=await self._long_temporary_goal()
+        goal=entry.seed._c3_goal.goal_text
+        # A wrong non-top token cannot reserve model or touch either task.
+        await self.frame("orange",self.at+.15);await self.native_state()
+        count=len(self.posts)
+        bad,_=self.suspended_continue(prior,goal,"b"*64,seq=4)
+        await self.send(bad);await self.event("unavailable")
+        self.assertEqual(len(self.posts),count)
+        self.assertEqual(len(self.physical()),10)
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        # Actual explicit resume uses the original old task id, not temporary
+        # physical predecessor and not the original old action or coordinates.
+        self.states.clear();self.desired=11
+        await self.frame("magenta",self.at+.15);await self.native_state()
+        h,tx=self.suspended_continue(prior,goal,entry.token,seq=5)
+        _,r=await self.submit(h,tx);self.assertEqual(r["route"],"C")
+        resumed=await self.accept(h,tx,r);await self.finish()
+        self.assertEqual(resumed["native_ref"]["task_id"],prior["task_id"])
+        self.assertEqual(resumed["native_ref"]["native_task_id"],prior["native_task_id"])
+        self.assertEqual(resumed["native_ref"]["revision"],2)
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual(len(self.physical()),11)
+        self.assertEqual(self.seed()._c3_goal.earlier_observed,9)
+        self.assertFalse(self.s._direct_owner_runtime._c3_suspended)
+        self.assertEqual(len(self.s.tasks.list()),2)
+
+    async def test_exact_suspended_old_cancel_does_not_stop_foreground(self):
+        prior,new,entry=await self._long_temporary_goal()
+        # Stop an archived old exact claim, never the completed temporary
+        # native task or a hypothetical fresh request with the old ID.
+        await self.send(dict(entry.seed._kouwen_exact_cancel[0],nonce="e"*64))
+        self.assertEqual(len(self.s._direct_owner_runtime._c3_suspended),1)
+        self.states.clear()
+        await self.send(dict(entry.seed._kouwen_exact_cancel[0]))
+        async with asyncio.timeout(1):
+            while not self.states or self.states[-1]!="stopped":await asyncio.sleep(.005)
+        self.assertFalse(self.s._direct_owner_runtime._c3_suspended)
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"done")
+        self.assertEqual(self.s._direct_owner_runtime._c2_last_transfer[1].task_id,new["native_ref"]["task_id"])
+        self.assertEqual(len(self.physical()),10)
+
+    async def _ready_parked_temp(self,prior,seq,token,goal):
+        self.states.clear()
+        h=await self.retain(prior,"suspend",seq=seq,token=token,goal=goal)
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08)
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while not self.states or self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        await asyncio.sleep(.05)
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        ready=await self.event("reobserve")
+        self.assertEqual(ready["status"],"ready");self.assertEqual(ready["retained_final"],token)
+        self.states.clear();self.continuation_started.clear()
+        await self.frame("red",self.at+.15);await self.native_state()
+        h2,tx=self.new_goal(prior,seq=seq+1,base=h,token=token,goal=goal)
+        _,r=await self.submit(h2,tx)
+        return await self.accept(h2,tx,r)
+
+    async def test_two_nested_temporary_goals_resume_lifo_only(self):
+        self.desired=20;self.release_continuation=asyncio.Event()
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        goal0=self.s._kouwen_active_c_seed._c3_goal.goal_text
+        temp1=await self._ready_parked_temp(prior,2,"a"*64,"temporary one")
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        prior1=temp1["native_ref"]
+        rt=self.s._direct_owner_runtime;self.assertEqual(len(rt._c3_suspended),1)
+        self.desired=3
+        # The old temp1 continuation is deliberately parked while waiting
+        # in model. Release only the next temp's mock response after claim.
+        temp2=await self._ready_parked_temp(prior1,4,"b"*64,"temporary two")
+        self.release_continuation.set();await self.finish()
+        self.assertEqual(len(self.physical()),3)
+        self.assertEqual([x.ref.task_id for x in rt._c3_suspended],[prior["task_id"],prior1["task_id"]])
+        self.assertEqual([self.s.tasks.get(x.ref.native_task_id).status for x in rt._c3_suspended],["queued","queued"])
+        # Under-stack token is not a current authorization.
+        await self.frame("orange",self.at+.15);await self.native_state()
+        count=len(self.posts)
+        bad,_=self.suspended_continue(prior,goal0,"a"*64,seq=6);await self.send(bad);await self.event("unavailable")
+        self.assertEqual(len(self.posts),count)
+        # Only explicit current top can resume, then next older independent one.
+        self.release_continuation=None;self.states.clear();self.desired=4
+        await self.frame("purple",self.at+.15);await self.native_state()
+        h,tx=self.suspended_continue(prior1,"temporary one","b"*64,seq=7)
+        _,r=await self.submit(h,tx);resume1=await self.accept(h,tx,r);await self.finish()
+        self.assertEqual((resume1["native_ref"]["task_id"],resume1["native_ref"]["revision"]),(prior1["task_id"],2))
+        self.assertEqual(len(rt._c3_suspended),1)
+        self.states.clear();self.desired=5
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        h,tx=self.suspended_continue(prior,goal0,"a"*64,seq=8)
+        _,r=await self.submit(h,tx);resume0=await self.accept(h,tx,r);await self.finish()
+        self.assertEqual((resume0["native_ref"]["task_id"],resume0["native_ref"]["revision"]),(prior["task_id"],2))
+        self.assertFalse(rt._c3_suspended)
+        self.assertEqual(len(self.physical()),5);self.assertEqual(len(self.s.tasks.list()),3)
+
+    async def test_cancel_retained_temp_leaves_original_parked_not_lost(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed;rt=self.s._direct_owner_runtime
+        h=await self.retain(prior,"suspend")
+        slot=rt._c3_new_goal
+        self.assertIsNotNone(slot)
+        # Cancel the new exact retained candidate, not the older actual goal.
+        await self.send(dict(slot.cancel_witness))
+        await asyncio.gather(slot.job,return_exceptions=True)
+        await asyncio.sleep(.08)
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertIsNone(rt._c3_new_goal);self.assertFalse(rt._c3_suspended)
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        self.assertEqual(seed._c3_goal.state,"paused")
         self.assertEqual(len(self.physical()),1)
