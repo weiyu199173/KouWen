@@ -89,8 +89,10 @@ fn navigation_location(toolbar:bool,unsafe_container:bool)->bool{toolbar&&!unsaf
                 if !ordinary&&!doc_possible{return None}''')
     s=once(s,'''                candidate=Some((freefall_client_core::owner::sha256_hex(&bytes),rect,nav));''','''                candidate=Some((freefall_client_core::owner::sha256_hex(&bytes),rect,nav,ordinary,doc_possible&&document_attrs(&attrs)));''')
     s=once(s,'''        let (token,rect,navigation)=candidate?;
+        stage.0="verified_metadata";
         let observed_mono_ns=crate::owner_clock::monotonic_ns()?;
         Some(OwnerFocusSample{token,rect,navigation:navigation&&navigation_location(toolbar,unsafe_container),observed_mono_ns})''','''        let (token,rect,navigation,ordinary,doc_possible)=candidate?;
+        stage.0="verified_metadata";
         let observed_mono_ns=crate::owner_clock::monotonic_ns()?;
         let sample=OwnerFocusSample{token,rect,navigation:navigation&&navigation_location(toolbar,unsafe_container),observed_mono_ns};
         let document=(doc_possible&&document_location(document_text,unsafe_document)&&!navigation)

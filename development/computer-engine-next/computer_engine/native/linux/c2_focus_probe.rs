@@ -43,9 +43,11 @@ fn navigation(states:&[u32],attrs:&HashMap<String,String>)->bool{
         attrs.get("xml-roles").is_some_and(|s|s.split_ascii_whitespace().any(|v|v=="searchbox"))
         ||attrs.get("text-input-type").is_some_and(|s|matches!(s.as_str(),"url"|"search")))
 }
+// AT-SPI NULL_PATH is not an Accessible. Keep the last real hit for
+// independent field verification, or walk from root if there was no child.
 fn obj(v:(String,OwnedObjectPath))->Option<ObjRef>{
     let (bus,path)=v;let path=path.as_str().to_owned();
-    (!bus.is_empty()&&bus.len()<=128&&!path.is_empty()&&path.len()<=1024&&path!="/org/a11y/atspi/accessible/null")
+    (!bus.is_empty()&&bus.len()<=128&&!path.is_empty()&&path.len()<=1024&&path!="/org/a11y/atspi/accessible/null"&&path!="/org/a11y/atspi/null")
         .then_some(ObjRef{bus,path})
 }
 // Geometry-guided fallback with finite work and unique candidate. The
@@ -69,6 +71,12 @@ fn unique_clicked_field(root:&ObjRef,mut classify:impl FnMut(&ObjRef,usize)->Opt
         }
     }
     candidate
+}
+struct ProbeStage(&'static str);
+impl Drop for ProbeStage {
+    fn drop(&mut self){
+        if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){eprintln!("kw_focus stage={}",self.0)}
+    }
 }
 pub(crate) struct FocusProbe{conn:Connection}
 impl FocusProbe{
@@ -144,6 +152,7 @@ impl FocusProbe{
     /// Every D-Bus call and the overall query are bounded; no full tree scan.
     pub(crate) fn field(&self,target:TargetBinding,click:[i32;2],bounds:[f64;4],window:[i32;4],frame_rect:[i32;4],salt:&str,window_token:&str)->Option<OwnerFocusSample>{
         use freefall_client_core::privacy::ProcessProbe;
+        let mut stage=ProbeStage("registry");
         let end=Instant::now()+Duration::from_millis(MAX_MS);
         let raw:Vec<(String,OwnedObjectPath)>=self.call(end,REG,ROOT,A,"GetChildren",&())?;
         if raw.len()>MAX_ITEMS{return None}
@@ -155,6 +164,7 @@ impl FocusProbe{
             }
         }
         let app=app?;
+        stage.0="window";
         let mut visible_window=None;
         for child in self.children(end,&app)?{
             if child.bus!=app.bus{return None}
@@ -174,6 +184,7 @@ impl FocusProbe{
         // entry's text fragment), or just the immediate child. Descend only
         // at the actual clicked coordinate, then independently verify the
         // ancestor chain and any single positive focused editable field.
+        stage.0="hit";
         let mut node=root.clone();let mut seen=HashSet::new();
         for _ in 0..MAX_DEPTH{
             if node.bus!=app.bus||!seen.insert(node.path.clone()){return None}
@@ -182,9 +193,10 @@ impl FocusProbe{
             node=next;
         }
         if node==root{
+            stage.0="bounded_walk";
             node=self.focused_at_click(end,&root,click)?;
         }
-        let mut candidate=None;let mut parent_seen=HashSet::new();let mut reached=false;let mut toolbar=false;let mut unsafe_container=false;
+        let mut candidate=None;stage.0="ancestors";let mut parent_seen=HashSet::new();let mut reached=false;let mut toolbar=false;let mut unsafe_container=false;
         for _ in 0..MAX_DEPTH{
             if node.bus!=app.bus||!parent_seen.insert(node.path.clone()){return None}
             let role=self.role(end,&node)?;
@@ -199,6 +211,7 @@ impl FocusProbe{
                 // A failed metadata read is not proof of a non-protected
                 // field. A successful empty attribute map can establish
                 // ordinary typing, never navigation.
+                stage.0="attributes";
                 let attrs:HashMap<String,String>=self.item(end,&node,A,"GetAttributes",&())?;
                 if attrs.get("text-input-type").is_some_and(|s|s.eq_ignore_ascii_case("password"))
                     ||attrs.get("xml-roles").is_some_and(|s|s.split_ascii_whitespace().any(|v|v=="password"))
@@ -212,6 +225,7 @@ impl FocusProbe{
         }
         if !reached||crate::proc::ProcProbe.start_time(target.pid)!=Some(target.start_time)||Instant::now()>=end{return None}
         let (token,rect,navigation)=candidate?;
+        stage.0="verified_metadata";
         let observed_mono_ns=crate::owner_clock::monotonic_ns()?;
         Some(OwnerFocusSample{token,rect,navigation:navigation&&navigation_location(toolbar,unsafe_container),observed_mono_ns})
     }
@@ -235,6 +249,11 @@ mod tests{
   assert!(navigation_location(true,false));assert!(!navigation_location(false,false));
   for role in [2,16,19,60,82,87,92,93,94,95,96]{assert!(submission_container(role));assert!(!navigation_location(true,submission_container(role)))}
   assert!(!submission_container(63));
+ }
+ #[test]fn null_reference_ends_hit_test_at_last_real_node(){
+  for path in ["/org/a11y/atspi/null","/org/a11y/atspi/accessible/null"]{
+   assert!(obj((":1.1".into(),OwnedObjectPath::try_from(path).unwrap())).is_none());
+  }
  }
  fn objref(path:&str)->ObjRef{ObjRef{bus:":1.50".into(),path:path.into()}}
  #[test]fn fallback_finds_unique_clicked_editable_under_window(){

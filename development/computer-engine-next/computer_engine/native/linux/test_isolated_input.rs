@@ -38,4 +38,43 @@ mod isolated_input {
             assert!(worst<=1);
         }
     }
+    #[test]
+    #[ignore = "isolated GTK fixture only"]
+    fn measured_keys() {
+        use freefall_client_core::{lines::Button::Left,protocol::NativeC2Focus};
+        let mut input=isolated();
+        assert!(input.owner_c2_focus_supported());
+        assert!(input.enable_owner_c3_key_nav(&"x".repeat(64)));
+        let bounds=[0.,0.,1440.,900.];
+        let click=[190,30];
+        input.post(&[PlannedEvent::MouseMove{x:190.,y:30.},PlannedEvent::MouseDown{button:Left},
+                    PlannedEvent::MouseUp{button:Left}],Mode::Drive,None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        {
+            assert!(input.c2_window(bounds,click).is_some(),"window");
+            let s=input.owner_c2_focus(bounds,click).expect("ordinary receipt");
+            let proof=NativeC2Focus{v:1,frame_seq:1,capture_epoch:1,layout_revision:1,
+                target_signature:"a".repeat(64),clock_ref:format!("linux-monotonic:{}","b".repeat(64)),
+                observed_mono_ns:s.observed_mono_ns,token:s.token,editable:true,navigation:s.navigation,rect:s.rect};
+            assert!(input.owner_c2_arm_focus(bounds,click,&proof));
+            input.post(&[PlannedEvent::Unicode{text:"test".into()}],Mode::Drive,None).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let before=input.c2_window(bounds,click).unwrap();
+            let point=[600,400];
+            input.post(&[PlannedEvent::MouseMove{x:600.,y:400.},PlannedEvent::MouseDown{button:Left},
+                        PlannedEvent::MouseUp{button:Left}],Mode::Drive,None).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            assert_ne!(input.c2_window(bounds,point).unwrap().pid,before.pid);
+            assert!(!input.owner_c2_arm_focus(bounds,click,&proof));
+            let d=input.owner_c3_field_sample(bounds,point).document.expect("document receipt");
+            let doc=freefall_client_core::protocol::NativeC3DocumentFocus{
+                v:1,frame_seq:2,capture_epoch:1,layout_revision:1,target_signature:proof.target_signature,
+                clock_ref:proof.clock_ref,observed_mono_ns:d.observed_mono_ns,token:d.token,rect:d.rect,
+                kind:"document_editable".into(),multiline:true};
+            assert!(input.owner_c3_arm_document(bounds,point,&doc));
+            input.post(&[PlannedEvent::KeyDown{key:"return".into()},PlannedEvent::KeyUp{key:"return".into()}],Mode::Drive,None).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!input.release_unknown && input.held.is_empty());
+        }
+    }
 }

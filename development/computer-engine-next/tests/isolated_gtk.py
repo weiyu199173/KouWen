@@ -4,6 +4,21 @@ import gi
 gi.require_version("Gtk","3.0")
 from gi.repository import Gtk, Gdk
 assert os.environ["DISPLAY"] == ":184" and os.environ["KOUWEN_ANNOTATION_ISOLATED_XVFB"]=="yes"
+import sys
+from gi.repository import Atk
+if "--editor" in sys.argv:
+    document=Gtk.Window()
+    document.set_decorated(False)
+    document.move(400,300)
+    document.set_default_size(500,300)
+    view=Gtk.TextView()
+    view.get_accessible().set_role(Atk.Role.DOCUMENT_TEXT)
+    view.connect("button-press-event",lambda *_: document.get_window().focus(Gdk.CURRENT_TIME))
+    view.get_buffer().connect("changed",lambda b: print("newline matched",b.get_line_count()==2,flush=True))
+    document.add(view)
+    document.show_all()
+    Gtk.main()
+    sys.exit()
 window=Gtk.Window()
 window.set_decorated(False)
 window.set_default_size(1440,900)
