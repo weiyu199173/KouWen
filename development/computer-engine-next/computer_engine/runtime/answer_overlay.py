@@ -16,6 +16,38 @@ VERBS=ANNOTATION_VERBS|TEXT
 MAX_LINES=8
 MAX_BYTES=6000
 # Fixed numeric diagnostic names; no model text, coordinates or image retained.
+# These fixed categories are the only A fallback data retained. Native error
+# messages and model content never leave the local ephemeral receipt.
+LEASE_FAILURES={
+    "authority":"aInkFailLeaseAuthority","original_mismatch":"aInkFailLeaseOriginal",
+    "ring_evicted":"aInkFailLeaseRing","latest_mismatch":"aInkFailLeaseLatest",
+    "deadline":"aInkFailLeaseDeadline","mapping_changed":"aInkFailLeaseMapping",
+    "epoch_mismatch":"aInkFailLeaseMapping","unretained_frame":"aInkFailLeaseRing",
+    "latest_expired":"aInkFailLeaseLatestAge","proposal_expired":"aInkFailLeaseSourceAge",
+    "content_changed":"aInkFailLeaseContent","target_unverified":"aInkFailLeaseWitness",
+    "owner_witness_missing":"aInkFailLeaseWitness","owner_witness_failed":"aInkFailLeaseWitness",
+    "changed_during_witness":"aInkFailLeaseRace",
+}
+NATIVE_FAILURES={
+    "actual reviewed answer overlay unavailable":"aInkFailNativeBatch",
+    "actual reviewed C3 annotation unavailable":"aInkFailNativeGate",
+    "annotation outside actual visible geometry or font unavailable":"aInkFailNativeRaster",
+    "annotation raster unavailable":"aInkFailNativeRaster",
+    "annotation requires exact selected display":"aInkFailNativeMapping",
+    "stale native annotation frame":"aInkFailNativeFrame",
+    "current native annotation frame unavailable":"aInkFailNativeFrame",
+    "native annotation mapping changed":"aInkFailNativeMapping",
+    "native annotation renderer unavailable":"aInkFailNativeRenderer",
+    "actual X11 annotation unavailable":"aInkFailNativeRenderer",
+    "input_release_unknown":"aInkFailNativeInputState",
+    "input_handoff_pending":"aInkFailNativeInputState",
+    "bad_command: stopped by the user":"aInkFailNativeStop",
+}
+INK_FALLBACK_COUNTS=tuple(sorted(set(LEASE_FAILURES.values())|set(NATIVE_FAILURES.values())|{
+    "aInkFailPermit","aInkFailCapability","aInkFailBusy","aInkFailSpeechCut","aInkFailLeaseOther",
+    "aInkFailPlanParse","aInkFailPlanBounds","aInkFailPlanCapability","aInkFailPlanBytes",
+    "aInkFailNativeNoAck","aInkFailNativeRejected","aInkFailNativeClock","aInkFailNativeReceipt",
+    "aInkFailException","aInkPosted","aInkNativeAck"}))
 PLAN_SHAPE_COUNTS=("aInkPlanStructured","aInkPlanLegacy","aInkExplicitEmpty",
     "aInkShapeType","aInkShapeCount","aInkShapeFields","aInkShapeBounds",
     "aInkShapeLine","aInkShapeNoText","aInkShapeClearOrder","aInkShapeBytes")
@@ -32,6 +64,8 @@ MODEL_PROMPT=(
     '可以辅助用现有 arrow/line/stroke/highlight 字符串指令，至少一个 text 对象。'
     '只有用户明确不写屏、确实没有安全留白，或者澄清/暂停/结束时，才能让 overlay 为 []（澄清/控制也可以省略）；'
     '不要为了默认气泡而省略 ready 的 overlay。不要遮挡题目/重要控件或超出屏幕。'
+    '字号是原生字形的点数，13/18/24磅中文每字约17/24/32像素，实际字体可能略不同。'
+    '原生一行最多1024物理像素，并要求文字整个矩形都在显示范围；根据当前画面剩余横向空间自行估算、短行分写，右下角留足字宽/行高。'
     'answer 供详情与失败回退，overlay 只写真实必要的解答短行；在本次预算内结束完整 JSON，不宣称已显示。'
     '若选择真正的 C 操作或独立画图目标，严格按 C 格式，不能带 answer 或 overlay。'
 )
@@ -134,22 +168,28 @@ def inspect_plan(raw):
 def plan_lines(raw):
     return inspect_plan(raw)[0]
 
-def commands(lines,frame,space,capabilities):
+def _commands_with_issue(lines,frame,space,capabilities):
     from freefall.commands import Command,LineParser
-    if not lines or plan_lines(list(lines))!=lines:return ()
+    if not lines or plan_lines(list(lines))!=lines:return (),"aInkFailPlanParse"
     verbs=available_verbs(capabilities)&VERBS
     out=[]
     for line in lines:
         verb,_,args=line.partition(" ")
         if verb in TEXT:line="text "+args
-        parser=LineParser(width=frame.width,height=frame.height,space=space,elements=None)
-        got=parser.feed(line+"\n")
+        try:
+            parser=LineParser(width=frame.width,height=frame.height,space=space,elements=None)
+            got=parser.feed(line+"\n")
+        except (ValueError,TypeError,UnicodeError):return (),"aInkFailPlanParse"
         if (len(got)!=1 or type(got[0]) is not Command or got[0].as_written!=line
-                or parser.prose or parser.buffer or got[0].verb not in verbs
-                or not mark_command(got[0],frame)):return ()
+                or parser.prose or parser.buffer):return (),"aInkFailPlanParse"
+        if got[0].verb not in verbs:return (),"aInkFailPlanCapability"
+        if not mark_command(got[0],frame):return (),"aInkFailPlanBounds"
         out.append(got[0])
-    return tuple(out)
+    return tuple(out),None
 
+
+def commands(lines,frame,space,capabilities):
+    return _commands_with_issue(lines,frame,space,capabilities)[0]
 
 def actual_receipt(reply,key,seq,kinds):
     """A complete native verified mapped/pass-through receipt for every mark."""
@@ -180,48 +220,71 @@ def receive_result(owner,event,msg):
 
 
 async def present(owner,result,current):
-    """After Host's A claim, use only the source image and original renderer.
+    """One native display-only batch on the same bound model observation.
 
-    The native batch has one private id, no physical cmd id/task or retries.
-    Stop/new intent can invalidate while awaiting; never report success after.
+    Failures are counted by one closed stage; no private model or native
+    error string is logged. No local coordinates, fabricated marks or retry.
     """
+    runtime=getattr(owner,"_direct_owner_runtime",None)
+    metrics=getattr(runtime,"metrics",None)
+    def count(label):
+        if metrics is not None and label in INK_FALLBACK_COUNTS:metrics.count("native",label)
+    def fail(label):
+        count(label);return False
+    def lease_fail(lease):
+        return fail(LEASE_FAILURES.get(lease.last_issue,"aInkFailLeaseOther"))
     try:
         p=result.target_proposal;lease=result.lease
         if (p is None or p.route!="A" or p.decision.disposition!="ready" or result.session is not owner
-                or not offered(owner) or not current() or lease is None
-                or getattr(owner,"_answer_overlay_pending",None) is not None):return False
-        runtime=owner._direct_owner_runtime
-        def presentation_current():
+                or not current() or lease is None):return fail("aInkFailPermit")
+        if not offered(owner):return fail("aInkFailCapability")
+        if getattr(owner,"_answer_overlay_pending",None) is not None:return fail("aInkFailBusy")
+        def presentation_issue():
             permit=runtime.pending
-            if not current() or permit is None or permit.binding is not lease.binding:return False
+            if not current() or permit is None or permit.binding is not lease.binding:return "aInkFailPermit"
             cue=runtime._speech_hold
             reserve=permit.speech_cue_at_reserve
-            return cue is None or reserve is not None and cue[:2]<=reserve
-        if not presentation_current():return False
+            if cue is not None and (reserve is None or cue[:2]>reserve):return "aInkFailSpeechCut"
+            return None
+        issue=presentation_issue()
+        if issue:return fail(issue)
         frame=lease.original_for_presentation()
-        if frame is None:return False
-        cmds=commands(p.answer_overlay,frame,result.space,owner.capabilities)
-        if not cmds:return False
-        # The strict frame lease is the same actual dynamic C3 display
-        # observation. Native re-verifies actual full selected mapping and
-        # clipping/raster, not a newly acquired or relabeled image.
-        if not presentation_current() or lease.original_for_presentation() is not frame:return False
+        if frame is None:return lease_fail(lease)
+        cmds,issue=_commands_with_issue(p.answer_overlay,frame,result.space,owner.capabilities)
+        if issue:return fail(issue)
+        issue=presentation_issue()
+        if issue:return fail(issue)
+        if lease.original_for_presentation() is not frame:return lease_fail(lease)
         key="answer_"+uuid.uuid4().hex
         lines=[src.partition(" ")[0]+c.raw[4:] if c.verb=="text" else c.raw
                for src,c in zip(p.answer_overlay,cmds)]
         body=json.dumps(lines,ensure_ascii=False,separators=(",",":"))
-        if len(body.encode())>MAX_BYTES:return False
+        if len(body.encode())>MAX_BYTES:return fail("aInkFailPlanBytes")
         owner._answer_overlay_pending=key
         try:
-            # No await before the final owner/current image check and post.
-            if not presentation_current() or lease.original_for_presentation() is not frame:return False
+            # The last positive current and exact source checks precede
+            # the sole possible native post. No retries on no ACK.
+            issue=presentation_issue()
+            if issue:return fail(issue)
+            if lease.original_for_presentation() is not frame:return lease_fail(lease)
+            count("aInkPosted")
             reply=await owner.request(key,"computer.commands",1.25,cmds=[dict(
                 cmd_id=key,line="answer_overlay "+body,seq=frame.seq,frame_seq=frame.seq,mode="drive")])
+            issue=presentation_issue()
+            if issue:return fail(issue)
+            if not offered(owner):return fail("aInkFailCapability")
+            if type(reply) is not dict:return fail("aInkFailNativeNoAck")
+            if reply.get("cmd_id")!=key:return fail("aInkFailNativeReceipt")
+            count("aInkNativeAck")
+            if reply.get("ok") is not True:
+                error=reply.get("error")
+                return fail(NATIVE_FAILURES.get(error,"aInkFailNativeRejected") if type(error) is str else "aInkFailNativeRejected")
             from .verified_readback import command_clock
             stamp,_=command_clock(reply,lease.binding.frame_identity,required=True)
-            return (presentation_current() is True and offered(owner) and bool(stamp)
-                    and actual_receipt(reply,key,frame.seq,[c.verb for c in cmds]))
+            if not stamp:return fail("aInkFailNativeClock")
+            if not actual_receipt(reply,key,frame.seq,[c.verb for c in cmds]):return fail("aInkFailNativeReceipt")
+            return True
         finally:
             if getattr(owner,"_answer_overlay_pending",None)==key:owner._answer_overlay_pending=None
     except asyncio.CancelledError:raise
-    except Exception:return False
+    except Exception:return fail("aInkFailException")

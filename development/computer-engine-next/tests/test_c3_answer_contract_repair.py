@@ -89,7 +89,7 @@ class ActualA(fixture.SelectedGoal):
                 C3_MARK_CAPABILITY,C3_ANNOTATION_CAPABILITY,C3_TEXT_CAPABILITY,CAPABILITY]))
         with patch.object(ComputerSession,"create",selected_create):
             await super().asyncSetUp()
-        self.bad_ack=False
+        self.bad_ack=False;self.native_error=None
         receive=self.s.receive
         async def mapped(msg):
             if not isinstance(msg,bytes):
@@ -97,7 +97,9 @@ class ActualA(fixture.SelectedGoal):
                 if m.get("type")=="computer.command.results":
                     for r in m["data"]["results"]:
                         c=next((c for c in self.commands if c["cmd_id"]==r["cmd_id"]),None)
-                        if c and c["line"].startswith("answer_overlay ") and not self.bad_ack:
+                        if c and c["line"].startswith("answer_overlay ") and self.native_error is not None:
+                            r.update(ok=False,error=self.native_error)
+                        elif c and c["line"].startswith("answer_overlay ") and not self.bad_ack:
                             lines=json.loads(c["line"].split(" ",1)[1])
                             kinds=["text" if line.split()[0].startswith("text") else line.split()[0] for line in lines]
                             r["observed"]={"kouwen_c3_answer_overlay":[dict(v=2,kind=k,
@@ -145,7 +147,50 @@ class ActualA(fixture.SelectedGoal):
         self.assertEqual(json.loads(self.commands[0]["line"].split(" ",1)[1]),
             ["clear",'text18 32 36 "7 × 8 = 56"'])
         self.assertIn("A ready 必须同时给完整 answer 和 overlay 数组",self.posts[0]["messages"][0]["content"])
+    def native_counts(self):
+        return self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
+
+    async def test_dynamic_a_only_signed_same_display_draws_without_physical_candidate(self):
+        h,tx=self.transaction(final="synthetic ordinary question",allowed=frozenset())
+        _,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"A")
+        lease=self.s._direct_owner_runtime.pending.lease
+        original=lease.original_for_presentation()
+        self.assertIsNotNone(original)
+        await self.frame("red",self.at+.15) # actual signed fresh frame, changed pixels, same mapping
+        self.assertIsNone(lease.original_for_model()) # original exact legacy image witness not broadened
+        self.assertIsNone(lease.original_for_owner()) # A has absolutely no physical grant
+        self.assertIs(lease.original_for_presentation(),original)
+        claim=await self.accept(h,tx,r)
+        self.assertTrue(claim["overlay_presented"])
+        self.assertEqual(len(self.commands),1)
+        self.assertEqual(self.commands[0]["frame_seq"],original.seq) # no relabeling
+        self.assertEqual(self.native_counts()["aInkPosted"],1)
+        self.assertEqual(self.native_counts()["aInkNativeAck"],1)
+        self.assertEqual(self.native_counts()["aInkMapped"],1)
+        self.assertFalse(self.physical());self.assertEqual(len(self.s.tasks.list()),0)
+
+    async def test_evicted_source_not_relabelled_and_exact_fallback_reason(self):
+        h,tx=self.transaction(final="synthetic ordinary question",allowed=frozenset())
+        _,r=await self.submit(h,tx)
+        for i in range(17):await self.frame("red" if i%2 else "blue",self.at+.15)
+        claim=await self.accept(h,tx,r)
+        self.assertFalse(claim["overlay_presented"])
+        self.assertFalse(self.commands)
+        self.assertEqual(self.native_counts()["aInkFailLeaseRing"],1)
+        self.assertEqual(self.native_counts()["aInkFallback"],1)
+
+    async def test_native_raster_failure_not_success_and_exact_anonymous_reason(self):
+        self.native_error="annotation outside actual visible geometry or font unavailable"
+        r,c=await self.answer()
+        self.assertFalse(c["overlay_presented"])
+        self.assertEqual(self.native_counts()["aInkFailNativeRaster"],1)
+        self.assertEqual(self.native_counts()["aInkPosted"],1)
+        self.assertEqual(self.native_counts()["aInkNativeAck"],1)
+        self.assertEqual(self.native_counts()["aInkFallback"],1)
+
     async def test_native_failure_preserves_full_answer(self):
         self.bad_ack=True
         r,c=await self.answer()
         self.assertFalse(c["overlay_presented"]);self.assertEqual(r["answer"],a()["answer"])
+        self.assertEqual(self.native_counts()["aInkFailNativeReceipt"],1)

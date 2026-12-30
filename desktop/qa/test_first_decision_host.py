@@ -59,9 +59,17 @@ class ConversationProjectionBounds(unittest.TestCase):
         self.assertEqual(len(projection.conversation()),2)
         from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS
         fallback=ticket(3)
-        fallback.scope=SimpleNamespace(c_trial=C_TRIAL_GOAL_CONTINUOUS)
-        fallback.binding.frame_identity=object()
+        # The actual v2 Host Binding has no native frame; its scope and
+        # authenticated reserve's frame hash, not a fabricated Host frame,
+        # establish the selected screen presentation mode.
+        fallback.scope=SimpleNamespace(c_trial=C_TRIAL_GOAL_CONTINUOUS,screen="selected-display")
+        fallback.binding.frame_identity=None
+        prior_detail=host.detail
+        projection.report(fallback,"route_hint","A")
+        projection.report(fallback,"answer_delta","合成未完成正文")
+        self.assertFalse(any("合成未完成正文" in row["text"] for row in projection.view()))
         self.assertTrue(projection.publish_answer(fallback,"示例正文","ready"))
+        self.assertEqual(host.detail,prior_detail)
         self.assertFalse(any("示例正文" in row["text"] for row in projection.view()))
         self.assertTrue(any(row["text"]=="示例正文" for row in projection.conversation()))
     def test_whole_answer_history_bounded_by_count_and_utf8_without_truncation(self):

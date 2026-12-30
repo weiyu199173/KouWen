@@ -14,7 +14,7 @@ class FrameLease:
     last-post boundary remain authoritative.
     """
     def __init__(self, binding: Binding, *, ring, mailbox, authority, now_ns,
-                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None,c2_witness_factory=None,c3_witness_factory=None):
+                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None,c2_witness_factory=None,c3_witness_factory=None,presentation_target=None):
         if type(binding) is not Binding or binding.frame_identity is None:
             raise ValueError("bound frame required")
         if readback is not None and type(readback) is not VerifiedReadback:
@@ -33,6 +33,9 @@ class FrameLease:
         if c3_witness_factory is not None and (not callable(c3_witness_factory) or readback is not None
                 or scroll_witness_factory is not None or c2_witness_factory is not None):
             raise ValueError("exact fresh C3 action witness required")
+        if presentation_target is not None and (not callable(presentation_target) or readback is not None):
+            raise ValueError("exact independent display presentation witness required")
+        self._presentation_target=presentation_target
         self._c3_factory=c3_witness_factory
         self._c2_factory=c2_witness_factory
         self._c2_command=None
@@ -88,7 +91,9 @@ class FrameLease:
             extra={"max_proposal_age_ns":age} if presentation else {}
             check = self._mailbox.validate_for_proposal(
                 ident, now_ns=now, now_clock_ref=self._clock,
-                max_age_ns=self._age, target_current=self._target,**extra)
+                max_age_ns=self._age,
+                target_current=(self._presentation_target if presentation and self._presentation_target is not None
+                                else self._target),**extra)
             if not check.ok:
                 if check.reason == "target_unverified" and ident.content_sha256 != latest.content_sha256:
                     return self._reject("content_changed")

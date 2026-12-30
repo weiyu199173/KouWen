@@ -35,13 +35,13 @@ VISUAL_LEASE_COUNTS={
 }
 VISUAL_FAILURE_COUNTS=(*VISUAL_LEASE_COUNTS.values(),"firstVisualActionInvalid",
     "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified","firstVisualC2TargetBound","firstVisualC2TargetUnavailable","c3FirstMarkProposed","c3FirstPointerProposed","c3FirstKeyProposed")
-from .answer_overlay import PLAN_SHAPE_COUNTS
+from .answer_overlay import PLAN_SHAPE_COUNTS,INK_FALLBACK_COUNTS
 FIRST_FAILURE_COUNTS=("aInkPlan","aInkOmitted","aInkMalformed","aInkNonReady","aInkReadyUndeclared","firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
     "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS+PLAN_SHAPE_COUNTS
 
 C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",
     "c2TargetRejected","c2PlanAdmitted","c3PlanRecovery","c3PlainActionAccepted","c3FocusCapabilityAbsent","c3FocusReceiptMissing","c3FocusReceiptMismatch","c3FocusAnchorMissing","c3DesktopKeyboardScopeCurrent","c3DesktopKeyboardScopeUnavailable")
-C2_NATIVE_COUNTS=("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnIntent","c2ClickVerified","c2ScrollVerified","c2TypeVerified","c2ReturnVerified",
+C2_NATIVE_COUNTS=INK_FALLBACK_COUNTS+("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnIntent","c2ClickVerified","c2ScrollVerified","c2TypeVerified","c2ReturnVerified",
     "c2FocusAfterClick","c2FocusAfterClickAbsent","taskRetiredUnknown","taskGoalPaused","c3PointerReceiptRejected","c3KeyNavIntent","c3KeyNavReceiptRejected","c3DesktopKeyboardReceiptRejected","c3SettledObservation","c3SettledPointerFailure","displayMarkIntent","displayMarkAckTrue","displayMarkAckFalse","c3SettledDisplayMark",
     "c2QuietNoHeldReport","c2QuietReportedHeld","c2QuietStaleHeldReport","c2QuietLocalHeld",
     "c2QuietScopeUnavailable","c2QuietOwnerBusy","c2QuietLedgerIncomplete","c2QuietAckUnsettled",

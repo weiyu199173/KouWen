@@ -1896,6 +1896,13 @@ class HostFirstProjection:
                             status="dsh_admitted" if value.route=="D" else "computer_admitted")
                 self._conversation_record(item)
             elif status=="answer_delta":
+                scope=getattr(ticket,"scope",None)
+                if (getattr(scope,"c_trial",None)==C_TRIAL_GOAL_CONTINUOUS
+                        and getattr(scope,"screen",None)=="selected-display"):
+                    # Fully committed A answer is retained in conversation;
+                    # neither an unavailable renderer nor old streaming mode
+                    # may leak ordinary answer text into a floating bubble.
+                    return
                 candidate=item["text"]+value
                 if len(candidate.encode())>TEXT_BYTES or "\x00" in candidate:raise ValueError("invalid answer")
                 item["text"]=candidate;item["status"]="provisional"
@@ -1932,8 +1939,12 @@ class HostFirstProjection:
                 # any unrelated Host foreground status.
                 self._items.pop(ticket.binding.request_id,None)
                 return True
-            if (disposition=="ready" and getattr(getattr(ticket,"scope",None),"c_trial",None)==C_TRIAL_GOAL_CONTINUOUS
-                    and getattr(ticket.binding,"frame_identity",None) is not None):
+            scope=getattr(ticket,"scope",None)
+            if (disposition=="ready" and getattr(scope,"c_trial",None)==C_TRIAL_GOAL_CONTINUOUS
+                    and getattr(scope,"screen",None)=="selected-display"):
+                # The native owner, not the V2 Host request Binding, owns
+                # the actual reserved frame. Host frame_identity is None
+                # even for a successfully authenticated screen-aware claim.
                 # Preserve full text only in conversation. A miss must not
                 # look like painted ink or disclose an answer on the desktop.
                 item["text"]="未确认屏幕书写，完整回答已存入对话详情。"

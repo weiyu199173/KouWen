@@ -806,13 +806,17 @@ class NativeFrameFactory:
             return witness
         except Exception:return None
 
-    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None,allow_scroll_target=False,allow_c2_target=False,allow_c3_target=False):
+    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None,allow_scroll_target=False,allow_c2_target=False,allow_c3_target=False,allow_c3_presentation=False):
         """Use only the actual existing FrameLease and trusted Host authority.
         Default witness is exact unchanged current pixels; an actual original
         owner-specific target verifier can supply a stronger proof separately.
         """
         from .frame_lease import FrameLease
-        if (type(allow_c3_target) is not bool or allow_c3_target and
+        from .answer_overlay import offered
+        if (type(allow_c3_presentation) is not bool
+                or allow_c3_presentation and (readback is not None or not offered(self.owner)
+                                               or not self._c3_source_allowed(binding))
+                or type(allow_c3_target) is not bool or allow_c3_target and
                 (allow_c2_target or allow_scroll_target or target_current is not None or readback is not None
                  or not self._c3_source_allowed(binding))
                 or type(allow_c2_target) is not bool or allow_c2_target and
@@ -831,8 +835,13 @@ class NativeFrameFactory:
         options={"scroll_witness_factory":self.create_scroll_target_witness} if allow_scroll_target else (
             {"c2_witness_factory":self.create_c2_target_witness} if allow_c2_target else
             {"c3_witness_factory":self.create_c3_target_witness} if allow_c3_target else {})
+        # A screen writing may be independent of C's candidate/physical
+        # readiness. Use the same signed dynamic selected-display continuity
+        # solely for display presentation, not the ordinary model/input lease.
+        presentation=(lambda i,latest:self._c3_display_observation_current(binding,i,latest)) if allow_c3_presentation else None
         try:return FrameLease(binding,ring=self.owner.ring,mailbox=self.mailbox,authority=authority,
-            now_ns=self.now_ns,clock_ref=self.clock_ref,max_age_ns=max_age_ns,target_current=witness,readback=readback,**options)
+            now_ns=self.now_ns,clock_ref=self.clock_ref,max_age_ns=max_age_ns,target_current=witness,readback=readback,
+            presentation_target=presentation,**options)
         except (TypeError,ValueError):return None
 
 def bind_factory(owner,generation,clock_ref):

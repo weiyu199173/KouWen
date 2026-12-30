@@ -605,7 +605,12 @@ class DirectOwnerBootstrap:
                 targets=bind_targets(header,b,context) if multi else None
                 if frame is not None:
                     f=native_factory(self.owner)
+                    from .answer_overlay import offered
                     p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS,
+                        allow_c3_presentation=(multi and is_c3_trial(self.selection.c_trial)
+                            and direct_trial_source_allowed(self.selection.c_trial,header["source"])
+                            and g["screen"]=="selected-display" and g["input"]=="selected-display"
+                            and offered(self.owner)),
                         allow_scroll_target=(is_scroll_trial(self.selection.c_trial) and multi
                             and scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}),
                         allow_c2_target=(is_c2_trial(self.selection.c_trial) and multi
