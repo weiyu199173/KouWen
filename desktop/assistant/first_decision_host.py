@@ -270,6 +270,7 @@ class HostFirstIngress:
             raise ValueError("original Host, provider reservation and private native owner required")
         self.host,self.gateway,self.pipe,self.loop=host,gateway,pipe,loop
         self.generation,self.clock_ref,self.ttl=owner_generation,clock_ref,ttl_ns
+        self._owner_generations={owner_generation}
         self._selected,self._provider_ready,self._os=selected,provider_ready,os_permission
         self._bind,self._current,self._authorize=bind_input,current,authorize
         self._answer,self._report,self._finish,self._dsh=publish_answer,report,finish_input,dsh_executor
@@ -607,7 +608,7 @@ class HostFirstIngress:
         if self._closed or self._active_turn is not None:return
         for t in tuple(self._turns.values()):
             if self._claim_lane(t):continue
-            offline=(self._physical_detached and not t.request_sent and t.ticket.input.intent_plan is None
+            offline=((self._physical_detached or t.ticket.input.offline_intent or t.ticket.binding.owner_generation!=self.generation) and not t.request_sent and t.ticket.input.intent_plan is None
                      and t.ticket.input.retained_new is None and self._intent_live(t.ticket) and not t.veto.is_set())
             if not offline and (not self._refresh_queued_c3_locked(t) or not self._live(t)):
                 try:self._finish_queued_locked(t)
@@ -628,12 +629,37 @@ class HostFirstIngress:
             if self._closed or self._offline_scope is None or self._offline_scope() is None:return False
             self._physical_detached=True
             for t in tuple(self._turns.values()):
+                if t.intent_started and t.proven_unsent:continue # same existing pinned model, no replay
                 if t.request_sent or t.accepted or t.ticket.input.intent_plan is not None or t.ticket.input.retained_new is not None:
                     # A possibly submitted model or physical command is not
                     # replayable and cannot inherit any new owner generation.
                     t.veto.set()
             for k in tuple(self._kept_c.values()):self._drop_kept(k,"computer_update_unverified")
             self._advance_locked();return True
+
+    def reattach_physical(self,pipe,owner_generation,clock_ref):
+        # Sole existing logical ingress, now attached to an authenticated
+        # positively released replacement physical generation. No old
+        # reservation, nonce, frame, transfer or input identity is migrated.
+        with self.host.lock:
+            evidence=pipe.direct_evidence if type(pipe) is NativePipeOwner else None
+            if (self._closed or self.host._closing or not self._physical_detached
+                    or self._offline_scope is None or self._offline_scope() is None
+                    or type(owner_generation) is not int or owner_generation<=0
+                    or owner_generation in self._owner_generations or type(clock_ref) is not str
+                    or not pipe.ready or pipe.closed or pipe.stopping or type(evidence) is not dict
+                    or evidence.get("review",{}).get("receiver",{}).get("owner_generation")!=owner_generation):return False
+            # Existing consumed physical proposals remain fenced forever.
+            # Already sealed no-POST offline work finishes under its exact
+            # original logical envelope, even after this generation switch.
+            for t in self._turns.values():
+                if t.intent_started and t.proven_unsent:continue
+                if t.request_sent or t.accepted:t.veto.set()
+            self.pipe=pipe;self.generation=owner_generation;self.clock_ref=clock_ref
+            self._owner_generations.add(owner_generation)
+            self._physical_detached=False;self._intent_frame_cue=False
+            self._advance_locked()
+            return True
 
     def _intent_live(self,ticket):
         try:
@@ -916,13 +942,13 @@ class HostFirstIngress:
 
     async def _cancel(self,t):
         with self.host.lock:
-            if t.reserved is None or t.cancel_sent:return
-            t.cancel_sent=True
+            if t.reserved is None or t.cancel_sent or t.ticket.binding.owner_generation!=self.generation:return
+            t.cancel_sent=True;pipe=self.pipe
             if t.target_tx is not None:
                 from computer_engine.runtime.multi_target_wire import cancel_message as cancel_v2
                 t.target_tx.retire();message=cancel_v2(t.header,t.reserved)
             else:message=cancel_message(t.header,t.reserved)
-        try:await self.pipe.send(EVENT,message)
+        try:await pipe.send(EVENT,message)
         except Exception:pass  # local veto survives missing receipt; no retry
 
     def _drop_kept(self,kept,reason=None):
@@ -1152,7 +1178,7 @@ class HostFirstIngress:
         self._mark(t,"drive")
         try:
             b,sel=t.ticket.binding,t.ticket.selection
-            if self._physical_detached and not t.request_sent and t.ticket.input.intent_plan is None:
+            if (self._physical_detached or t.ticket.input.offline_intent or t.ticket.binding.owner_generation!=self.generation) and not t.request_sent and t.ticket.input.intent_plan is None:
                 t.proven_unsent=True
                 if await self._drive_intent_only(t):final=True;return
                 self._status(t,"unknown" if t.intent_started else "provider_unavailable",allow_retired=True);final=True;return

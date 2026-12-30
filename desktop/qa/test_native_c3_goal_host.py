@@ -166,6 +166,13 @@ class GoalHost(unittest.TestCase):
         from computer_engine.runtime.direct_first_provider import ENDPOINT
         import asyncio,httpx
         self.warm();driver=Driver(self,ordered=True)
+        # Hold the automatic restart to isolate this existing EOF/audio
+        # regression. The next test exercises the actual reconnect.
+        gate=asyncio.Event();recover=self.launcher._recover_physical
+        async def hold_recovery(old):
+            await gate.wait();return await recover(old)
+        self.enterContext(patch.object(self.launcher,"_recover_physical",side_effect=hold_recovery))
+        self.addCleanup(lambda:self.launcher.loop.call_soon_threadsafe(gate.set))
         received=[]
         async def respond(req):
             self.assertEqual(str(req.url),ENDPOINT)
@@ -206,6 +213,107 @@ class GoalHost(unittest.TestCase):
             if exit_code:
                 self.assertFalse(self.consent.enable(self.owner)) # no positive physical release
                 self.assertEqual(len(self.processes),1)
+
+    def test_clean_owner_release_reattaches_same_live_voice_and_retained_cloud_goal(self):
+        import asyncio,httpx
+        from desktop.voice.test_continuous import Driver
+        from freefall.providers import _http
+        from computer_engine.runtime.direct_first_provider import ENDPOINT
+        from desktop.assistant.persistent_interaction_consent import PhysicalPreparation
+        self.warm();driver=Driver(self,ordered=True)
+        original_generation=self.app.generation;oldpipe=self.app.pipe;oldwriter=self.writer
+        gate=asyncio.Event();recover=self.launcher._recover_physical
+        async def delayed(old):
+            await gate.wait();return await recover(old)
+        self.enterContext(patch.object(self.launcher,"_recover_physical",side_effect=delayed))
+        self.addCleanup(lambda:self.launcher.loop.call_soon_threadsafe(gate.set))
+        final="新的完整语音目标等待新桌面";goal="New independent synthetic goal after owner replacement"
+        cloud=[]
+        async def respond(req):
+            self.assertEqual(str(req.url),ENDPOINT)
+            p=json.loads(await req.aread());self.assertNotIn("image_url",json.dumps(p))
+            content=p["messages"][1]["content"]
+            if type(content) is list:content=content[-1]["text"]
+            cloud.append(json.loads(content)["utterance"])
+            raw=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+            chunks=[{"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":raw},"finish_reason":None}]},
+                    {"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}]
+            return httpx.Response(200,headers={"content-type":"text/event-stream"},content="".join("data: "+json.dumps(x)+"\n\n" for x in chunks)+"data: [DONE]\n\n")
+        client=httpx.AsyncClient(transport=httpx.MockTransport(respond));self.addCleanup(lambda:asyncio.run(client.aclose()))
+        with patch.object(_http,"client",return_value=client),patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=final):
+            src=self.open_voice(driver);a=self.consent._active;old_witness=self.consent._owner_authority
+            requests=len(oldwriter.model_requests)
+            self.launcher.loop.call_soon_threadsafe(oldwriter.reader.feed_eof)
+            self.eventually(lambda:self.app.ingress._physical_detached and self.launcher.state is None)
+            self.assertTrue(self.processes[0].stopped);self.assertFalse(old_witness.owner_scope_current())
+            driver.utterance(3700,voiced=10,quiet=33)
+            k=self.eventually(lambda:self.app.ingress._intent_wait)
+            self.assertEqual(cloud,[final]);self.assertEqual(k.goal,goal)
+            self.assertEqual(k.original.binding.owner_generation,original_generation)
+            self.launcher.loop.call_soon_threadsafe(gate.set)
+            self.eventually(lambda:len(self.processes)==2 and not self.app.ingress._physical_detached,timeout=5)
+            new=self.consent._owner_authority
+            self.assertIs(type(new),PhysicalPreparation);self.assertIs(new.activation,a)
+            self.assertIs(self.consent._active,a);self.assertFalse(a.preparing)
+            self.assertIs(self.h._listening_fixture._source,src)
+            self.assertIs(self.h._native_first_application,self.app)
+            self.assertIsNot(self.app.pipe,oldpipe);self.assertNotEqual(self.app.generation,original_generation)
+            self.assertTrue(new.owner_scope_current());self.assertTrue(a.dialogue_current())
+            self.assertIs(self.app.ingress._intent_wait,k)
+            self.assertIsNone(self.app.native_c_prior())
+            writer=self.processes[1].writer;writer.app=self.app;writer.plans[goal]=("C","new",goal)
+            cues=[m["event"] for m in writer.sent if m["kind"]=="input" and m["event"].get("type")=="capture_hint"]
+            self.assertTrue(cues and cues[-1]["active"] is True)
+            self.assertEqual(cues[-1]["generation"],a.generation)
+            self.launcher.loop.call_soon_threadsafe(writer.push,dict(type="frame",sent=True,frame_seq=1))
+            ref=self.eventually(lambda:self.app.native_c_prior(),timeout=5)
+            self.assertEqual(ref.owner_generation,self.app.generation)
+            self.assertEqual(ref.task_id,k.decision.envelope.request.task_id)
+            self.assertEqual([r["text"] for r in writer.model_requests],[goal])
+            self.assertEqual(len(oldwriter.model_requests),requests);self.assertEqual(cloud,[final])
+            self.assertEqual(len(self.reviews),0) # guide's existing exact durable review
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+
+    def test_failed_owner_recovery_preserves_mic_and_positive_cleanup_allows_reopen(self):
+        from desktop.voice.test_continuous import Driver
+        from desktop.assistant.persistent_interaction_consent import PhysicalPreparation
+        from desktop.assistant.direct_native_launcher import OwnerLaunchStageError
+        self.warm();driver=Driver(self,ordered=True);src=self.open_voice(driver)
+        a=self.consent._active;old=self.consent._owner_authority
+        self.launch_faults.append(OwnerLaunchStageError("activationBeforeNative"))
+        self.launcher.loop.call_soon_threadsafe(self.writer.reader.feed_eof)
+        self.eventually(lambda:type(self.consent._owner_retirement) is PhysicalPreparation and self.launcher.state is None)
+        self.assertIs(self.consent._active,a);self.assertTrue(a.dialogue_current());self.assertFalse(old.owner_scope_current())
+        self.assertIs(self.h._listening_fixture._source,src)
+        self.assertIs(self.h._native_first_application,self.app);self.assertTrue(self.app.ingress._physical_detached)
+        self.assertEqual(len(self.processes),1);self.assertEqual(self.reviews,[])
+        self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+        src2=self.open_voice(driver)
+        self.assertIsNot(self.consent._active,a);self.assertIsNot(self.h._native_first_application,self.app)
+        self.assertEqual(len(self.processes),2);self.assertEqual(self.reviews,[])
+        self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src2.join(2))
+
+    def test_revocation_during_physical_recovery_never_creates_new_input_owner(self):
+        import asyncio
+        from desktop.voice.test_continuous import Driver
+        from desktop.assistant.persistent_interaction_consent import PhysicalPreparation
+        from desktop.assistant.direct_native_launcher import OwnerGeneration,OwnerLaunchStageError
+        self.warm();driver=Driver(self,ordered=True);src=self.open_voice(driver)
+        a=self.consent._active
+        gate=asyncio.Event();launch=OwnerGeneration.launch
+        async def wait_launch(**kw):
+            await gate.wait()
+            if not kw["direct_activation_current"]():raise OwnerLaunchStageError("activationBeforeNative")
+            return await launch(**kw)
+        with patch.object(OwnerGeneration,"launch",side_effect=wait_launch):
+            self.launcher.loop.call_soon_threadsafe(self.writer.reader.feed_eof)
+            self.eventually(lambda:type(self.consent._physical_preparation) is PhysicalPreparation)
+            w=self.consent._physical_preparation;self.assertIs(w.activation,a)
+            self.assertTrue(self.consent.revoke(self.owner));self.assertFalse(a.dialogue_current())
+            self.launcher.loop.call_soon_threadsafe(gate.set)
+            self.eventually(lambda:self.launcher.state is None)
+            self.assertTrue(src.join(2));self.assertFalse(w.owner_scope_current())
+            self.assertEqual(len(self.processes),1)
 
     def test_isolated_c3_old_ui_and_dsh_records_do_not_block_model_new_or_a(self):
         self.warm()

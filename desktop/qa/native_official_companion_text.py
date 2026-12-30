@@ -717,15 +717,19 @@ class CompanionHost(Host):
             # source. That is not a new unknown device.
             s=c._source
             return s is None or (s.join(0) and s.release_known is True)
-        def original_owner_released(activation):
+        def original_owner_released(activation,*,preserve_dialogue=False):
             if owner_released(activation) is not True:return False
             with self.lock:
                 # Clear only the exact original owner witness. Accepted C
                 # tasks cannot survive a new owner/grant; D's actual local
                 # and remote Session lifecycle remains separately controlled.
                 if self._native_first_start_activation is activation:
+                    if preserve_dialogue:
+                        app=self._native_first_application
+                        return app is not None and app._physical_detached
                     self._native_first_application=None
                     self._native_first_start_activation=None
+                elif preserve_dialogue:return False
             return True
         bound=self.bind_native_interaction_consent(owner,selected=selected,ready=selected_ready,
             os_permission=os_permission,start=start,retire=retire,released=released,

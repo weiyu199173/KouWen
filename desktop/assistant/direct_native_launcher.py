@@ -110,6 +110,8 @@ class _Owned:
     retire_dsh:bool=False          # explicit scope/profile/app retirement only
     closing:object=None
     dialogue_detached:bool=False
+    reconnecting:bool=False
+    reconnect_requested:bool=False
 
 class DirectNativeLauncher:
     # Metadata refresh is local authenticated official IPC only, never a
@@ -131,6 +133,7 @@ class DirectNativeLauncher:
         # Host assembly, never selected by model, user text or renderer).
         # No callback => preserve the existing complete-retirement path.
         self._offline_intent=None;self._offline_retire=None;self._offline_available=None;self._offline_detach=None;self._voice_highwater=None
+        self._last_capture_hint=None
         self._meta=None;self._meta_at=0.
         self.loop=asyncio.new_event_loop()
         # Keep the actual owned-process cleanup alive on ordinary app exit.
@@ -368,7 +371,7 @@ class DirectNativeLauncher:
                     await self._release(s)
                     return
             await asyncio.sleep(.15)
-    async def _prepare(self,a):
+    async def _prepare(self,a,*,reconnect_app=None):
         metric=getattr(a,"startup_trace",None)
         def failed(reason):
             if metric is not None:metric.owner_failure(reason)
@@ -381,11 +384,14 @@ class DirectNativeLauncher:
                 ok=bool(not old.retiring and old.scope==a.scope and self.ready(a.scope))
                 if ok and metric is not None:metric.owner_ready()
                 return ok if ok else failed("ownerReuseRejected")
-            s=self.state=_Owned(a,a.scope,secrets.randbits(62) or 1)
+            generation=secrets.randbits(62) or 1
+            if reconnect_app is not None:
+                while generation in reconnect_app.ingress._owner_generations:generation=secrets.randbits(62) or 1
+            s=self.state=_Owned(a,a.scope,generation,reconnecting=reconnect_app is not None,dialogue_detached=reconnect_app is not None)
             if metric is not None:metric.owner_attempt(reused=False)
         # A fresh explicit activation after positive old physical release
         # must never inherit the retired native application/controller.
-        self._clear_offline_binding("new_activation")
+        if reconnect_app is None:self._clear_offline_binding("new_activation")
         stage="selection"
         try:
             # Recovery is limited to one *proved* pre-native brain exit in
@@ -456,6 +462,36 @@ class DirectNativeLauncher:
             if not await asyncio.wait_for(await_ready(),60.) or not a.starting_current():return failed("ownerGateRejected")
             if metric is not None:metric.owner_ready()
             stage="attach"
+            if reconnect_app is not None:
+                # Only the new actual native Gate has become ready; the
+                # same logical app and microphone have never shut down.
+                s.application=reconnect_app
+                if not a.controller.promote_physical_recovery(a):return failed("ownerAttachRejected")
+                # A speech onset while detached still blocks stale physical
+                # actions on the new Gate. Replay only the newest exact
+                # *cue* (no audio/text/old native command), then switch the
+                # physical lane atomically with cue observation and Host.
+                sent=None
+                while True:
+                    if s.retiring or self.closed or not a.activation.local_current():return failed("ownerActivationRetired")
+                    with self.lock:cue=self._last_capture_hint
+                    if cue is not None and cue[0]!=a.activation.generation:cue=None
+                    if cue is not None and cue!=sent:
+                        await pipe.send("kouwen.capture.hint",dict(generation=cue[0],ordinal=cue[1],active=cue[2]))
+                        sent=cue
+                    with self.host.lock,self.lock:
+                        current=self._last_capture_hint
+                        if current is not None and current[0]!=a.activation.generation:current=None
+                        if current!=cue:continue
+                        if not reconnect_app.reattach_physical(a,pipe=pipe,owner_generation=s.generation,clock_ref=clock,
+                                capability=lambda:self._capability(s),capability_current=lambda c:self._current_capability(s,c),
+                                os_permission=self.os_permission,authorize_owner=lambda *args:self._authorize(s,*args),
+                                claimed_c_current=lambda *args:self._claimed(s,*args),stop_c=lambda *args:self._stop_c(s,*args),
+                                close_owner=lambda:self._release(s)):return failed("ownerAttachRejected")
+                        s.dialogue_detached=False;s.reconnecting=False
+                        break
+                s.poller=asyncio.create_task(self._poll(s));s.monitor=asyncio.create_task(self._monitor(s))
+                return True
             app=NativeFirstApplication(self.host,self.gateway,pipe=pipe,loop=self.loop,owner_generation=s.generation,
                 clock_ref=clock,ttl_ns=60_000_000_000,capability=lambda:self._capability(s),
                 capability_current=lambda c:self._current_capability(s,c),os_permission=self.os_permission,
@@ -492,7 +528,9 @@ class DirectNativeLauncher:
                 # An application can exist before attach/ready succeeds.
                 # Retire its exact local ingress and observer too, not just
                 # the hardware process. No newly admitted D exists here.
-                if s.application is not None:s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
+                if reconnect_app is not None:
+                    a.controller.retire_failed_physical_recovery(a)
+                elif s.application is not None:s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
                 await self._release(s)
     def prepare(self,a):
         try:
@@ -551,12 +589,37 @@ class DirectNativeLauncher:
             s.released=True
             with self.lock:
                 if self.state is s:self.state=None
+                recover=(not self.closed and s.dialogue_detached and not s.reconnecting and not s.reconnect_requested
+                         and s.application is not None and self.state is None)
+                if recover:s.reconnect_requested=True
+            if recover:asyncio.create_task(self._recover_physical(s))
             return True
         except Exception:
             # Keep the exact process handle. A later explicit revoke/close
             # can retry the same cleanup, never allocate a replacement.
             return False
         finally:s.closing=None
+    async def _recover_physical(self,old):
+        # Actual clean reaping and checked physical release from _release
+        # is the only source of automatic fresh owner preparation.
+        if self.closed or not old.released or not old.reaped or old.release_unknown:return False
+        with self.lock:
+            if self.state is not None or self._offline_intent is None:return False
+        app=old.application;c=old.activation.controller
+        w=c.begin_physical_recovery(self.owner,old.activation)
+        if w is None:return False
+        with self.host.lock:
+            if self.host._native_first_application is not app or self.host._closing:
+                c.retire_failed_physical_recovery(w);return False
+            self.host._native_first_start_activation=w
+        result=False
+        try:
+            result=await self._prepare(w,reconnect_app=app)
+            return result
+        except (RuntimeError,ValueError,OSError):return False
+        finally:
+            if not result:c.retire_failed_physical_recovery(w)
+
     def _retire(self,a,reason="preparation_cancelled"):
         with self.lock:s=self.state
         if s is None:
@@ -614,16 +677,27 @@ class DirectNativeLauncher:
                             order[:2]==last[0][:2] and (source is not last[1] or r.token is not last[2]))):return False
                     self._voice_highwater=(order,source,r.token)
                     s=self.state;offline=self._offline_intent
-                if s is not None and not s.retiring and s.application is not None:
+                if s is not None and not s.retiring and not s.reconnecting and s.application is not None:
                     return s.application.ingress.admit(r) is True
                 if offline is None or not self.dialogue_scope_current(a.scope):return False
                 return offline(r) is True
             except Exception:return False
         with self.lock:s=self.state
         return bool(s is not None and not s.retiring and s.application is not None and s.application.ingress.admit(r))
-    def capture_hint(self,*args):
-        with self.lock:s=self.state
-        if s is not None and s.application is not None and not s.retiring:s.application.capture_hint(*args)
+    def capture_hint(self,generation,ordinal,active=True):
+        if self.config.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+            # Store only the original VAD's latest ordered safety cue while
+            # no physical pipe exists. It can inhibit, never authorize input.
+            if (type(generation) is not int or generation<=0 or type(ordinal) is not int or ordinal<=0
+                    or type(active) is not bool):return
+            with self.lock:
+                old=self._last_capture_hint;cue=(generation,ordinal,active)
+                if old is not None and (cue[:2]<old[:2] or cue[:2]==old[:2] and active):return
+                self._last_capture_hint=cue;s=self.state
+        else:
+            with self.lock:s=self.state
+        if s is not None and s.application is not None and not s.retiring and not s.reconnecting:
+            s.application.capture_hint(generation,ordinal,active)
     def close(self):
         self.closed=True;self._metadata.cancel()
         self._clear_offline_binding("shutdown")

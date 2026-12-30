@@ -190,9 +190,9 @@ class NativeFirstApplication:
         # second pipe poller or competing native owner.
         if first_provider_access is not None and not self.ingress.bind_official_first_provider(first_provider_access):
             raise ValueError("actual paired first provider relay unavailable")
-        self._previous_event=pipe.on_event
+        self._previous_event=previous=pipe.on_event
         def event(receipt):
-            if not self.ingress.on_native_event(self.generation,receipt):self._previous_event(receipt)
+            if not self.ingress.on_native_event(owner_generation,receipt):previous(receipt)
         self._event=event
         pipe.on_event=event
         if self.dsh is not None and self.dsh.lifecycle_enabled and loop.is_running():
@@ -399,6 +399,47 @@ class NativeFirstApplication:
             self._physical_detached=True
             if self.ingress.detach_physical():return True
             self._physical_detached=False;return False
+
+    def reattach_physical(self,preparation,*,pipe,owner_generation,clock_ref,capability,capability_current,
+                          os_permission,authorize_owner,claimed_c_current,stop_c,close_owner):
+        from .persistent_interaction_consent import PhysicalPreparation
+        with self.host.lock:
+            h=self.host
+            if (type(preparation) is not PhysicalPreparation or preparation.controller is not h._interaction_consent
+                    or h._native_first_application is not self or h._native_first_start_activation is not preparation
+                    or preparation.preparing or not preparation.owner_scope_current() or not self._physical_detached
+                    or self._closing or h._closing or type(pipe) is not NativePipeOwner
+                    or pipe is self.pipe or owner_generation==self.generation
+                    or not all(callable(x) for x in (capability,capability_current,os_permission,authorize_owner,
+                                                    claimed_c_current,stop_c,close_owner))):return False
+            scope=preparation.scope
+            c=capability()
+            if (type(c) is not NativeFirstCapability or not capability_current(c) or not os_permission(scope)
+                    or c.owner_generation!=owner_generation or c.receiver!=scope.model_receiver
+                    or c.screen!=scope.screen or c.input!=scope.input or c.target_signature!=scope.target_signature
+                    or c.c_trial!=C_TRIAL_GOAL_CONTINUOUS or not c.inline_image
+                    or not self.offline_scope_available(scope)):return False
+            # Retain logical scope, current projection, one-use final ledger
+            # and any verified model intent. Old physical foreground only
+            # existed under its own now positively released owner.
+            if not self.ingress.reattach_physical(pipe,owner_generation,clock_ref):return False
+            old_pipe=self.pipe
+            if old_pipe.on_event is self._event:old_pipe.on_event=self._previous_event
+            self.pipe=pipe;self.generation=owner_generation
+            self._capability,self._cap_current,self._os=capability,capability_current,os_permission
+            self._authorize_owner,self._claimed_c=authorize_owner,claimed_c_current
+            self._stop_c,self._close_owner=stop_c,close_owner
+            self._last_selected,self._last_cap,self._last_selection=scope,c,h._visual_selection
+            self._physical_detached=False
+            self._c_observed=None;self._c_observed_voice_generation=None;self._c_observed_voice_activation=None
+            self._c_observed_goal=None;self._c_trial_claim=None;self._c3_suspended.clear()
+            self._c3_user_paused=None;self._c3_pause_pending=None;self._c3_end_requested=None
+            previous=pipe.on_event
+            def event(receipt):
+                if not self.ingress.on_native_event(owner_generation,receipt):previous(receipt)
+            self._previous_event,self._event=previous,event
+            pipe.on_event=event
+            return True
 
     def admit_offline(self,receipt):
         if not self._physical_detached or self._offline_scope() is None:return False
@@ -1023,10 +1064,11 @@ class NativeFirstApplication:
                 # Preserve legacy connection-warmup hint checks.
                 if s is None or not self.ready(s) or not self.os_permission(s):return False
                 return a is not None and a.generation==generation and a.authority_current()
+        physical_pipe=self.pipe
         async def send():
-            if (self._closing or not self.pipe.ready or self.pipe.closed or self.pipe.stopping
+            if (self._closing or self.pipe is not physical_pipe or not physical_pipe.ready or physical_pipe.closed or physical_pipe.stopping
                     or active and not start_current()):return
-            try:await self.pipe.send("kouwen.capture.hint",{"generation":generation,"ordinal":ordinal,"active":active})
+            try:await physical_pipe.send("kouwen.capture.hint",{"generation":generation,"ordinal":ordinal,"active":active})
             except Exception:pass
         try:self.loop.call_soon_threadsafe(lambda:asyncio.create_task(send()))
         except RuntimeError:pass

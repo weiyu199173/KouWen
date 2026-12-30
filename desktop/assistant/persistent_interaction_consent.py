@@ -469,6 +469,28 @@ class InteractionActivation:
         return self.controller.current(self)
 
 
+@dataclass(eq=False,slots=True,repr=False)
+class PhysicalPreparation:
+    """One private new physical owner, not a microphone activation.
+
+    Only a previously retired physical owner with positive release and an
+    unchanged live reviewed dialogue can mint this exact in-process witness.
+    """
+    controller:object=field(repr=False)
+    activation:InteractionActivation=field(repr=False)
+    previous_owner:object=field(repr=False)
+    serial:int
+    preparing:bool=True
+
+    @property
+    def scope(self):return self.activation.scope
+    @property
+    def revision(self):return self.activation.revision
+    def starting_current(self):return self.controller.physical_starting_current(self)
+    def owner_scope_current(self):return self.controller.owner_scope_current(self)
+    def owner_lost(self,*,physical_loss=False):return self.controller.owner_lost(self,physical_loss=physical_loss)
+
+
 class NativeInteractionConsent:
     """Private native owner, one transient device generation at a time.
 
@@ -503,6 +525,7 @@ class NativeInteractionConsent:
         self._dialogue_scope_current=dialogue_scope_current
         self._revoke_owner,self._owner_released=revoke_owner,owner_released
         self._owner_authority=None;self._owner_retirement=None;self._owner_release_unknown=None
+        self._physical_preparation=None
         self._lock=threading.RLock();self._active=None;self._busy=None;self._generation=0
         self._serial=0;self._closed=False;self._durable_unknown=False
 
@@ -589,12 +612,63 @@ class NativeInteractionConsent:
             stored=self.store._current_state(a.scope,a.revision)
         return stored
 
+    def begin_physical_recovery(self,owner,old):
+        # This is the actual private owner release callback, not an
+        # elapsed-time assumption or a new microphone activation.
+        with self._lock:
+            a=self._active
+            if (owner is not self._owner or a is None or old is not self._owner_authority
+                    or old is not self._owner_retirement or self._owner_release_unknown is not None
+                    or self._physical_preparation is not None or a.scope!=old.scope or a.revision!=old.revision
+                    or self._closed or self._durable_unknown or a.preparing or a.text_only
+                    or not a.local_current() or a.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS):return None
+            serial=self._serial
+        if not self.dialogue_current(a):return None
+        try:released=self._owner_released(old,preserve_dialogue=True) is True
+        except Exception:released=False
+        if not released:return None
+        with self._lock:
+            if (a is not self._active or old is not self._owner_authority or old is not self._owner_retirement
+                    or self._serial!=serial or not a.local_current() or self._closed or self._durable_unknown
+                    or self._owner_release_unknown is not None or self._physical_preparation is not None):return None
+            w=PhysicalPreparation(self,a,old,serial)
+            self._owner_authority=w;self._owner_retirement=None;self._physical_preparation=w
+            return w
+
+    def physical_starting_current(self,w):
+        def live():
+            with self._lock:
+                return (type(w) is PhysicalPreparation and w.controller is self and self._physical_preparation is w
+                        and self._owner_authority is w and self._owner_retirement is None and w.preparing
+                        and self._active is w.activation and self._serial==w.serial
+                        and not self._closed and not self._durable_unknown and w.activation.local_current())
+        return live() and self._fresh_scope_state(w,live)=="current" and self._preflight_matches(w.scope) and live()
+
+    def promote_physical_recovery(self,w):
+        if not self.physical_starting_current(w) or not self._ready_matches(w.scope):return False
+        with self._lock:
+            if (self._physical_preparation is not w or self._owner_authority is not w
+                    or self._owner_retirement is not None or self._serial!=w.serial or self._closed
+                    or self._durable_unknown or self._active is not w.activation or not w.activation.local_current()):return False
+            w.preparing=False;self._physical_preparation=None
+            return True
+
+    def retire_failed_physical_recovery(self,w):
+        # No microphone veto merely because preparation failed; exact
+        # physical cleanup still gates any later owner allocation.
+        with self._lock:
+            if self._owner_authority is not w:return False
+            w.preparing=False
+            if self._physical_preparation is w:self._physical_preparation=None
+            self._owner_retirement=w
+            return True
+
     def owner_scope_current(self,a):
         # One original native owner may outlive many transient microphone
         # generations. Never consult a.local_current() for accepted work.
         with self._lock:
             if (self._revoke_owner is None or a is not self._owner_authority
-                    or self._owner_retirement is not None or self._closed or self._durable_unknown):return False
+                    or getattr(a,"preparing",False) or self._owner_retirement is not None or self._closed or self._durable_unknown):return False
         def still_live():
             with self._lock:
                 return (a is self._owner_authority and self._owner_retirement is None
@@ -687,7 +761,7 @@ class NativeInteractionConsent:
         # controller blocks a new owner and displays this distinct state.
         # This is NOT a user revocation or a new persistent consent marker.
         with self._lock:
-            if a is not self._owner_retirement and not (a is self._active and a.preparing):return False
+            if a is not self._owner_retirement and a is not self._physical_preparation and not (a is self._active and a.preparing):return False
             self._owner_release_unknown=a
             return True
 
@@ -699,6 +773,7 @@ class NativeInteractionConsent:
             if self._owner_retirement is not a:return self._owner_retirement is None
             if self._owner_authority is not a:return False
             self._owner_authority=self._owner_retirement=None
+            if self._physical_preparation is a:self._physical_preparation=None
             if self._owner_release_unknown is a:self._owner_release_unknown=None
             return True
 
