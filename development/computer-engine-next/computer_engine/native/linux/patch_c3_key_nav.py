@@ -106,6 +106,12 @@ def core(s):
     s=once(s,'''            capabilities.push("kouwen.c3.pointer.v1".into());''','''            capabilities.push("kouwen.c3.pointer.v1".into());
             if self.c3_key_nav_capable(){capabilities.push("kouwen.c3.keyboard-nav.v1".into());}
             if self.c3_window_keyboard_capable(){capabilities.push("kouwen.c3.desktop-keyboard.v1".into());}''')
+    # State publication was previously unintentionally coupled to the AX
+    # focus profile. C3 scope keyboard explicitly turns that profile off,
+    # but still needs real authenticated native held/pointer observations.
+    s=once(s,'''        if !self.cfg.c2_focus||!self.owner_verified||self.stopped||self.input_blocked()''',
+        '''        if !(self.cfg.c2_focus||self.cfg.c3_goal&&self.cfg.c3_key_nav&&self.b.input.owner_c3_pointer_supported())
+            ||!self.owner_verified||self.stopped||self.input_blocked()''')
     s=once(s,'''        self.cfg.c3_goal&&self.cfg.c2_focus&&self.cfg.mode==Mode::Drive&&self.cfg.drive_consent''','''        self.cfg.c3_goal&&(self.cfg.c2_focus||self.cfg.c3_key_nav)&&self.cfg.mode==Mode::Drive&&self.cfg.drive_consent''')
     s=once(s,'''    fn c3_document_capable(&self)->bool{''','''    fn c3_key_nav_capable(&self)->bool{
         self.c3_window_keyboard_capable()||(self.cfg.c3_key_nav&&self.c3_pointer_capable()&&self.b.capture.displays().len()==1
@@ -249,6 +255,10 @@ def core(s):
 def lib(s):
     return once(s,"mod c3_pointer_native;","mod c3_pointer_native;\n#[cfg(target_os=\"linux\")]\nmod c3_key_nav_native;")
 def x11(s):
+    # Both reviewed profiles use the same real root-pointer query and owned
+    # held-input tracker, with the original sticky-release veto. No AX query.
+    s=once(s,'''        if !self.c2_reviewed||self.release_unknown{return None}''',
+        '''        if !(self.c2_reviewed||self.c3_reviewed)||self.release_unknown{return None}''')
     s=once(s,'''        if !self.c2_reviewed||self.c3_reviewed||self.release_unknown{return false}''','''        if self.c3_reviewed||self.release_unknown{return false}''')
     s=once(s,'''    armed_document:Option<(String,[i32;4])>,''','''    armed_document:Option<(String,[i32;4])>,
     armed_ordinary:Option<(String,[i32;4],bool)>,''')
