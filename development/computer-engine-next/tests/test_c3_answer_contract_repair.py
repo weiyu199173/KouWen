@@ -170,15 +170,36 @@ class ActualA(fixture.SelectedGoal):
         self.assertEqual(self.native_counts()["aInkMapped"],1)
         self.assertFalse(self.physical());self.assertEqual(len(self.s.tasks.list()),0)
 
-    async def test_evicted_source_not_relabelled_and_exact_fallback_reason(self):
+    async def test_rolling_evicted_source_exact_a_pin_not_physical(self):
+        import asyncio
         h,tx=self.transaction(final="synthetic ordinary question",allowed=frozenset())
-        _,r=await self.submit(h,tx)
-        for i in range(17):await self.frame("red" if i%2 else "blue",self.at+.15)
-        claim=await self.accept(h,tx,r)
-        self.assertFalse(claim["overlay_presented"])
-        self.assertFalse(self.commands)
-        self.assertEqual(self.native_counts()["aInkFailLeaseRing"],1)
-        self.assertEqual(self.native_counts()["aInkFallback"],1)
+        native_frame=self.frame
+        self.dynamic_first_scene=True
+        original_box=[]
+        async def rolling(color,at):
+            lease=self.s._direct_owner_runtime.pending.lease
+            original_box.append(lease.original_for_presentation())
+            for i in range(17):
+                await asyncio.sleep(.25)
+                await native_frame("red" if i%2 else "blue",self.at+.25)
+                await self.native_state()
+                self.assertTrue(lease.original_for_presentation() is original_box[0],lease.last_issue)
+        self.frame=rolling
+        await self.send(h);r=await self.event("reserved")
+        await self.send(tx.request(r));await self.event("submitted")
+        async with asyncio.timeout(7):
+            while True:
+                item=await self.ws.messages.get()
+                if item.get("data",{}).get("op")=="receipt":
+                    rec=item["data"];break
+        original=original_box[0]
+        self.assertNotIn(original.seq,[f.seq for f in self.s.ring.latest(16)])
+        self.assertIsNone(self.s._direct_owner_runtime.pending.lease.original_for_owner())
+        claim=await self.accept(h,tx,rec)
+        self.assertTrue(claim["overlay_presented"])
+        self.assertEqual(self.commands[0]["frame_seq"],original.seq)
+        self.assertEqual(self.native_counts()["aInkMapped"],1)
+        self.assertFalse(self.physical())
 
     async def test_native_raster_failure_not_success_and_exact_anonymous_reason(self):
         self.native_error="annotation outside actual visible geometry or font unavailable"

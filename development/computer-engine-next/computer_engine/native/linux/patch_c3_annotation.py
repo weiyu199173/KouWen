@@ -7,6 +7,19 @@ def core(s):
     fn c3_annotation_available(&self)->bool{false}
     fn c3_annotation_text_available(&self)->bool{false}
     fn c3_annotation(&mut self,_seq:u32,_shape:&crate::c3_annotation::Annotation)->Result<C3MarkReceipt,String>{Err("native C3 annotation unavailable".into())}''')
+    # Native presentation retains only signed geometry, not screenshot bytes.
+    s=once(s,'    native_c3_mark_capable:bool,','    c3_answer_frames:VecDeque<(u32,Mapping,u64,u64,u64)>,\n    native_c3_mark_capable:bool,')
+    s=once(s,'native_c3_mark_capable:false,','c3_answer_frames:VecDeque::new(),native_c3_mark_capable:false,')
+    s=once(s,'                let mut data=serde_json::to_value(&meta).map_err(|_|"frame geometry metadata")?;','''                if self.cfg.c3_goal&&signature.is_some()&&g.clock_ref.as_ref()==self.native_command_clock_ref.as_ref(){
+                    if let Some(ns)=g.captured_mono_ns{
+                        let m=Mapping{region:plan.region,frame:size};
+                        if self.c3_answer_frames.back().is_some_and(|r|r.0.checked_add(1)!=Some(seq)||r.1!=m
+                            ||r.2!=self.capture_epoch||r.3!=self.geometry_revision||r.4>ns){self.c3_answer_frames.clear();}
+                        self.c3_answer_frames.push_back((seq,m,self.capture_epoch,self.geometry_revision,ns));
+                        while self.c3_answer_frames.len()>128||self.c3_answer_frames.front().is_some_and(|r|ns.saturating_sub(r.4)>8_000_000_000){self.c3_answer_frames.pop_front();}
+                    }else{self.c3_answer_frames.clear();}
+                }else{self.c3_answer_frames.clear();}
+                let mut data=serde_json::to_value(&meta).map_err(|_|"frame geometry metadata")?;''')
     s=once(s,'    native_c3_mark_capable:bool,','    native_c3_mark_capable:bool,\n    native_c3_annotation_capable:bool,\n    native_c3_annotation_text_capable:bool,')
     s=once(s,'native_c3_mark_capable:false,','native_c3_mark_capable:false,native_c3_annotation_capable:false,native_c3_annotation_text_capable:false,')
     s=once(s,'        self.native_c3_mark_capable=scoped&&self.cfg.c3_goal&&effects.c3_mark_available();','''        self.native_c3_mark_capable=scoped&&self.cfg.c3_goal&&effects.c3_mark_available();
@@ -35,6 +48,16 @@ def core(s):
           &&self.handoff_wire_binding.as_ref().is_some_and(|b|
             b.handoff_seq==p.seq&&b.handoff_id==p.id&&self.handoff_wire_generation==Some(b.owner_generation))
     }
+    fn c3_answer_mapping(&self,seq:u32)->Option<Mapping>{
+        let source=self.c3_answer_frames.iter().find(|r|r.0==seq)?;
+        let latest=self.c3_answer_frames.back()?;
+        let now=self.b.capture.owner_command_clock().filter(|n|n.valid()
+            &&Some(&n.clock_ref)==self.native_command_clock_ref.as_ref())?.mono_ns;
+        if Some(latest.0)!=self.native_frame_seq()||source.1!=latest.1||source.2!=self.capture_epoch
+            ||source.3!=self.geometry_revision||latest.2!=source.2||latest.3!=source.3
+            ||now.checked_sub(source.4)?>8_000_000_000||now.checked_sub(latest.4)?>3_000_000_000{return None}
+        Some(source.1)
+    }
     fn run_c3_annotation(&mut self,c:&WireCommand,answer_overlay:bool)->Result<Value,String>{
         use crate::c3_annotation::{self,Annotation};
         let err=||"actual reviewed C3 annotation unavailable".to_string();
@@ -46,7 +69,7 @@ def core(s):
            ||self.native_detail_main_geometry_seq.is_none()||self.native_detail_main_geometry_seq!=self.native_frame_seq()
            ||self.selected_display_witness_current()!=self.native_display_signature{return Err(err())}
         let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
-        let m=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m).ok_or_else(err)?;
+        let m=if answer_overlay{self.c3_answer_mapping(seq)}else{self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m)}.ok_or_else(err)?;
         let (_,latest)=self.frames.back().ok_or_else(err)?;
         if m!=*latest||self.b.capture.display_bounds(self.cfg.scope.display())!=Some(m.region)
           ||!self.geometry_key.as_ref().is_some_and(|g|g.scope==self.cfg.scope&&g.hide==self.cfg.hide_password_managers){
@@ -84,7 +107,7 @@ def core(s):
         let lines:Vec<String>=serde_json::from_str(body).map_err(|_|err())?;
         if lines.is_empty()||lines.len()>8||lines.iter().skip(1).any(|l|l=="clear")||!lines.iter().any(|l|l.starts_with("text ")||l.starts_with("text18 ")||l.starts_with("text24 ")){return Err(err())}
         let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
-        let m=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m).ok_or_else(err)?;
+        let m=self.c3_answer_mapping(seq).ok_or_else(err)?;
         // Parse every primitive before clearing/drawing anything. The original
         // display mapper and renderer independently recheck each primitive.
         if lines.iter().any(|l|crate::c3_annotation::parse_answer(l,m.frame).is_none()){return Err(err())}
@@ -119,6 +142,7 @@ def core(s):
             return self.run_c3_annotation(c,false);
         }
         // Legacy drawings post no OS input: Guide mode may draw.''')
+    s=s.replace('if let Some(e)=self.native_effects.as_mut(){e.frame_lost();}', 'self.c3_answer_frames.clear();if let Some(e)=self.native_effects.as_mut(){e.frame_lost();}')
     return s
 
 def prepare_c3_annotation(stage:Path):

@@ -339,6 +339,7 @@ class NativeFrameFactory:
         self._scope_source=None;self._last_epoch=-1;self._last_layout=-1;self._last_source_geometry=None
         self._last_seq=0;self._last_capture=-1;self._digest_bytes=None;self._digest=None
         self._retired=False
+        self._presentation_pin=None
     def now_ns(self):return time.monotonic_ns()
     def live(self):
         o=self.owner
@@ -346,6 +347,7 @@ class NativeFrameFactory:
                 and not o.closing and not o.stopping and not o.guard_tripped() and capability(o))
     def suspend(self):
         if self.mailbox is not None:self.mailbox.retire()
+        self._presentation_pin=None
         self.mailbox=None;self._identities.clear();self._digest_bytes=None;self._digest=None
     def retire(self):
         self._retired=True;self.suspend()
@@ -382,6 +384,16 @@ class NativeFrameFactory:
                 r.frame_seq,r.captured_mono_ns,mapping,self._digest)
             if not self.mailbox.publish(identity,received_ns=r.received_ns,now_clock_ref=self.clock_ref):
                 self.retire();return False
+            # One source identity and the last contiguous authenticated receipt;
+            # no extra image buffer or retained intermediate JPEGs.
+            pin=self._presentation_pin
+            if pin is not None:
+                token,pinned_source,previous,signature=pin
+                if (identity.frame_seq!=previous.frame_seq+1 or identity.epoch!=pinned_source.epoch
+                        or identity.mapping!=pinned_source.mapping or r.target_signature!=signature
+                        or r.scope_kind!="screen" or not 0<=self.now_ns()-pinned_source.captured_ns<=8_000_000_000):
+                    self._presentation_pin=None
+                else:self._presentation_pin=(token,pinned_source,identity,signature)
             self._identities.append((frame,identity,frame.jpeg,r.native_captured))
             self._scope_source=source;self._last_epoch=r.capture_epoch;self._last_layout=r.layout_revision
             self._last_source_geometry=mapping.source_geometry();self._last_seq=r.frame_seq;self._last_capture=r.captured_mono_ns
@@ -619,6 +631,33 @@ class NativeFrameFactory:
             return self.latest==latest and self.live() and self._c3_source_allowed(binding)
         except Exception:return False
 
+    def _pin_presentation(self,binding,frame):
+        i=self.identity_for(frame)
+        if i is None or i!=binding.frame_identity or self.latest!=i or not self._c3_display_observation_current(binding,i,i):return None
+        r=self.receipt_for(frame)
+        token=object()
+        self._presentation_pin=(token,i,i,r.target_signature)
+        def release():
+            if self._presentation_pin is not None and self._presentation_pin[0] is token:self._presentation_pin=None
+        return release
+
+    def _presentation_current(self,binding,identity,latest):
+        try:
+            from .answer_overlay import offered
+            pin=self._presentation_pin
+            if (pin is None or pin[1]!=identity or pin[2]!=latest or self.latest!=latest
+                    or binding.frame_identity!=identity or binding.owner_generation!=self.generation
+                    or not self._c3_source_allowed(binding) or not offered(self.owner)
+                    or not self.live() or self.owner.frames_held is not None
+                    or str(self.owner.display)!=identity.mapping.display_ref
+                    or DISPLAY_WITNESS_CAPABILITY not in self.owner.capabilities
+                    or not 0<=self.now_ns()-identity.captured_ns<=8_000_000_000):
+                return False
+            r=self.receipt_for(self.latest_frame)
+            return (r is not None and r.target_signature==pin[3] and r.native_session==self.owner.id
+                    and r.epoch(self.generation)==identity.epoch and r.mapping()==identity.mapping)
+        except Exception:return False
+
     def create_c3_scope_keyboard_witness(self,binding,frame,cmd,*,identity=None,max_age_ns=3_000_000_000):
         """Actual selected-display observation and owner authority, no focus proof.
 
@@ -838,10 +877,10 @@ class NativeFrameFactory:
         # A screen writing may be independent of C's candidate/physical
         # readiness. Use the same signed dynamic selected-display continuity
         # solely for display presentation, not the ordinary model/input lease.
-        presentation=(lambda i,latest:self._c3_display_observation_current(binding,i,latest)) if allow_c3_presentation else None
+        presentation=(lambda i,latest:self._presentation_current(binding,i,latest)) if allow_c3_presentation else None
         try:return FrameLease(binding,ring=self.owner.ring,mailbox=self.mailbox,authority=authority,
             now_ns=self.now_ns,clock_ref=self.clock_ref,max_age_ns=max_age_ns,target_current=witness,readback=readback,
-            presentation_target=presentation,**options)
+            presentation_target=presentation,presentation_pin=(lambda frame:self._pin_presentation(binding,frame)) if allow_c3_presentation else None,**options)
         except (TypeError,ValueError):return None
 
 def bind_factory(owner,generation,clock_ref):

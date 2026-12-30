@@ -15,6 +15,12 @@ fn isolated_xvfb_answer_queue_real_pixels_without_task(){
     f.c.set_native_effects(Box::new(crate::c3_x11_mark::X11Mark::connect().unwrap()));
     assert!(f.c.capture_once().unwrap());
     let seq=f.c.native_frame_seq().unwrap();
+    // Rolling original authenticated capture/renderer at normal 4fps.
+    // The 16-entry physical history is now evicted; source is still <8s.
+    for _ in 0..17{
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert!(f.c.capture_once().unwrap());
+    }
     let id=format!("answer_{}","1".repeat(32));
     let line=format!("answer_overlay {}",json!(["clear",r#"text18 100 100 "解：x² = 4""#,r#"text24 100 160 "x = ±2""#]));
     send(&mut f.b,"computer.commands",json!({"cmds":[{"cmd_id":id,"line":line,"seq":seq,"frame_seq":seq,"mode":"drive"}]}));

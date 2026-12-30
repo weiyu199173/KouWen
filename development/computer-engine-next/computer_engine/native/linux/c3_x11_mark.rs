@@ -265,7 +265,7 @@ fn paint_annotation(renderer:&mut Renderer,plan:&CapturePlan,size:[u32;2],shape:
         }
     }
 }
-struct FrameInfo{seq:u32,plan:CapturePlan,size:[u32;2]}
+struct FrameInfo{seq:u32,plan:CapturePlan,size:[u32;2],seen:Instant}
 pub struct X11Mark{renderer:Option<Renderer>,active:bool,frames:VecDeque<FrameInfo>}
 impl X11Mark{
     pub fn connect()->Result<Self,String>{Ok(Self{renderer:Some(Renderer::connect()?),active:true,frames:VecDeque::new()})}
@@ -278,7 +278,10 @@ impl NativeEffects for X11Mark{
     fn frame(&mut self,seq:u32,plan:&CapturePlan,size:[u32;2]){
         if !self.active{return}
         if self.frames.back().is_some_and(|f|f.plan!=*plan||f.size!=size){self.frames.clear();self.clear_mark();}
-        self.frames.push_back(FrameInfo{seq,plan:plan.clone(),size});while self.frames.len()>16{self.frames.pop_front();}
+        self.frames.push_back(FrameInfo{seq,plan:plan.clone(),size,seen:Instant::now()});
+        // Core separately verifies signed capture age, epoch and source;
+        // this renderer keeps only the exact corresponding capture geometry.
+        while self.frames.len()>128||self.frames.front().is_some_and(|f|f.seen.elapsed()>Duration::from_secs(8)){self.frames.pop_front();}
     }
     fn frame_lost(&mut self){self.frames.clear();self.clear_mark();}
     fn presentation_tick(&mut self){
@@ -299,7 +302,7 @@ impl NativeEffects for X11Mark{
     fn c3_annotation_text_available(&self)->bool{self.active&&self.renderer.as_ref().is_some_and(|r|r.text.is_some())}
     fn c3_annotation(&mut self,seq:u32,shape:&Annotation)->Result<C3MarkReceipt,String>{
         if !self.c3_annotation_available(){return Err("actual X11 annotation unavailable".into())}
-        let f=self.frames.iter().find(|f|f.seq==seq).ok_or("stale native annotation frame")?;
+        let f=self.frames.iter().find(|f|f.seq==seq&&f.seen.elapsed()<=Duration::from_secs(8)).ok_or("stale native annotation frame")?;
         let current=self.frames.back().ok_or("current native annotation frame unavailable")?;
         if f.plan!=current.plan||f.size!=current.size{return Err("native annotation mapping changed".into())}
         let renderer=self.renderer.as_mut().ok_or("native annotation renderer unavailable")?;

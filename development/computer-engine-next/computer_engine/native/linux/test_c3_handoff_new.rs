@@ -231,6 +231,22 @@ impl Fixture{
     f.task(10,"active");f.require_reply(&request,"resume_new_activated");
     assert_eq!(f.click(fresh.seq)["ok"],true);
 }
+#[test]fn rolling_signed_captures_keep_a_observation_but_not_physical_history(){
+    let mut f=Fixture::new(true);
+    assert_eq!(f.release()["status"],"released");
+    let original=f.capture();
+    for _ in 0..17{f.stamp.set(f.stamp.get()+249_000_000);f.capture();}
+    let r=f.answer(original.seq);
+    assert_eq!(r["ok"],true,"{r:?}");
+    assert_eq!(r["observed"]["kouwen_c3_answer_overlay"][0]["frame_seq"],original.seq);
+    assert_eq!(f.ink.get(),1);assert!(f.h.posted.borrow().is_empty());
+    // A must not resume parked physical input, regardless of ring capacity.
+    f.blocked(original.seq);
+    // Fresh latest frame cannot revive a source older than the original 8s.
+    f.stamp.set(f.stamp.get()+4_000_000_000);f.capture();
+    assert_eq!(f.answer(original.seq)["ok"],false);
+    assert_eq!(f.ink.get(),1);assert!(f.h.posted.borrow().is_empty());
+}
 #[test]fn unproved_or_stopped_or_held_or_revoked_park_never_draws(){
     for invalid in ["unknown","stop","held","revoked","display"]{
         let mut f=Fixture::new(true);

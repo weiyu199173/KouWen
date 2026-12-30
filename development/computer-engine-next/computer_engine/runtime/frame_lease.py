@@ -14,7 +14,7 @@ class FrameLease:
     last-post boundary remain authoritative.
     """
     def __init__(self, binding: Binding, *, ring, mailbox, authority, now_ns,
-                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None,c2_witness_factory=None,c3_witness_factory=None,presentation_target=None):
+                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None,c2_witness_factory=None,c3_witness_factory=None,presentation_target=None,presentation_pin=None):
         if type(binding) is not Binding or binding.frame_identity is None:
             raise ValueError("bound frame required")
         if readback is not None and type(readback) is not VerifiedReadback:
@@ -36,6 +36,8 @@ class FrameLease:
         if presentation_target is not None and (not callable(presentation_target) or readback is not None):
             raise ValueError("exact independent display presentation witness required")
         self._presentation_target=presentation_target
+        self._presentation_pin_factory=presentation_pin
+        self._presentation_release=None
         self._c3_factory=c3_witness_factory
         self._c2_factory=c2_witness_factory
         self._c2_command=None
@@ -49,6 +51,7 @@ class FrameLease:
 
     def cancel(self):
         self._cancelled.set()
+        if self._presentation_release is not None:self._presentation_release()
 
     def _allowed(self, *, input=False):
         a = self._authority()
@@ -71,7 +74,8 @@ class FrameLease:
                 return self._reject("authority")
             if not matches_frame(frame, ident):
                 return self._reject("original_mismatch")
-            if not retained(self._ring, frame):
+            pinned=presentation and not initial and not input and self._presentation_release is not None
+            if not pinned and not retained(self._ring, frame):
                 return self._reject("ring_evicted")
             if not matches_frame(newest, latest):
                 return self._reject("latest_mismatch")
@@ -89,12 +93,20 @@ class FrameLease:
             # paths keep their existing freshness limits.
             age=8_000_000_000 if presentation and not input and not initial else self._age
             extra={"max_proposal_age_ns":age} if presentation else {}
-            check = self._mailbox.validate_for_proposal(
+            # Independently pinned A source; physical ring remains unchanged.
+            if pinned:
+                if latest is None or latest.epoch!=ident.epoch or latest.mapping!=ident.mapping:
+                    return self._reject("mapping_changed")
+                if not 0<=now-ident.captured_ns<=age:return self._reject("proposal_expired")
+                if not 0<=now-latest.captured_ns<=self._age:return self._reject("latest_expired")
+                if self._presentation_target(ident,latest) is not True:return self._reject("target_unverified")
+                check=None
+            else:check = self._mailbox.validate_for_proposal(
                 ident, now_ns=now, now_clock_ref=self._clock,
                 max_age_ns=self._age,
                 target_current=(self._presentation_target if presentation and self._presentation_target is not None
                                 else self._target),**extra)
-            if not check.ok:
+            if check is not None and not check.ok:
                 if check.reason == "target_unverified" and ident.content_sha256 != latest.content_sha256:
                     return self._reject("content_changed")
                 return self._reject(check.reason)
@@ -109,7 +121,7 @@ class FrameLease:
                 return self._reject("latest_expired")
             if (self._mailbox.latest is not latest or self._ring.newest() is not newest
                     or not matches_frame(frame, ident) or not matches_frame(newest, latest)
-                    or not retained(self._ring, frame) or self._cancelled.is_set()):
+                    or (not pinned and not retained(self._ring, frame)) or self._cancelled.is_set()):
                 return self._reject("changed_during_witness")
             return True
         except Exception:
@@ -127,6 +139,8 @@ class FrameLease:
         if len(found) != 1 or not self._current(found[0], initial=True):
             return None
         self._original = found[0]
+        if self._presentation_pin_factory is not None:
+            self._presentation_release=self._presentation_pin_factory(self._original)
         return self._original.jpeg
 
     @property
