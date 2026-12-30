@@ -149,6 +149,8 @@ class OwnerGeneration:
             brain_env.update({DIRECT_MARKER:"1",GENERATION_SLOT:str(direct_selection.generation),CLOCK_SLOT:direct_selection.clock_ref,CAP_SLOT:str(direct_selection.max_tokens)})
             if direct_selection.c_trial is not None:brain_env[TRIAL_SLOT]=direct_selection.c_trial
             if is_c3_trial(direct_selection.c_trial):
+                if desktop_env.get("KOUWEN_CORE_METRICS")=="1":
+                    native_env["KOUWEN_CORE_METRICS"]="1"
                 brain_env[C3_ACTION_SLOT]=str(c3_max_actions)
                 brain_env[C3_SECONDS_SLOT]=str(c3_max_seconds)
                 if direct_selection.c3_action_profile is not None:brain_env[C3_PROFILE_SLOT]=direct_selection.c3_action_profile

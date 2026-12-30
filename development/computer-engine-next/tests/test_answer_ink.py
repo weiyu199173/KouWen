@@ -16,3 +16,16 @@ class AnswerInk(unittest.TestCase):
         for bad in ("type test","press return","clear","text36 0 0 x","click 0 0 left"):
             self.assertFalse(plan_lines(['text 1 1 "a"',bad]))
         self.assertFalse(actual_receipt({}, "missing",1,["text"]))
+
+class Metrics(unittest.IsolatedAsyncioTestCase):
+    async def test_closed_vocabulary(self):
+        import asyncio,contextlib,io
+        from computer_engine.runtime.native_owner_process import _core_events
+        stream=asyncio.StreamReader(limit=128)
+        stream.feed_data(b"other\nkw_focus stage=unknown\nkw_ink kind=text extra\n"+b"a"*180+
+                         b"\nkw_ink kind=text\nkw_focus stage=window\nkw_ink kind=clear")
+        stream.feed_eof()
+        output=io.StringIO()
+        with contextlib.redirect_stderr(output):
+            await _core_events(stream)
+        self.assertEqual(output.getvalue(),"kw_ink kind=text\nkw_focus stage=window\n")

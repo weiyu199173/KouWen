@@ -4,7 +4,29 @@ The existing brain is supplied by the parent; this never starts a second brain,
 selects a model, opens a microphone or reads another application's credentials.
 """
 from __future__ import annotations
-import asyncio,hashlib
+import asyncio,hashlib,re,sys
+
+# Never copy child stderr into a log. Accept only complete fixed-vocabulary
+# measurements. Drain unrecognized / oversized records without retaining them.
+_CORE_EVENT=re.compile(
+    rb"kw_focus stage=(?:registry|window|hit|bounded_walk|ancestors|attributes|verified_metadata)"
+    rb"|kw_ink kind=(?:circle|arrow|stroke|line|text|highlight|erase|clear)"
+    rb"|kw_ink mapped pixels=[0-9]{1,7} layers=[0-9]{1,2} ttl_ms=(?:10000|60000)"
+    rb"|kw_ink remove lifetime_ms=[0-9]{1,12} expired=(?:true|false)"
+)
+
+async def _core_events(reader):
+    while True:
+        try:
+            line=await reader.readline()
+        except ValueError:
+            continue
+        if not line:return
+        if line.endswith(b"\n") and _CORE_EVENT.fullmatch(line[:-1]):
+            try:print(line[:-1].decode("ascii"),file=sys.stderr,flush=True)
+            except (ValueError,OSError):pass
+
+
 from pathlib import Path
 from .native_control import NativePipeOwner,MAX_CONTROL
 
@@ -40,12 +62,16 @@ class NativeOwnerProcess:
         token=env.get('FREEFALL_OWNER_TOKEN','')
         if not isinstance(token,str) or len(token)<32 or env.get('FREEFALL_OWNER_BRAIN')!=selection.get('brain_url'):
             raise ValueError('same existing native owner brain required')
+        metrics=env.get("KOUWEN_CORE_METRICS")=="1"
         try:
             proc=await asyncio.create_subprocess_exec(str(p),'--owner-pipe',
                 stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,env=env,cwd=str(p.parent),limit=MAX_CONTROL+1)
+                stderr=asyncio.subprocess.PIPE if metrics else asyncio.subprocess.DEVNULL,env=env,cwd=str(p.parent),limit=MAX_CONTROL+1)
         except RuntimeError:raise NativeOwnerLaunchError("nativeSpawnRuntime") from None
-        try:self=cls(proc,on_event=on_event)
+        relay=asyncio.create_task(_core_events(proc.stderr)) if metrics else None
+        try:
+            self=cls(proc,on_event=on_event)
+            self._relay=relay
         except BaseException as exc:
             # Even a failed Python wrapper owns its actual child. No Open
             # or positive Gate exists; retire the inherited pipe and reap.
