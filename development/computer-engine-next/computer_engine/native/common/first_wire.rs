@@ -189,6 +189,8 @@ pub enum FirstRequest{
         #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]direct_accept:Option<DirectAccept>,
         #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_set_hash:Option<String>,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_alias:Option<String>,},
     Cancel{v:u8,request_id:String,nonce:String,header_hash:String,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_set_hash:Option<String>,},
+    // C3 logical goal pause is not an app Stop, cancellation or authority.
+    Pause{v:u8,request_id:String,nonce:String,header_hash:String,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_set_hash:Option<String>,},
 }
 impl FirstRequest{
     pub fn valid(&self)->bool{
@@ -225,6 +227,7 @@ impl FirstRequest{
                             &&target_alias.as_deref().is_some_and(|a|a!="new"))})
                         &&if a.route=="A"{target_alias.is_none()}else{target_alias.as_deref().is_some_and(alias)}),_=>false},
             Self::Cancel{v,request_id,nonce,header_hash,target_set_hash}=>common_version(*v,request_id,nonce,header_hash,target_set_hash),
+            Self::Pause{v,request_id,nonce,header_hash,target_set_hash}=>*v==2&&common_version(*v,request_id,nonce,header_hash,target_set_hash),
         };
         ok&&wire_size(self)
     }
@@ -770,6 +773,21 @@ mod c3_python_wire_parity{
                 }
             }
         }
+    }
+    #[test]fn c3_exact_python_pause_v2_only_never_aliased_to_cancel_or_stop(){
+        let p:Value=serde_json::from_str(include_str!("first_wire_c3_pause_case.json")).unwrap();
+        let m:FirstRequest=serde_json::from_value(p.clone()).unwrap();
+        assert!(matches!(&m,FirstRequest::Pause{..}));assert!(m.valid());
+        assert_eq!(serde_json::to_value(m).unwrap(),p);
+        let mut bad=p.clone();bad["v"]=json!(1);bad.as_object_mut().unwrap().remove("target_set_hash");
+        assert!(!request(&bad));
+        for key in ["request_id","nonce","header_hash","target_set_hash"]{
+            let mut bad=p.clone();bad.as_object_mut().unwrap().remove(key);assert!(!request(&bad));
+            let mut bad=p.clone();bad[key]=Value::Null;assert!(!request(&bad));
+            let mut bad=p.clone();bad[key]=json!("bad");assert!(!request(&bad));
+        }
+        let mut bad=p.clone();bad["scope"]=json!("task");assert!(!request(&bad));
+        let mut bad=p;bad["command"]=json!("pause");assert!(!request(&bad));
     }
     #[test]fn c3_active_and_retained_new_grants_only_exact_v2_selected_scope(){
         let c=cases();let a=&c["replace_reserve"];let b=&c["resume_new_reserve"];

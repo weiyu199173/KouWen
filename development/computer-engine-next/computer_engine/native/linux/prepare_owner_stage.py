@@ -90,6 +90,6 @@ def prepare(dest):
  prepare_c3_pointer_failure(stage)
  from computer_engine.native.linux.patch_c3_x11_mark import prepare_c3_x11_mark
  prepare_c3_x11_mark(stage)
- once(core/"src/session.rs",'            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}','            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}\n            capabilities.push("kouwen.c3.first-wire.v2".into());')
+ once(core/"src/session.rs",'            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}','            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}\n            capabilities.push("kouwen.c3.first-wire.v2".into());\n            capabilities.push("kouwen.c3.pause.v2".into());')
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

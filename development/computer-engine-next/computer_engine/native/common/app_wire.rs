@@ -138,7 +138,11 @@ mod c3_python_pipe_parity{
         serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_cases.json")).unwrap()
     }
     fn inputs()->Vec<Vec<u8>>{
-        cases().into_values().filter(|v|matches!(v["op"].as_str(),Some("reserve"|"accept"|"request"|"cancel"))).map(|v|{
+        let mut values:Vec<Value>=cases().into_values().filter(|v|matches!(v["op"].as_str(),Some("reserve"|"accept"|"request"|"cancel"))).collect();
+        // Exact Python private v2 pause is an ordinary typed input; the
+        // local pipe must stay open, never interpret it as global Stop.
+        values.push(serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_pause_case.json")).unwrap());
+        values.into_iter().map(|v|{
             let mut line=serde_json::to_vec(&json!({"kind":"input","event":{"type":"first_decision","request":v}})).unwrap();
             line.push(b'\n');line
         }).collect()

@@ -66,6 +66,7 @@ impl Fixture{
    let t=thread::spawn(move||{let m=recv(&mut b);let caps=m["data"]["capabilities"].as_array().unwrap();
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.pointer.v1"),c3&&support);
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.first-wire.v2"),c3&&support);
+      assert_eq!(caps.iter().any(|v|v=="kouwen.c3.pause.v2"),c3&&support);
       let nonce=m["data"]["owner_nonce"].as_str().unwrap();
       send(&mut b,"session.created",json!({"session":"c3-fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce)}));b});
    f.c.start(T).unwrap();f.b=t.join().unwrap();
@@ -131,4 +132,34 @@ impl Fixture{
  let count=f.h.posted.borrow().len();let r=f.run("click 100 100 left");
  assert_eq!(r["ok"],false);assert!(f.h.posted.borrow().len()>count);assert!(r.get("observed").is_none()||r["observed"].is_null());
  f.c.stop_owner().unwrap();f.denied("move 100 100");
+}
+
+#[test]fn exact_v2_pause_on_actual_live_native_pipe_is_not_global_stop(){
+ use freefall_client_core::{app_wire::{read_control,spawn_reader,Control,UiInput},protocol::FirstRequest};
+ use std::io::{Cursor,BufReader,Write};
+ use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+ use std::os::unix::net::UnixStream;
+ let p:Value=serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_pause_case.json")).unwrap();
+ let encode=|v:&Value|{
+    let mut raw=serde_json::to_vec(&json!({"kind":"input","event":{"type":"first_decision","request":v}})).unwrap();raw.push(b'\n');raw
+ };
+ let m:FirstRequest=serde_json::from_value(p.clone()).unwrap();assert!(matches!(&m,FirstRequest::Pause{..})&&m.valid());
+ assert_eq!(serde_json::to_value(m).unwrap(),p);
+ let mut wrong=p.clone();wrong["v"]=json!(1);wrong.as_object_mut().unwrap().remove("target_set_hash");
+ assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+ for key in ["request_id","nonce","header_hash","target_set_hash"]{
+    let mut wrong=p.clone();wrong.as_object_mut().unwrap().remove(key);
+    assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+    let mut wrong=p.clone();wrong[key]=Value::Null;assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+    let mut wrong=p.clone();wrong[key]=json!("bad");assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+ }
+ let mut wrong=p.clone();wrong["scope"]=json!("task");assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+ let (reader,mut writer)=UnixStream::pair().unwrap();let stop=Arc::new(AtomicBool::new(false));
+ let rx=spawn_reader(BufReader::new(reader),stop.clone()).unwrap();
+ writer.write_all(&encode(&p)).unwrap();
+ let Control::Input{event:UiInput::FirstDecision{request}}=rx.recv_timeout(T).unwrap()else{panic!("wrong native pause event")};
+ assert!(matches!(&request,FirstRequest::Pause{..}));assert_eq!(serde_json::to_value(request).unwrap(),p);
+ assert!(!stop.load(Ordering::Acquire)); // writer open, pause must not retire microphone owner
+ writer.write_all(b"{\"kind\":\"stop\"}\n").unwrap();
+ assert!(rx.recv_timeout(T).is_err());assert!(stop.load(Ordering::Acquire));
 }
