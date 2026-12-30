@@ -358,6 +358,15 @@ class CompanionHost(Host):
         with self.lock:
             self._native_text_life+=1;self._native_text_prompt=None
 
+    @staticmethod
+    def _text_lane_available(c,app):
+        # A release failure forbids acquiring or using a physical owner.
+        # Only the existing detached C3 dialogue may accept keyboard text.
+        # Ingress independently rechecks the persisted scope and receiver.
+        return (not c._closed and not c._durable_unknown and
+                (c._owner_release_unknown is None or
+                 app is not None and app.ingress._physical_detached))
+
     def _begin_native_text(self,owner):
         with self.lock:
             c=self._interaction_consent;app=self._native_first_application
@@ -370,8 +379,8 @@ class CompanionHost(Host):
         with self.lock,c._lock:
             if (self._closing or self._interaction_consent is not c or self.assistant is not profile
                     or self.dsh_project!=project or self._native_first_application is not app
-                    or self._native_text_life!=life or c._serial!=serial or c._closed or c._durable_unknown
-                    or c._owner_release_unknown is not None or c._busy is not None
+                    or self._native_text_life!=life or c._serial!=serial or not self._text_lane_available(c,app)
+                    or c._busy is not None
                     or self._native_text_prompt is not None or self._native_enable_worker is not None
                     or self._native_text_epoch>=2**63-2):return None
             self._native_text_epoch+=1
@@ -399,7 +408,7 @@ class CompanionHost(Host):
                     or self._native_text_life!=ticket.life or self._native_first_application is not ticket.application
                     or self._native_enable_worker is not None):return False
             with c._lock:
-                if c._serial!=ticket.serial or c._closed or c._durable_unknown or c._owner_release_unknown is not None:return False
+                if c._serial!=ticket.serial or not self._text_lane_available(c,ticket.application):return False
             token=self._native_enable_worker=object()
         def work():
             accepted=False;new_owner=None
@@ -419,6 +428,8 @@ class CompanionHost(Host):
                             or self._native_first_application is None
                             or ticket.application is not None and self._native_first_application is not ticket.application):return
                     if c._scope()!=ticket.scope:return
+                    app=self._native_first_application
+                    if app.ingress._physical_detached and not app.offline_scope_available(ticket.scope):return
                     accepted=self.native_first_text(owner,text,ticket.source_epoch) is True
             finally:
                 # A cancelled/unadmitted first text must not leave a new
@@ -576,7 +587,7 @@ class CompanionHost(Host):
                 # Capture promotion/start gap; a failed initial activation
                 # cannot leave an independently admitted task behind.
                 if c._busy is not None and c._owner_authority is c._active:return False
-                if c._owner_release_unknown is not None:return False
+                if not self._text_lane_available(c,a):return False
             return a.ingress.admit_text(text,source_epoch=source_epoch)
 
     def native_first_stop(self,owner,task_id,revision):
@@ -845,7 +856,7 @@ class CompanionHost(Host):
             # current target; no task ID or grant minted by this projection.
             c=self._interaction_consent
             with c._lock:
-                text_ok=not c._closed and not c._durable_unknown and c._owner_release_unknown is None
+                text_ok=self._text_lane_available(c,first)
             rows=() if projection is None else projection["records"]
             stop_ok=any((r.get("route")=="C" and r.get("status") in ("computer_scheduled","computer_running","computer_deferred")
                          or r.get("route")=="D" and r.get("status") in ("dsh_submitted","dsh_queued","dsh_running","dsh_result_unknown"))

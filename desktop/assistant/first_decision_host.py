@@ -372,7 +372,7 @@ class HostFirstIngress:
             try:
                 if type(source_epoch) is not int or source_epoch<0 or not text.strip():return False
                 text_hash(text)
-                return self._enqueue_locked(text,"text",0,source_epoch,self._seq+1,None)
+                return self._enqueue_locked(text,"text",0,source_epoch,self._seq+1,None,offline=self._physical_detached)
             except Exception:return False
 
     def _c3_external(self,scope):

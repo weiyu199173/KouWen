@@ -299,3 +299,25 @@ class NoFrameHost(unittest.TestCase):
             self.assertEqual(self.calls,[final])
             self.assertTrue(self.consent.mute(self.owner))
             self.assertTrue(src.join(2))
+
+    def test_keyboard_while_release_unknown_reaches_only_authorized_text_provider(self):
+        from desktop.voice.test_continuous import Driver
+        driver=Driver(self,ordered=True)
+        src=self.open_voice(driver)
+        self.processes[0].exit_code=1
+        self.launcher.loop.call_soon_threadsafe(self.writer.reader.feed_eof)
+        self.eventually(lambda:self.app.ingress._physical_detached and self.consent._owner_release_unknown)
+        final="synthetic offline keyboard"
+        self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal="pending objective"))
+        self.native_send(final)
+        plan=self.eventually(lambda:self.app.ingress._intent_wait)
+        self.assertEqual(plan.original.input.source,"text")
+        self.assertTrue(plan.original.input.offline_intent)
+        self.assertEqual(self.calls,[final])
+        self.assertEqual(len(self.processes),1)
+        self.assertIsNone(self.app.native_c_prior())
+        self.assertEqual(len(self.writer.model_requests),self.initial)
+        self.assertTrue(self.consent.revoke(self.owner))
+        self.assertTrue(src.join(2))
+        self.assertFalse(self.consent.enable(self.owner))
+        self.assertEqual(len(self.processes),1)
