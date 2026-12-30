@@ -96,5 +96,15 @@ def new_c_issue(runtime,permit):
                 is_c3_trial(runtime.selection.c_trial) and task.status=="queued"
                 and seed._c3_goal is not None and seed._c3_goal.state=="paused")):
             return "c2QuietTaskUnavailable"
+        slot=getattr(runtime,"_c3_new_goal",None)
+        recovery=getattr(slot,"physical_release",None)
+        if (is_c3_trial(runtime.selection.c_trial) and recovery is not None
+                and slot.prior==ref and slot.transition=="replace"
+                and permit.grant.get("c3_reobserve_new")==slot.token):
+            # Only the distinct retained replacement, never resuming the
+            # unknown old task or changing its action ledger/effect result.
+            identity=permit.binding.frame_identity
+            frame=permit.lease.original_for_owner()
+            return None if recovery.current(slot,frame,identity) else "c3RecoveryObservationUnconfirmed"
         return ledger_issue(seed)
     except Exception:return "c2QuietException"

@@ -122,7 +122,28 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                                 and _released_settled(slot) and emit("interrupted") is True)
                     seed._c3_interrupted_emit=interrupted
                 emit("handoff");return
-            if ended.cancelled():emit("stopped");return
+            if ended.cancelled():
+                from .chained_trial import is_c3_trial
+                if is_c3_trial(rt.selection.c_trial):
+                    # A cancelled job is not a native mechanical release.
+                    # No post remains only when original owner retired and
+                    # positive held/ACK evidence independently permits it.
+                    from .c2_quiescence import ledger_issue
+                    from .action_ledger import CMD_ID
+                    # Stop's current/stopping row may still be unwinding at
+                    # the done callback. It owns no physical dispatch once
+                    # the exact old job is done, seed vetoed, permit retired
+                    # and original pending native command futures are gone.
+                    # Admission of a later goal still checks full idle state.
+                    exact_retired=(ended.done() and o.job is ended and o.current in (None,ref.native_task_id)
+                        and o.planning is None and seed._cancelled.is_set() and rt.executing is None
+                        and o._kouwen_c_native.get(key)==ref
+                        and not any(type(k) is str and CMD_ID.fullmatch(k) for k in o.pending))
+                    issue=ledger_issue(seed) if exact_retired else "c2QuietOwnerBusy"
+                    if issue is not None:
+                        if metrics is not None:metrics.count("native",issue)
+                        emit("unknown");return
+                emit("stopped");return
             if ended.exception() is not None or ref!=o._kouwen_c_native.get(key):
                 if getattr(seed,"_c2",False) and metrics is not None:metrics.count("native","c2QuietTerminalMismatch")
                 emit("unknown");return

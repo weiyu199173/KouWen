@@ -22,13 +22,13 @@ _FINAL_FIELDS=("profile_ref","project_ref","owner_generation","source","source_e
 
 class PendingNewGoal:
     __slots__=("runtime","old_permit","prior","job","seed","header","token","deadline","transition",
-               "goal","cancel_witness","state","handoff","worker","frame_floor","parked_for_new","prior_park_worker")
+               "goal","cancel_witness","state","handoff","worker","frame_floor","parked_for_new","prior_park_worker","physical_release")
     def __init__(self,rt,old,header,a,goal):
         self.runtime=rt;self.old_permit,self.prior,self.job,self.seed=old
         self.header=deepcopy(header);self.token=a["retained_final"];self.deadline=a["retained_goal_deadline_ns"]
         self.transition=a["transition"];self.goal=goal
         self.cancel_witness=None;self.state="retained";self.handoff=None;self.worker=None
-        self.frame_floor=None;self.parked_for_new=False;self.prior_park_worker=None
+        self.frame_floor=None;self.parked_for_new=False;self.prior_park_worker=None;self.physical_release=None
     def live(self):
         rt=self.runtime;o=rt.owner
         return (rt._c3_new_goal is self and self.state not in ("cancelled","expired","spent")
@@ -78,6 +78,8 @@ class PendingNewGoal:
         i=self.frame_floor
         if (identity is None or identity.epoch!=i.epoch or identity.mapping!=i.mapping
                 or identity.frame_seq<i.frame_seq or identity.captured_ns<i.captured_ns):return False
+        if self.physical_release is not None:
+            return self.physical_release.current(self,frame,identity)
         if self.handoff is not None:
             lane=native_channel(self.runtime.owner)
             return lane is not None and lane.release_current(self.handoff,frame,identity)
@@ -90,6 +92,8 @@ class PendingNewGoal:
     def consume(self):
         if self.runtime._c3_new_goal is not self or self.state!="ready":return False
         self.state="spent";self.runtime._c3_new_goal=None
+        if self.physical_release is not None and getattr(self.runtime,"_c3_physical_recovery",None) is self.physical_release:
+            self.runtime._c3_physical_recovery=None
         return True
 
 def retain_new_goal(rt,permit,result,claim):
@@ -239,14 +243,15 @@ async def supersede_unknown_goal(slot):
         rt=slot.runtime;o=rt.owner;s=slot.seed;goal=s._c3_goal;ref=slot.prior
         task=o.tasks.get(ref.native_task_id)
         if (slot.transition!="replace" or not slot.live()
-                or getattr(s,"_c3_terminal_status",None)!="unknown"
+                or getattr(s,"_c3_terminal_status",None) not in (
+                    ("unknown","goal_paused") if slot.physical_release is not None else ("unknown",))
                 or goal.selection is not rt.selection or s.binding.authority_epoch!=slot.header["authority_epoch"]
                 or slot.old_permit.phase!="retired" or rt.executing is not None
                 or not slot.job.done() or (not slot.job.cancelled() and slot.job.exception() is not None)
                 or o.job is not slot.job or getattr(o,"_kouwen_active_c_seed",None) is not None
                 or getattr(o,"_kouwen_active_c_job",None) is not None or handoffs(o)
                 or task is None or task.status not in ("done","queued")
-                or idle_issue(o) is not None or not s.action_ledger.ready or ledger_issue(s) is not None):
+                or idle_issue(o) is not None or not prior_release_current(slot)):
             if rt.metrics is not None:rt.metrics.count("native","c3ReplaceUnknownBlocked")
             return None
         emit=getattr(s,"_kouwen_c_state_emit",None)
@@ -263,6 +268,19 @@ async def supersede_unknown_goal(slot):
         return time.monotonic_ns()
     except asyncio.CancelledError:raise
     except Exception:return None
+
+
+def prior_release_current(slot,frame=None,identity=None):
+    if slot.physical_release is not None:
+        return slot.physical_release.current(slot,frame,identity)
+    return slot.seed.action_ledger.ready and ledger_issue(slot.seed) is None
+
+async def ensure_prior_release(slot):
+    if prior_release_current(slot):return True
+    if slot.transition!="replace" or getattr(slot.seed,"_c3_terminal_status",None) not in (
+            "unknown","goal_paused","stopped","interrupted"):return False
+    from .c3_physical_release import recover_for
+    return await recover_for(slot)
 
 
 async def observe_new_goal(o,header,receipt,emit):
@@ -292,9 +310,13 @@ async def observe_new_goal(o,header,receipt,emit):
                     park_worker=asyncio.create_task(park)
                     await asyncio.shield(park_worker)
                 await asyncio.sleep(0)
-                if not slot.live() or idle_issue(o) is not None or slot.old_permit.phase!="retired" or ledger_issue(old) is not None:return
+                if (not slot.live() or idle_issue(o) is not None or slot.old_permit.phase!="retired"
+                        or not await ensure_prior_release(slot)):return
                 terminal=getattr(old,"_c3_terminal_status",None)
-                if terminal=="goal_paused":
+                if terminal=="goal_paused" and slot.physical_release is not None:
+                    closed_ns=await supersede_unknown_goal(slot)
+                    if closed_ns is None:return
+                elif terminal=="goal_paused":
                     task=o.tasks.get(ref.native_task_id)
                     if goal.state!="paused" or task is None or task.status!="queued" or not old.action_ledger.ready:return
                     if slot.transition=="suspend":
@@ -318,8 +340,11 @@ async def observe_new_goal(o,header,receipt,emit):
                         if asyncio.current_task().cancelling() or not slot.job.done():raise
                 await asyncio.sleep(0) # original terminal/retire callbacks
                 if not slot.live() or idle_issue(o) is not None or slot.old_permit.phase!="retired":return
-                if ledger_issue(old) is not None:return
-                if getattr(old,"_c3_terminal_status",None)=="goal_paused":
+                if not await ensure_prior_release(slot):return
+                if getattr(old,"_c3_terminal_status",None)=="goal_paused" and slot.physical_release is not None:
+                    closed_ns=await supersede_unknown_goal(slot)
+                    if closed_ns is None:return
+                elif getattr(old,"_c3_terminal_status",None)=="goal_paused":
                     if slot.transition!="replace":return # never close a parked old goal for queue
                     closed_ns=await supersede_parked_goal(slot)
                     if closed_ns is None:return
@@ -342,7 +367,7 @@ async def observe_new_goal(o,header,receipt,emit):
                 if (i is not None and i.epoch==base.epoch and i.mapping==base.mapping
                         and i.captured_ns>=base.captured_ns and i.frame_seq>=base.frame_seq
                         and (closed_ns is None or i.captured_ns>=closed_ns and i.frame_seq>base.frame_seq
-                             and old.action_ledger.ready and idle_issue(o) is None and ledger_issue(old) is None)
+                             and idle_issue(o) is None and prior_release_current(slot,frame,i))
                         and 0<=f.now_ns()-i.captured_ns<=3_000_000_000
                         and (slot.handoff is None or native_channel(o).release_current(slot.handoff,frame,i))):
                     slot.frame_floor=i;slot.state="ready"
