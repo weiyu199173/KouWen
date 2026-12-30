@@ -77,4 +77,32 @@ mod isolated_input {
             assert!(!input.release_unknown && input.held.is_empty());
         }
     }
+    #[test]
+    #[ignore="isolated Xvfb GTK calibration only, no model"]
+    fn measured_target_jpeg() {
+        use freefall_client_core::lines::Button::Left;
+        use std::{io::Write,process::{Command,Stdio}};
+        let mut input=isolated();
+        let mut capture=X11Capture::new(X11::connect().unwrap(),None).unwrap()
+            .with_owner_profile(Some(crate::owner_pixels::OwnerFrameProfile::Light));
+        let region=capture.display_bounds(1).unwrap();
+        assert_eq!(region,[0.,0.,1440.,900.]);
+        let plan=CapturePlan{region,keep:None,windows:None,hide:vec![],target_pid:None,hide_password_managers:true};
+        let frame=capture.grab(1,&plan).unwrap();
+        let mut child=Command::new("python3").args(["-B","-c",include_str!("target_centroid.py")])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(&frame.jpeg).unwrap();
+        let reply=child.wait_with_output().unwrap();
+        assert!(reply.status.success());
+        let coords:Vec<i64>=std::str::from_utf8(&reply.stdout).unwrap().split_whitespace()
+            .map(|s|s.parse().unwrap()).collect();
+        let map=Mapping{region,frame:[frame.width,frame.height]};
+        let (x,y)=map.to_global(coords[2],coords[3]).unwrap();
+        assert!((x-1132.).abs()<4. && (y-618.).abs()<4.);
+        input.post(&[PlannedEvent::MouseMove{x,y},PlannedEvent::MouseDown{button:Left},
+                    PlannedEvent::MouseUp{button:Left}],Mode::Drive,None).unwrap();
+        let q=input.x.conn.query_pointer(input.x.root).unwrap().reply().unwrap();
+        eprintln!("jpeg={:?} grid+parsed={coords:?} actual={:?}",map.frame,(q.root_x,q.root_y));
+        assert!((q.root_x-1132).abs()<=2 && (q.root_y-618).abs()<=2);
+    }
 }

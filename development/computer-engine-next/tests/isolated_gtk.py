@@ -2,10 +2,27 @@
 import os
 import gi
 gi.require_version("Gtk","3.0")
-from gi.repository import Gtk, Gdk
+from gi.repository import Gtk, Gdk, GLib
+GLib.timeout_add(250,lambda: print("ready",flush=True))
 assert os.environ["DISPLAY"] == ":184" and os.environ["KOUWEN_ANNOTATION_ISOLATED_XVFB"]=="yes"
 import sys
 from gi.repository import Atk
+if "--target" in sys.argv:
+    target=Gtk.Window()
+    target.set_decorated(False)
+    target.move(1117,603)
+    target.set_default_size(31,31)
+    css=Gtk.CssProvider()
+    css.load_from_data(b"window {background-image:none; background-color:#ff00ff;}")
+    target.get_style_context().add_provider(css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    target.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    def measure(window,event):
+        error=max(abs(event.x-15),abs(event.y-15))
+        print("target within two pixels",error<=2,flush=True)
+    target.connect("button-press-event",measure)
+    target.show_all()
+    Gtk.main()
+    sys.exit()
 if "--editor" in sys.argv:
     document=Gtk.Window()
     document.set_decorated(False)

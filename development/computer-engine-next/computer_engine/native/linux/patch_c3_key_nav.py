@@ -357,3 +357,4 @@ def prepare_c3_key_nav(stage:Path):
     (c/"core/tests/kouwen_c3_key_nav.rs").write_bytes((p/"test_c3_key_nav.rs").read_bytes())
     with (c/"linux/src/x11.rs").open("a") as out:
         out.write((p/"test_isolated_input.rs").read_text())
+    (c/"linux/src/target_centroid.py").write_bytes((p/"target_centroid.py").read_bytes())
