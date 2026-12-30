@@ -251,9 +251,9 @@ def guide_scope_text(scope):
     lines.append("显示器："+str(scope.target_label))
     if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and scope.input=="selected-display":
         lines.extend(("开麦至关麦为同一语音控制会话；明确指令可发起、继续或改口同一目标。键盘独立，不需逐动作授权。",
-                      "当前原生范围：指针移动、单双击、有限拖动与滚轮、真实非安全焦点短文本、导航回车及已核实文档换行、临时透明圈选（仅展示不输入）。每步等待实际输入释放与新画面；目标未完成则重新观察规划。输入本身未知时不盲目重发。",
+                      "当前原生范围：指针移动、单双击、有限拖动与滚轮、真实非安全焦点短文本及经核实回车、临时透明圈选。有限键盘导航：Esc、Tab/Shift+Tab、方向键、Home/End、PageUp/PageDown、Super、Alt+Tab、Ctrl+L；每步等待实际输入释放与新画面。目标未完成继续观察规划，未知动作不盲目重发。",
                       f"运行资源：{scope.c3_max_actions} 动作 / {scope.c3_max_seconds//60} 分钟；资源用尽暂停保留目标，绝不是任务完成。",
-                      "系统许可、Stop、撤权始终有效。旧C2范围不继承；本原生候选不启用DSH，不允许后台输入、密码或任意命令。"))
+                      "系统许可、Stop、撤权始终有效。旧C2及旧C3范围不继承；本原生候选不启用DSH，不允许后台输入、密码、未列出的快捷键或任意命令。"))
     elif scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and scope.input=="selected-display":
         lines.extend(("C2 可逆网页连续操作是新授权，旧C1不继承。键盘或完整语音终稿可发起新任务，每项最多四个原生动作：普通左键、单刻度滚轮、最多128字符/512 UTF-8字节的短文本和回车。",
                       "真实同屏非安全输入焦点、每步实际效果须核实。不能输入密码或系统命令、任意快捷键、后台输入、旧任务改口或 DSH；位置/焦点变化或未知结果不重试。停止、静音与撤权有效。完整能力仍需另行验收。"))

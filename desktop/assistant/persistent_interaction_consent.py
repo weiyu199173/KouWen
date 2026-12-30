@@ -372,9 +372,9 @@ def native_interaction_review_text(scope):
                 "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
                 "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
                 "\n首脑仅使用主动文字、完整有效语段、必要任务上下文及选定显示器最新压缩画面。"
-                "当前原生输入范围：指针移动、单双击、有限拖动与滚轮、非安全真实焦点内短文本及经核实导航回车。"
+                "当前原生输入范围：指针移动、单双击、有限拖动与滚轮、非安全真实焦点内短文本及经核实导航回车。新增有限界面导航键：Esc、Tab/Shift+Tab、方向键、Home/End、PageUp/PageDown、Super、Alt+Tab、Ctrl+L。"
                 f"本次运行资源预算 {scope.c3_max_actions} 个动作、{scope.c3_max_seconds//60} 分钟；预算不足暂停并保留同一目标，不视为任务完成。"
-                "不允许后台输入、密码字段、任意快捷键、系统命令或越权对外操作；本独立原生候选不启用 DSH。"
+                "不允许后台输入、密码字段、未列出的快捷键、系统命令或越权对外操作；本独立原生候选不启用 DSH。"
                 "每步真实核验与目标完成分离；未知动作不重放。关麦结束语音控制，停止（Stop）、撤权与系统许可有效。"
                 "\n屏幕范围："+ranges[scope.screen]+"\n输入范围："+ranges[scope.input]+selected_target+
                 "\n已有旧范围不自动继承此目标范围；不会发送本机焦点字段内容或窗口身份，服务可能计费。")
