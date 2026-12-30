@@ -24,7 +24,7 @@ class GoalPeer(base.AOnlyWriter):
         self.plans={};self.defer_once=set();self.reobservations={};self.claimed={}
         self.accepted=[];self.held_text=set();self.observed_inputs={};self.app=None
         self.replies=[];self.next_native_id=11;self.cancelled=[];self.pauses=[]
-        self.hold_claim_text=set();self.delayed_claims={}
+        self.hold_claim_text=set();self.delayed_claims={};self.overlay_answers={}
 
     def write(self,raw):
         Writer.write(self,raw)
@@ -47,7 +47,9 @@ class GoalPeer(base.AOnlyWriter):
             transition=plan[3] if len(plan)==4 and "c3_reobserve_new" not in h["direct_grant"] else None
             self._reply(wire.owner_reply(h,r,"submitted",local_only=True))
             attrs=dict(status="completed",model_terminal=True,route=route)
-            if route=="A":attrs.update(answer="合成答复："+text,disposition=rel or "ready")
+            if route=="A":
+                attrs.update(answer=self.overlay_answers.get(text,"合成答复："+text),disposition=rel or "ready")
+                if text in self.overlay_answers:attrs["overlay_count"]=1
             else:
                 attrs.update(relation=rel,goal=goal,target_alias="new" if rel=="new" else "t1",proposal_hash="c"*64)
                 if transition is not None:attrs["transition"]=transition
@@ -58,7 +60,8 @@ class GoalPeer(base.AOnlyWriter):
         elif op=="accept":
             rec=self.receipts[rid];self.accepted.append(d)
             if rec["route"]=="A":
-                self._reply(wire.owner_reply(h,r,"claimed",route="A",local_only=True,dsh_session_ref=None,receipt_hash=d["receipt_hash"]))
+                self._reply(wire.owner_reply(h,r,"claimed",route="A",local_only=True,dsh_session_ref=None,receipt_hash=d["receipt_hash"],
+                    **({"overlay_presented":True} if "overlay_count" in rec else {})))
                 return
             if self.technical_c:
                 self._reply(wire.owner_reply(h,r,"retired",local_only=True));return

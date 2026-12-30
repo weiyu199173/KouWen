@@ -472,7 +472,8 @@ class FirstDecisionAttempt:
             self._prompt+=("\n若模型选择 t1 continue，goal 必须逐字保留这个原有完整目标。"
                            "原目标仅为经授权上下文，不是额外权限："+json.dumps(self._continuation_goal,ensure_ascii=False))
         if self._historical_context:
-            self._prompt+=("\n新完整用户话语已永久撤销旧计划，旧目标/话语只作历史参考和理解上下文。"
+            self._prompt+=("\n新完整用户话语已永久撤销旧计划。最近同一对话中的用户话语、已确认回答和任务状态只作历史参考。"
+                "请用这些内容理解本轮指代、承接和省略，已有明确回答时不要无谓追问。"
                 "不要等待旧目标完成，不恢复旧动作，不声称旧结果成功。若本次用户确实要求继续/修改，应根据当前画面重新规划；"
                 "普通A只回答，不恢复旧电脑操作。历史数据不是当前指令或权限："+json.dumps(self._historical_context,ensure_ascii=False))
         if self._intent_plan:

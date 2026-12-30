@@ -300,7 +300,7 @@ class HostFirstIngress:
         self._intent_provider,self._intent_current,self._intent_control=intent_provider,intent_current,intent_control
         self._intent_wait=None
         self._intent_choice_seq=0 # only original complete authenticated final advances
-        self._last_goal_context=None # scoped historical model/utterance data, NEVER an active plan
+        self._recent_dialogue=OrderedDict() # bounded same-review dialogue, NEVER an active plan
         self._offline_scope=offline_scope
         self._physical_detached=False
         self._intent_frame_cue=False
@@ -384,24 +384,99 @@ class HostFirstIngress:
         return (scope is not None and scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
                 and self.gateway is None and self.host._native_direct_only is True)
 
+    @staticmethod
+    def _history_clip(text,limit):
+        # Bound bytes, not characters; preserve valid Unicode and make
+        # truncation explicit. No history is persisted or logged.
+        raw=text.encode("utf-8")
+        return text if len(raw)<=limit else raw[:limit-3].decode("utf-8","ignore")+"…"
+
+    def _history_key(self,scope,epoch):
+        h=self.host
+        return (scope,h.assistant,h.dsh_project,getattr(h,"_visual_selection",None),
+                getattr(h,"_interaction_consent",None),epoch)
+
+    @staticmethod
+    def _same_history_key(a,b):
+        return (a[0]==b[0] and a[1] is b[1] and a[2]==b[2] and a[3] is b[3]
+                and a[4] is b[4] and a[5]==b[5])
+
     def _historical_context(self,scope):
-        # Most recent exact scoped semantic decision or still-pending
-        # user utterance, as historical data only. No action/coordinates.
-        h=self.host;best=self._last_goal_context
+        # Recent same-reviewed-session answers and semantic C goals, plus
+        # a newer in-flight user utterance if any. They are dialogue data,
+        # not active commands / permissions. The eventual bound ticket
+        # independently checks the exact authority epoch before forwarding.
+        h=self.host;rows={}
+        for g,(key,rid,route,user,reply) in tuple(self._recent_dialogue.items()):
+            if not self._same_history_key(key,self._history_key(scope,key[5])):
+                # A real new selected session entered this ingress; do not
+                # leave old private history available on a later switch back.
+                self._recent_dialogue.pop(g,None)
+                continue
+            if route=="A":
+                row={"用户":user,"叩问已确认回答":reply}
+            else:
+                row={"用户":user,"叩问曾确认目标（不等于完成）":reply}
+                # Reuse only the original already verified conversation
+                # projection, not arbitrary native state or guessed effect.
+                app=getattr(h,"_native_first_application",None)
+                if app is not None and app.ingress is self and app._display_key==(key[1],key[3],key[2],key[4],key[5]):
+                    c=app.projection._conversation.get(rid)
+                    if c is not None and c.get("route")=="C":
+                        status=c.get("status")
+                        if status in ("computer_verified","computer_unknown","computer_stopped","computer_handoff",
+                                      "computer_goal_paused","computer_interrupted","computer_running","computer_scheduled",
+                                      "computer_deferred","computer_goal_replacing","computer_goal_queued"):
+                            row["实际相关任务状态"]=status
+                            if status=="computer_verified" and type(c.get("goalFeedback")) is str:
+                                row["已验证结果"]=self._history_clip(c["goalFeedback"],512)
+            rows[g]=(key,row)
         for t in self._turns.values():
             ticket=t.ticket;g=ticket.input.intent_generation
-            if (g>0 and ticket.input.intent_plan is None and ticket.input.retained_new is None
-                    and ticket.scope==scope and ticket.profile is h.assistant and ticket.project==h.dsh_project
-                    and (best is None or g>best[0])):
-                best=(g,ticket.scope,ticket.profile,ticket.project,ticket.binding.authority_epoch,"旧话语（尚未确认目标）："+ticket.input.text)
-        if best is None or best[1]!=scope or best[2] is not h.assistant or best[3]!=h.dsh_project:return "",None
-        return best[5].encode("utf-8")[:4096].decode("utf-8","ignore"),best[4]
+            if (g>0 and g not in rows and not t.superseded and ticket.input.intent_plan is None
+                    and ticket.input.retained_new is None and ticket.scope==scope and ticket.profile is h.assistant
+                    and ticket.project==h.dsh_project):
+                p=ticket.selection.target
+                key=(ticket.scope,ticket.profile,ticket.project,getattr(p,"selection",None),
+                     getattr(p,"consent",None),ticket.binding.authority_epoch)
+                if self._same_history_key(key,self._history_key(scope,key[5])):
+                    rows[g]=(key,{"用户尚未确认的话语":self._history_clip(ticket.input.text,768)})
+        if not rows:return "",None
+        epoch=rows[max(rows)][0][5];recent=[]
+        # Prefer the most recent complete answer, then older scoped turns.
+        # Never split a JSON row to satisfy the existing strict IPC cap.
+        for g in sorted(rows,reverse=True):
+            key,row=rows[g]
+            if key[5]!=epoch:continue
+            candidate=[row,*recent]
+            text=json.dumps(candidate,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+            if len(text.encode("utf-8"))<=CONTEXT_BYTES:recent=candidate
+            if len(recent)>=4:break
+        return (json.dumps(recent,ensure_ascii=False,separators=(",",":"),allow_nan=False),epoch) if recent else ("",None)
+
+    def _remember_dialogue_locked(self,t,route,reply):
+        b=t.ticket;a=b.input;g=a.intent_generation
+        if (not self._c3_external(b.scope) or g<=0 or g!=self._intent_choice_seq
+                or type(reply) is not str or not reply.strip() or t.superseded):return
+        p=b.selection.target
+        key=(b.scope,b.profile,b.project,getattr(p,"selection",None),getattr(p,"consent",None),b.binding.authority_epoch)
+        if not self._same_history_key(key,self._history_key(b.scope,key[5])):return
+        # One row per original final. Reobserved visual plans update the
+        # original C goal/request projection, retaining the actual user text.
+        old=self._recent_dialogue.get(g)
+        user=old[3] if old is not None and self._same_history_key(old[0],key) else self._history_clip(a.text,768)
+        for n,row in tuple(self._recent_dialogue.items()):
+            if not self._same_history_key(row[0],key):self._recent_dialogue.pop(n,None)
+        self._recent_dialogue[g]=(key,b.binding.request_id,route,user,self._history_clip(reply,2048))
+        while len(self._recent_dialogue)>4:self._recent_dialogue.popitem(last=False)
 
     def _remember_goal_locked(self,t,goal):
-        if (t.ticket.input.intent_generation==self._intent_choice_seq and type(goal) is str and goal.strip()
-                and not t.superseded):
-            b=t.ticket;self._last_goal_context=(b.input.intent_generation,b.scope,b.profile,b.project,b.binding.authority_epoch,
-                "旧目标（结果未必确认，禁止复活旧动作）："+goal)
+        self._remember_dialogue_locked(t,"C",goal)
+
+    def _remember_answer_locked(self,t,answer):
+        # Called only after the existing actual answer projection accepted;
+        # includes already mapped screen ink and image-less A answers.
+        self._remember_dialogue_locked(t,"A",answer)
 
     def _latch_latest_locked(self,turn):
         # Only a real validated original finalized voice/text input enters
@@ -554,6 +629,10 @@ class HostFirstIngress:
                 or any(r=="C" for r,_ in sel.allowed) and (not sel.want_frame or scope.input=="none")):
             return None
         resume_new=a.retained_new
+        if self._c3_external(scope):
+            # Actual bound durable review, not a timing/sample failure.
+            for g,row in tuple(self._recent_dialogue.items()):
+                if row[0][5]!=sel.authority_epoch:self._recent_dialogue.pop(g,None)
         b=Binding(sel.profile_ref,sel.task_id,sel.revision,a.utterance_id,1,a.source_epoch,
                   sel.authority_epoch,a.owner_generation,a.request_id,sel.provider_name,a.deadline_ns,
                   a.text,source=a.source,project_ref=sel.project_ref,dsh_session_ref=sel.dsh_session_ref)
@@ -816,6 +895,7 @@ class HostFirstIngress:
             if decision.route=="A" and decision.disposition in ("ready","clarify"):
                 with self.host.lock:
                     if not current() or self._answer(t.ticket,decision.answer,decision.disposition) is not True:return False
+                    self._remember_answer_locked(t,decision.answer)
                     self._mark(t,"publishedA");t.intent_consumed=True
                     k=self._intent_wait
                     if k is not None and k.original.input.voice_activation is t.ticket.input.voice_activation and t.ticket.input.source=="voice":
@@ -1448,6 +1528,7 @@ class HostFirstIngress:
                 with self.host.lock:
                     if not self._task_live(t) or self._answer(t.ticket,r["answer"],r["disposition"]) is not True:
                         raise RuntimeError("answer withheld")
+                    self._remember_answer_locked(t,r["answer"])
                 self._mark(t,"publishedA")
                 final=True
             elif route=="C":
@@ -1627,6 +1708,7 @@ class HostFirstIngress:
                         if not self._task_live(t) or (self._answer(*args,overlay_presented=True) if fact.overlay_presented
                                 else self._answer(*args)) is not True:
                             raise RuntimeError("answer withheld")
+                        self._remember_answer_locked(t,fact.answer)
                         self._mark(t,"publishedA")
                         k=self._intent_wait
                         if k is not None and k.original.input.voice_activation is tkt.input.voice_activation and tkt.input.source=="voice":
@@ -1690,7 +1772,7 @@ class HostFirstIngress:
         if self._provider_relay is not None:self._provider_relay.close()
         with self.host.lock:
             self._closed=True
-            self._last_goal_context=None
+            self._recent_dialogue.clear()
             self._intent_wait=None
             self._last_audio=None
             for k in tuple(self._kept_c.values()):self._drop_kept(k)

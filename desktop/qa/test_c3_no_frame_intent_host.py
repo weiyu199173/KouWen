@@ -58,13 +58,14 @@ class NoFrameHost(unittest.TestCase):
         base.StandaloneIntegration.setUp(self)
         self.h._measure_native_first=True
         self.warm();self.initial=len(self.writer.model_requests)
-        self.calls=[];self.outputs={}
+        self.calls=[];self.outputs={};self.payloads=[]
         async def respond(req):
             assert str(req.url)==ENDPOINT
             p=json.loads(await req.aread());assert "image_url" not in json.dumps(p)
             content=p["messages"][1]["content"]
             if type(content) is list:content=content[-1]["text"]
-            final=json.loads(content)["utterance"];self.calls.append(final)
+            payload=json.loads(content);self.payloads.append(payload)
+            final=payload["utterance"];self.calls.append(final)
             raw=self.outputs[final]
             chunks=[{"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":raw},"finish_reason":None}]},
                     {"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}]
@@ -106,6 +107,62 @@ class NoFrameHost(unittest.TestCase):
             self.eventually(lambda:rid not in self.app.ingress._turns)
             self.assertIsNone(self.app.ingress._intent_wait)
             self.assertIsNone(self.app.native_c_prior())
+
+    def test_confirmed_screen_answer_is_context_for_subsequent_voice_and_text(self):
+        from desktop.voice.test_continuous import Driver
+        from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess
+        first="synthetic arithmetic question";answer="synthetic answer fifteen"
+        second="refer to previous answer and act";goal="Write synthetic answer fifteen on screen"
+        self.writer.overlay_answers[first]=answer
+        self.native_send(first)
+        self.eventually(lambda:any(r.get("text")==answer for r in self.app.projection.conversation()))
+        self.assertFalse(any(r.get("text")==answer for r in self.app.projection.view()))
+        # No frame: same original text-only DeepSeek provider still gets the
+        # exact previously published answer, not a guessed new intent.
+        self.writer.blind=True;self.outputs[second]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=second):
+            driver=Driver(self,ordered=True);src=self.open_voice(driver);driver.utterance(3700,voiced=10,quiet=33)
+            k=self.eventually(lambda:self.app.ingress._intent_wait)
+            self.assertEqual(k.goal,goal)
+            history=json.loads(self.payloads[-1]["historical_context"])
+            self.assertIn({"用户":first,"叩问已确认回答":answer},history)
+            third="keyboard follow up";self.writer.blind=False
+            self.native_send(third);self.eventually(lambda:self.answered(third))
+            h=self.writer.headers[self.writer.model_requests[-1]["request_id"]]
+            history=json.loads(h["direct_grant"]["c3_previous_context"])
+            self.assertIn({"用户":first,"叩问已确认回答":answer},history)
+            self.assertTrue(any(r.get("叩问曾确认目标（不等于完成）")==goal for r in history))
+            self.assertIsNone(self.app.ingress._intent_wait)
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+
+    def test_replied_text_only_answer_flows_to_visual_model_and_scope_fence(self):
+        first="synthetic offline A";answer="confirmed offline answer"
+        self.writer.blind=True;self.outputs[first]='{"v":2,"route":"A","disposition":"ready"}\n'+answer
+        self.native_send(first)
+        self.eventually(lambda:any(r.get("text")==answer for r in self.app.projection.conversation()))
+        self.writer.blind=False;second="synthetic visual followup"
+        self.native_send(second);self.eventually(lambda:self.answered(second))
+        h=self.writer.headers[self.writer.model_requests[-1]["request_id"]]
+        history=json.loads(h["direct_grant"]["c3_previous_context"])
+        self.assertIn({"用户":first,"叩问已确认回答":answer},history)
+        self.assertLessEqual(len(h["direct_grant"]["c3_previous_context"].encode()),4096)
+        # This different local visual-session identity cannot receive old
+        # private conversation, even with the same scope value.
+        with self.h.lock,patch.object(self.h,"_visual_selection",object()):
+            self.assertEqual(self.app.ingress._historical_context(self.app.selected()),("",None))
+
+    def test_history_uses_actual_c_state_from_verified_projection(self):
+        text="synthetic C goal";goal="perform one synthetic operation"
+        self.writer.plans[text]=("C","new",goal)
+        self.native_send(text);ref=self.eventually(lambda:self.app.native_c_prior())
+        self.launcher.loop.call_soon_threadsafe(self.writer._reply,self.writer.state(ref.request_id,"verified"))
+        self.eventually(lambda:any(r.get("requestId")==ref.request_id and r.get("status")=="computer_verified"
+                                   for r in self.app.projection.conversation()))
+        followup="synthetic question about C result"
+        self.native_send(followup);self.eventually(lambda:self.answered(followup))
+        h=self.writer.headers[self.writer.model_requests[-1]["request_id"]]
+        history=json.loads(h["direct_grant"]["c3_previous_context"])
+        self.assertIn({"用户":text,"叩问曾确认目标（不等于完成）":goal,"实际相关任务状态":"computer_verified"},history)
 
     def test_keyboard_answer_during_frame_outage(self):
         self.writer.blind=True;self.outputs["question"]='{"v":2,"route":"A","disposition":"ready"}\nreal text-only answer'
