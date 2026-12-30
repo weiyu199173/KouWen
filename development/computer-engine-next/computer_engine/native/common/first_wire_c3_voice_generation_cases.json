@@ -1,0 +1,347 @@
+{
+  "voice_a_only": {
+    "authority_epoch": 2,
+    "clock_ref": "local",
+    "context_allowed": true,
+    "context_hash": "cf859a846328f56dfd4fd27937e62d2f46676ae0cb5fa343b5b1da2ab791f912",
+    "deadline_ns": 1000,
+    "direct_grant": {
+      "allowed": [
+        [
+          "A",
+          null
+        ]
+      ],
+      "c3_voice_generation": 7,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "input": "selected-display",
+      "screen": "selected-display",
+      "target_signature": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "dsh_session_ref": null,
+    "op": "reserve",
+    "owner_generation": 3,
+    "profile_ref": "profile",
+    "project_ref": "project",
+    "provider_name": "deepseek:deepseek-flash",
+    "request_id": "66666666666666666666666666666666",
+    "request_seq": 7,
+    "revision": 1,
+    "source": "voice",
+    "source_epoch": 7,
+    "target_set_hash": "601d98a66c9fb0e6c8f5cfebe56a8319954a9f266b4d8a798b0c930f898ccd7c",
+    "targets": [],
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text_hash": "0636bfe2c925ee179b6627e46516a5ff5127351c6d9a8820925469db946656c8",
+    "utterance_id": "utterance",
+    "utterance_revision": 1,
+    "v": 2,
+    "want_frame": true
+  },
+  "voice_initial": {
+    "authority_epoch": 2,
+    "clock_ref": "local",
+    "context_allowed": true,
+    "context_hash": "4419a201815414f5b3e1df7dd1c4d66f9b1c22b76aadb8795467fc9df49690f3",
+    "deadline_ns": 1000,
+    "direct_grant": {
+      "allowed": [
+        [
+          "A",
+          null
+        ],
+        [
+          "C",
+          "new"
+        ]
+      ],
+      "c3_voice_generation": 7,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "input": "selected-display",
+      "screen": "selected-display",
+      "target_signature": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "dsh_session_ref": null,
+    "op": "reserve",
+    "owner_generation": 3,
+    "profile_ref": "profile",
+    "project_ref": "project",
+    "provider_name": "deepseek:deepseek-flash",
+    "request_id": "22222222222222222222222222222222",
+    "request_seq": 7,
+    "revision": 1,
+    "source": "voice",
+    "source_epoch": 7,
+    "target_set_hash": "b93969f54ead9bc14a66f3da70b0aaa0c256f9c31e9c413586b4640927d985df",
+    "targets": [
+      {
+        "alias": "new",
+        "allowed": [
+          [
+            "C",
+            "new"
+          ]
+        ],
+        "context_allowed": false,
+        "context_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "dsh_session_ref": null,
+        "native_task_id": null,
+        "prior_revision": null,
+        "revision": 1,
+        "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text_hash": "0636bfe2c925ee179b6627e46516a5ff5127351c6d9a8820925469db946656c8",
+    "utterance_id": "utterance",
+    "utterance_revision": 1,
+    "v": 2,
+    "want_frame": true
+  },
+  "voice_new": {
+    "authority_epoch": 2,
+    "clock_ref": "local",
+    "context_allowed": true,
+    "context_hash": "aa45757e1b4883f041dc4e19bc8e3da52eef1c4028e91105bd530fe512fd81e8",
+    "deadline_ns": 1000,
+    "direct_grant": {
+      "allowed": [
+        [
+          "A",
+          null
+        ],
+        [
+          "C",
+          "continue"
+        ],
+        [
+          "C",
+          "new"
+        ],
+        [
+          "C",
+          "revise"
+        ]
+      ],
+      "c3_new_goal": true,
+      "c3_voice_generation": 7,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "input": "selected-display",
+      "prior_c": {
+        "native_task_id": 41,
+        "owner_generation": 3,
+        "phase": "scheduled",
+        "profile_ref": "profile",
+        "project_ref": "project",
+        "request_id": "ffffffffffffffffffffffffffffffff",
+        "revision": 8,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "screen": "selected-display",
+      "target_signature": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "dsh_session_ref": null,
+    "op": "reserve",
+    "owner_generation": 3,
+    "profile_ref": "profile",
+    "project_ref": "project",
+    "provider_name": "deepseek:deepseek-flash",
+    "request_id": "33333333333333333333333333333333",
+    "request_seq": 7,
+    "revision": 1,
+    "source": "voice",
+    "source_epoch": 7,
+    "target_set_hash": "d65c4efbe1a8d00f249d4dd861af85b58cfd537f612beae3f1f8876ea382b089",
+    "targets": [
+      {
+        "alias": "new",
+        "allowed": [
+          [
+            "C",
+            "new"
+          ]
+        ],
+        "context_allowed": false,
+        "context_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "dsh_session_ref": null,
+        "native_task_id": null,
+        "prior_revision": null,
+        "revision": 1,
+        "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "alias": "t1",
+        "allowed": [
+          [
+            "C",
+            "continue"
+          ],
+          [
+            "C",
+            "revise"
+          ]
+        ],
+        "context_allowed": true,
+        "context_hash": "4925f3d2e71aad70e435c424c66a97925dfb31adc2f2dfea7d3ffc9d58d9c3b6",
+        "dsh_session_ref": null,
+        "native_task_id": 41,
+        "prior_revision": 8,
+        "revision": 9,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    ],
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text_hash": "0636bfe2c925ee179b6627e46516a5ff5127351c6d9a8820925469db946656c8",
+    "utterance_id": "utterance",
+    "utterance_revision": 1,
+    "v": 2,
+    "want_frame": true
+  },
+  "voice_reobserve": {
+    "authority_epoch": 2,
+    "clock_ref": "local",
+    "context_allowed": true,
+    "context_hash": "4419a201815414f5b3e1df7dd1c4d66f9b1c22b76aadb8795467fc9df49690f3",
+    "deadline_ns": 1000,
+    "direct_grant": {
+      "allowed": [
+        [
+          "A",
+          null
+        ],
+        [
+          "C",
+          "new"
+        ]
+      ],
+      "c3_reobserve_new": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "c3_voice_generation": 7,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "input": "selected-display",
+      "prior_c": {
+        "native_task_id": 41,
+        "owner_generation": 3,
+        "phase": "scheduled",
+        "profile_ref": "profile",
+        "project_ref": "project",
+        "request_id": "ffffffffffffffffffffffffffffffff",
+        "revision": 8,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "screen": "selected-display",
+      "target_signature": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "dsh_session_ref": null,
+    "op": "reserve",
+    "owner_generation": 3,
+    "profile_ref": "profile",
+    "project_ref": "project",
+    "provider_name": "deepseek:deepseek-flash",
+    "request_id": "44444444444444444444444444444444",
+    "request_seq": 7,
+    "revision": 1,
+    "source": "voice",
+    "source_epoch": 7,
+    "target_set_hash": "bdcaa512b2cc339cbb87f7a4fd06f4e3dae9f2e84dbf76c4ea6b24eab8bbaf9a",
+    "targets": [
+      {
+        "alias": "new",
+        "allowed": [
+          [
+            "C",
+            "new"
+          ]
+        ],
+        "context_allowed": false,
+        "context_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "dsh_session_ref": null,
+        "native_task_id": null,
+        "prior_revision": null,
+        "revision": 1,
+        "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text_hash": "0636bfe2c925ee179b6627e46516a5ff5127351c6d9a8820925469db946656c8",
+    "utterance_id": "utterance",
+    "utterance_revision": 1,
+    "v": 2,
+    "want_frame": true
+  },
+  "voice_resume": {
+    "authority_epoch": 2,
+    "clock_ref": "local",
+    "context_allowed": true,
+    "context_hash": "c924592d9b703cbc6694aa54f7e43569afc5d3a4c50ea0fd6199ebabffc22fef",
+    "deadline_ns": 1000,
+    "direct_grant": {
+      "allowed": [
+        [
+          "A",
+          null
+        ],
+        [
+          "C",
+          "continue"
+        ]
+      ],
+      "c3_resume_suspended": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "c3_voice_generation": 7,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "input": "selected-display",
+      "prior_c": {
+        "native_task_id": 41,
+        "owner_generation": 3,
+        "phase": "scheduled",
+        "profile_ref": "profile",
+        "project_ref": "project",
+        "request_id": "ffffffffffffffffffffffffffffffff",
+        "revision": 8,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "screen": "selected-display",
+      "target_signature": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "dsh_session_ref": null,
+    "op": "reserve",
+    "owner_generation": 3,
+    "profile_ref": "profile",
+    "project_ref": "project",
+    "provider_name": "deepseek:deepseek-flash",
+    "request_id": "55555555555555555555555555555555",
+    "request_seq": 7,
+    "revision": 1,
+    "source": "voice",
+    "source_epoch": 7,
+    "target_set_hash": "a0f626506495c074c3077925a256bfc89ea50e2d581733d2a3fbad17d0268c0e",
+    "targets": [
+      {
+        "alias": "t1",
+        "allowed": [
+          [
+            "C",
+            "continue"
+          ]
+        ],
+        "context_allowed": true,
+        "context_hash": "4925f3d2e71aad70e435c424c66a97925dfb31adc2f2dfea7d3ffc9d58d9c3b6",
+        "dsh_session_ref": null,
+        "native_task_id": 41,
+        "prior_revision": 8,
+        "revision": 9,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    ],
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text_hash": "0636bfe2c925ee179b6627e46516a5ff5127351c6d9a8820925469db946656c8",
+    "utterance_id": "utterance",
+    "utterance_revision": 1,
+    "v": 2,
+    "want_frame": true
+  }
+}

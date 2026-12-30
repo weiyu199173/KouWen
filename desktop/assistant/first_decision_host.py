@@ -417,6 +417,7 @@ class HostFirstIngress:
                     prior_c=asdict(prior) if type(prior) is NativeCTaskRef and (resume_new is not None or any(
                         r=="C" and rel in ("continue","revise") for r,rel in sel.allowed)) else None,
                     target_signature=getattr(scope,"target_signature",None),
+                    **({"c3_voice_generation":a.source_generation} if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and a.source=="voice" else {}),
                     **({"c3_new_goal":True} if transition and resume_new is None else {}),
                     **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}),
                     **({"c3_resume_suspended":sel.target.suspended_resume.token}
@@ -635,7 +636,7 @@ class HostFirstIngress:
             if self._kept_c.get(kept.request_id) is not kept:return False
             self._kept_c.pop(kept.request_id)
             if kept.expiry is not None:kept.expiry.cancel()
-            if reason and kept.transition is not None:
+            if reason and (kept.transition is not None or kept.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and kept.target_set_hash is not None):
                 self._cancel_retained_new(kept)
             if reason and kept.confirmed and self._report_kept is not None:
                 try:self._report_kept(kept,reason)
@@ -643,9 +644,12 @@ class HostFirstIngress:
             return True
 
     def _cancel_retained_new(self,k):
-        # A retained new goal owns no physical input yet. Cancel its exact
-        # original native reservation, never a previous task's reference.
-        if k.transition not in ("replace","queue","suspend") or k.cancelled:return False
+        # A retained candidate owns no new physical input yet. Cancel its
+        # exact generation/reservation, not the original parked task. C3
+        # same-goal reobservation also needs cleanup on expiry/mic retirement.
+        same=(k.transition is None and k.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
+              and k.relation in ("continue","revise") and k.target_set_hash is not None)
+        if (not same and k.transition not in ("replace","queue","suspend")) or k.cancelled:return False
         k.cancelled=True
         message=dict(v=2,op="cancel",request_id=k.request_id,nonce=k.nonce,
                      header_hash=k.header_hash,target_set_hash=k.target_set_hash)
@@ -737,6 +741,8 @@ class HostFirstIngress:
             if k.transition is not None:
                 self._drop_kept(k)
                 if not accepted:self._cancel_retained_new(k)
+            elif not accepted and k.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+                self._cancel_retained_new(k)
             if self._report_kept is not None:
                 try:self._report_kept(k,"computer_reobserved" if accepted else "computer_update_unverified")
                 except Exception:pass

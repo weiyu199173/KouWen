@@ -107,7 +107,7 @@ def valid_header(value):
         TargetSet(base,targets)  # uniqueness, exact candidate, one old C owner
         g=value["direct_grant"]
         grant_keys={"configuration","dsh_configuration","screen","input","allowed"}
-        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","c3_resume_suspended"}
+        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation"}
                 or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
                 or not hex64(g["configuration"])
                 or g["dsh_configuration"] is not None and not hex64(g["dsh_configuration"])
@@ -115,6 +115,7 @@ def valid_header(value):
                 or DIRECT_RANGES.index(g["input"])>DIRECT_RANGES.index(g["screen"])
                 or value["want_frame"]!=(g["screen"]!="none")
                 or base.provider_name!="deepseek:deepseek-flash"
+                or "c3_voice_generation" in g and base.source!="voice"
                 or type(g["allowed"]) is not list
                 or any(type(x) is not list or len(x)!=2 for x in g["allowed"])
                 or len(g["allowed"])!=len(_allowed(targets))
