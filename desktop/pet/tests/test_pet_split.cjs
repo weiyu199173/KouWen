@@ -1986,6 +1986,32 @@ test('Horizon motion listening uses current direct capture and local close veto,
   assert.notEqual(d.orbMotion,'listening');assert.equal(d.orbMotionCompletion,'0');
 });
 
+test('collapsed pet exposes existing native mic control on actual shortcut starting/listening and keeps release visible',()=>{
+  const f=fixture({horizon:true}),{$}=f;
+  const base={phase:'idle',taskId:null,receiptCurrent:false,nativeMicControl:true,
+    nativeFirstControls:{text:true,stop:false}};
+  const view=(revision,stage,active,hint)=>f.observe({...base,voice:{available:true,
+    active,stage,captureRevision:revision,hint,asrBusy:false,notice:null}});
+  view(1,'off',false,'麦克风已关闭。');
+  assert.equal($('voice').hidden,true);
+  assert.equal($('pet-keyboard').hidden,true);
+  // A global native gesture never clicks the JS button/opens the dock.
+  // The normal real Host projection must reveal its existing mic slot.
+  view(2,'starting',false,'正在开启麦克风。');
+  assert.equal($('voice').hidden,false);
+  assert.equal($('pet-keyboard').hidden,true);
+  assert.equal($('pet-quickbar').dataset.open,'true');
+  view(3,'instruction',true,'正在聆听。');
+  assert.equal($('voice').hidden,false);
+  assert.equal($('voice').dataset.micState,'on');
+  view(4,'releasing',false,'正在核对本次麦克风释放。');
+  assert.equal($('voice').hidden,false);
+  view(5,'off',false,'麦克风已关闭。');
+  assert.equal($('voice').hidden,true);
+  assert.equal($('pet-quickbar').dataset.open,'false');
+  assert.equal(f.commands.length,0);
+});
+
 test('native mic ownership only changes accessibility on handover',()=>{
   const f=fixture(),mic=f.$('voice'),removed=[];
   mic.removeAttribute=k=>{removed.push(k);delete mic.attrs[k]};

@@ -244,7 +244,8 @@ def guide_scope_text(scope):
            "仅发送主动提交的文字、必要上下文与获准的最新画面。"]
     if scope.audio_receiver is not None:
         lines.extend(("ASR 接收端： "+scope.audio_receiver.provider+"\n"+scope.audio_receiver.endpoint,
-                      "麦克风启动时关闭；仅在你点击开麦后，上传完整的有效语段用于转写。静音不影响键盘。"))
+                      "麦克风启动时关闭；仅在你主动开麦后，上传完整的有效语段用于转写。静音不影响键盘。",
+                      "X11：Command/Super + Shift + M 可切换麦克风；若快捷键被占用，仍可点击麦克风按钮。"))
     else:
         lines.append("仅键盘诊断：禁用麦克风与 ASR。请先正常退出已打开的 DSH。")
     lines.append("显示器："+str(scope.target_label))

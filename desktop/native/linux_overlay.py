@@ -874,7 +874,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         mgr.connect("script-message-received::xukongConversationOpen",open_conversation_from_page)
         mgr.register_script_message_handler("xukongConversationOpen")
     mic_state=getattr(core,"native_interaction_mic_view",None)
-    native_mic=None;mic_overlay=None;mic_area=None
+    native_mic=None;mic_overlay=None;mic_area=None;mic_hotkey=None
     if interaction_actions is not None and callable(mic_state) and mic_state() is not None:
         from .native_mic_control import NativeMicButton
         mic_overlay=Gtk.Overlay()
@@ -893,6 +893,29 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     mic_recovery_pending=False;motion_recovering=False
     first_key_area=first_stop_area=();first_pending=None
     layout_frames=0;startup_stage='await_layout';last_probe=0.0;probes=0
+    def shortcut_mic_state():
+        # A passive native chord survives focus changes, but not an
+        # unmapped/reloading/retired local shell. Enable still uses the
+        # same current pin/placement and trusted Host consent controls.
+        if (native_mic is None or not revealed or failure or not window.get_mapped()
+                or getattr(core,"_closing",False) or view.is_loading()):return None
+        return native_mic.shortcut_state()
+    def shortcut_mic_toggle(expected):
+        s=shortcut_mic_state()
+        return s is not None and s.key==expected.key and native_mic.shortcut_toggle(expected)
+    def start_native_mic_hotkey():
+        nonlocal mic_hotkey
+        if mic_hotkey is not None or native_mic is None or getattr(core,"_native_audio_enabled",False) is not True:return
+        from .x11_mic_hotkey import NativeMicHotkey
+        mic_hotkey=NativeMicHotkey(GLib,disp.get_name(),shortcut_mic_state,shortcut_mic_toggle,native_mic.set_shortcut_hint)
+        mic_hotkey.start()
+    def close_native_mic_hotkey(*_):
+        if mic_hotkey is not None:mic_hotkey.close()
+    def invalidate_native_mic_hotkey(*_):
+        if mic_hotkey is not None:mic_hotkey.invalidate()
+    window.connect("destroy",close_native_mic_hotkey)
+    window.connect("unmap",invalidate_native_mic_hotkey)
+    view.connect("load-changed",lambda _v,event:invalidate_native_mic_hotkey() if event==Web.LoadEvent.STARTED else None)
     def user_exit(*_):
         # Intent is separate from eventual shutdown/owner-release status.
         # Report only the owned UI's explicit exit action, before teardown.
@@ -1565,6 +1588,16 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 item=Gtk.MenuItem(label=choice.label)
                 item.connect("activate",lambda *_,c=choice:do_native_stop(c));menu.append(item)
         if interaction_actions is not None and qa_menu:
+            if mic_hotkey is not None:
+                from .x11_mic_hotkey import CHORD_LABEL
+                label=("麦克风快捷键 · "+CHORD_LABEL if mic_hotkey.reason=="ready" else
+                       "麦克风快捷键不可用 · "+CHORD_LABEL)
+                item=Gtk.MenuItem(label=label)
+                item.set_tooltip_text(mic_hotkey.hint)
+                item.set_sensitive(mic_hotkey.reason!="ready")
+                if mic_hotkey.reason!="ready":
+                    item.connect("activate",lambda *_:native_first_notice(mic_hotkey.hint))
+                menu.append(item)
             # Real native-right-click fallback while the mic icon's private
             # activation seam is being integrated. No WebKit/JS context
             # menu request can expose these new authorization callbacks.
@@ -1641,6 +1674,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 if abs(x+(ol+or_)/2-(l+w/2))<=2 and abs(y+(ot+ob)/2-(t+h/2))<=2:
                     window.set_opacity(1);shape.set(xid,regions,view.get_scale_factor());revealed=True
                     if native_mic is not None:native_mic.update_layout(position.number,mic_area,True)
+                    start_native_mic_hotkey()
                     return False
         now=time.monotonic()
         if now-since<12:
@@ -1675,6 +1709,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
              for n in (signal.SIGINT,signal.SIGTERM)]
     try:Gtk.main()
     finally:
+        close_native_mic_hotkey()
         if briefing_sampler is not None:briefing_sampler.close()
         if conversation_reader is not None:conversation_reader.close()
         for source in [timer,*([mic_timer] if mic_timer is not None else []),*([layout_probe] if layout_probe else []),*([motion_poll] if motion_poll else []),*signals]:

@@ -201,6 +201,7 @@ class NativeMicButton:
         self.allow_enable=allow_enable
         self.gesture=NativeMicGesture();self.slot=None;self.shown=False;self.view_state=None
         self.invalid_since=None;self.muted_missing=False;self._closed=False
+        self.shortcut_hint=""
         button=self.button=Gtk.Button();button.set_name("kouwen-native-mic")
         button.set_no_show_all(True);button.set_can_focus(True)
         button.set_focus_on_click(False)
@@ -262,7 +263,8 @@ class NativeMicButton:
         if self.slot is not None:self.gesture.invalidate()
         self.slot=None
         self.button.hide();self.shown=False
-        if self.invalid_since is None:self.invalid_since=time.monotonic()
+        if self.invalid_since is None and self.view_state is not None and self.view_state.action=="mute":
+            self.invalid_since=time.monotonic()
 
     def _allocated(self):
         if self.slot is None or not self.button.get_visible():return False
@@ -278,9 +280,14 @@ class NativeMicButton:
         except (AttributeError,TypeError,ValueError,RuntimeError):return False
 
     def _missing(self,s):
+        # A collapsed/off pet has intentionally no native microphone
+        # slot. Count only actual starting/live microphone slot loss,
+        # never all of the time the user had recording switched off.
+        if s.action!="mute":
+            self.invalid_since=None;self.muted_missing=False
+            return
         if self.invalid_since is None:self.invalid_since=time.monotonic()
-        if (s.action=="mute" and not self.muted_missing
-                and time.monotonic()-self.invalid_since>.75):
+        if (not self.muted_missing and time.monotonic()-self.invalid_since>.75):
             self.muted_missing=True;self.actions.get("mute_missing_slot",self.actions["mute"])()
 
     def refresh(self):
@@ -299,7 +306,7 @@ class NativeMicButton:
             for cls in ("kw-on","kw-off","kw-pending","kw-unknown"):cs.remove_class(cls)
             cs.add_class("kw-"+s.glyph)
             title=("开启麦克风" if s.action=="enable" else "暂停麦克风" if s.action=="mute" else s.hint)
-            self.button.set_tooltip_text(s.notice or title)
+            self._tooltip(s,title)
             accessible=self.button.get_accessible()
             if accessible is not None:accessible.set_name(title);accessible.set_description(s.hint)
         # A drag may move the genuine microphone target with the carrier,
@@ -312,6 +319,40 @@ class NativeMicButton:
             self.invalid_since=None;self.muted_missing=False
         else:self._missing(s)
         return True
+
+    def _tooltip(self,s,title=None):
+        title=title or ("开启麦克风" if s.action=="enable" else "暂停麦克风" if s.action=="mute" else s.hint)
+        self.button.set_tooltip_text("\n".join(x for x in (s.notice or title,self.shortcut_hint) if x))
+
+    def set_shortcut_hint(self,hint):
+        self.shortcut_hint=hint
+        if self.view_state is not None:self._tooltip(self.view_state)
+
+    def shortcut_state(self):
+        # Global means focus-independent, not renderer-independent. A
+        # trusted own mapped local shell and the original consent state
+        # are still mandatory. The hidden off slot is normal in the dock.
+        if self._closed or not self.local_page() or not self.window.get_mapped():return None
+        s=self.state()
+        if type(s) is not MicView or s.action not in ("enable","mute"):return None
+        if s.action=="enable" and not self.allow_enable():return None
+        return s
+
+    def shortcut_toggle(self,expected):
+        # Only the private checked X11 press/release callback calls this,
+        # never an HTTP/JS action. Re-read the same native view identity.
+        s=self.shortcut_state()
+        if type(expected) is not MicView or s is None or s.key!=expected.key:return False
+        self.gesture.invalidate()
+        if s.action=="enable":
+            # Start a bounded visibility window for the existing mic
+            # widget to appear on the first real starting/listening Host
+            # projection; genuine absent/misaligned active controls still
+            # trigger the original missing-slot mute after 0.75 s.
+            self.invalid_since=None;self.muted_missing=False
+        ok=self.actions[s.action]()
+        self.refresh()
+        return ok is True
 
     def _actual_origin(self):
         # Gtk.Window.get_position can expose a pending WM request, not the
