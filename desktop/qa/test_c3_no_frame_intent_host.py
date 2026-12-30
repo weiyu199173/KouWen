@@ -56,6 +56,7 @@ class NoFrameHost(unittest.TestCase):
         self.enterContext(patch.object(base,"AOnlyWriter",BlindPeer))
         self.enterContext(patch("desktop.assistant.direct_native_launcher.NativeFirstApplication",side_effect=lambda *a,**k:NativeFirstApplication(*a,**dict(k,enable_intent_only=True))))
         base.StandaloneIntegration.setUp(self)
+        self.h._measure_native_first=True
         self.warm();self.initial=len(self.writer.model_requests)
         self.calls=[];self.outputs={}
         async def respond(req):
@@ -132,6 +133,17 @@ class NoFrameHost(unittest.TestCase):
             self.assertEqual(self.writer.model_requests[-1]["text"],goal)
             self.assertEqual(self.writer.headers[ref.request_id]["direct_grant"]["c3_intent_plan"],"new")
             self.assertEqual(self.calls,[final]);self.assertEqual(len(self.writer.model_requests),self.initial+1)
+            snapshot=self.app.ingress.performance_snapshot()
+            counts=snapshot["sources"]["voice"]["counts"]
+            self.assertEqual(counts["intentGeneration"],1)
+            self.assertEqual(counts["textOnlyC"],1)
+            self.assertEqual(counts["scheduledC"],0)
+            visual=snapshot["visualPlans"]["voice"]["counts"]
+            self.assertEqual(visual["unavailable"],1)
+            self.assertEqual(visual["submitted"],1)
+            self.assertEqual(visual["scheduledC"],1)
+            for private in (final,goal,ref.request_id,ref.task_id):
+                self.assertNotIn(private,json.dumps(snapshot,ensure_ascii=False))
             self.frame(3);time.sleep(.1);self.assertEqual(len(self.writer.model_requests),self.initial+1)
             self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
     def test_exact_unsent_refusal_after_reserve_allows_text_intent(self):
@@ -250,6 +262,9 @@ class NoFrameHost(unittest.TestCase):
         self.assertIn(old,h["direct_grant"]["c3_previous_context"])
         self.launcher.loop.call_soon_threadsafe(self.writer._reply,old_packet);time.sleep(.10)
         self.assertFalse(any(x["request_id"]==rid for x in self.writer.accepted));self.assertIsNone(self.app.native_c_prior())
+        counts=self.app.ingress.performance_snapshot()["sources"]["text"]["counts"]
+        self.assertEqual(counts["intentGeneration"],3)  # includes warm-up
+        self.assertEqual(counts["turnSuperseded"],1)
         self.assertIsNone(self.app.ingress._intent_wait)
 
     def test_second_A_does_not_restore_older_retained_native_goal_after_release(self):
@@ -270,3 +285,87 @@ class NoFrameHost(unittest.TestCase):
         self.native_send("third independent request");ref=self.eventually(lambda:self.app.native_c_prior())
         self.assertNotEqual(ref.task_id,k.logical_task_id)
         self.assertEqual(self.writer.headers[ref.request_id]["direct_grant"]["c3_intent_generation"],k.original.input.intent_generation+2)
+
+    def test_exact_stop_withdraws_offline_goal_before_first_visual_reserve(self):
+        final="synthetic keyboard final"
+        goal="synthetic retained objective"
+        self.writer.blind=True
+        self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+        self.native_send(final)
+        kept=self.eventually(lambda:self.app.ingress._intent_wait)
+        self.eventually(lambda:not self.app.ingress._turns)
+        target=kept.decision.envelope.target(kept.decision.alias)
+        self.assertFalse(self.app.stop_task(target.task_id,target.revision+1))
+        self.assertIs(self.app.ingress._intent_wait,kept)
+        actions=self.h.native_first_user_actions()
+        choices=actions["stop_choices"]()
+        self.assertEqual([(x.task_id,x.revision) for x in choices],[(target.task_id,target.revision)])
+        from dataclasses import replace
+        self.assertFalse(actions["stop_choice"](replace(choices[0],intent_request_id="stale")))
+        self.assertIs(self.app.ingress._intent_wait,kept)
+        self.assertEqual(actions["stop_choice"](choices[0]),"pending_requested")
+        self.assertFalse(actions["stop_choice"](choices[0]))
+        self.assertIsNone(self.app.ingress._intent_wait)
+        self.assertEqual(self.app.projection._items[kept.original.binding.request_id]["status"],"computer_update_stopped")
+        self.writer.blind=False
+        self.frame(2)
+        self.eventually(lambda:self.app.ingress._intent_frame_cue)
+        self.assertEqual(self.calls,[final])
+        self.assertEqual(len(self.writer.model_requests),self.initial)
+        self.assertIsNone(self.app.native_c_prior())
+
+    def test_owner_loss_during_visual_planning_preserves_goal_without_old_accept(self):
+        from desktop.voice.test_continuous import Driver
+        from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess
+        final="synthetic voice final"
+        goal="independent synthetic objective"
+        self.writer.blind=True
+        self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=final):
+            driver=Driver(self,ordered=True)
+            src=self.open_voice(driver)
+            driver.utterance(3700,voiced=10,quiet=33)
+            plan=self.eventually(lambda:self.app.ingress._intent_wait)
+            self.writer.blind=False
+            self.writer.held_text.add(goal)
+            self.writer.plans[goal]=("C","new",goal)
+            self.frame()
+            pending=self.eventually(lambda:self.writer.pending)
+            self.launcher.loop.call_soon_threadsafe(self.writer.reader.feed_eof)
+            self.eventually(lambda:len(self.processes)==2 and not self.app.ingress._physical_detached)
+            self.eventually(lambda:pending["request_id"] not in self.app.ingress._turns)
+            self.assertIs(self.app.ingress._intent_wait,plan)
+            self.assertFalse(any(x["request_id"]==pending["request_id"] for x in self.writer.accepted))
+            peer=self.processes[1].writer
+            peer.app=self.app
+            peer.plans[goal]=("C","new",goal)
+            self.launcher.loop.call_soon_threadsafe(peer.push,dict(type="frame",sent=True,frame_seq=1))
+            ref=self.eventually(lambda:self.app.native_c_prior())
+            self.assertEqual(ref.task_id,plan.logical_task_id)
+            self.assertEqual(ref.owner_generation,self.app.generation)
+            self.assertEqual([x["text"] for x in peer.model_requests],[goal])
+            self.assertEqual(self.calls,[final])
+            self.assertTrue(self.consent.mute(self.owner))
+            self.assertTrue(src.join(2))
+
+    def test_keyboard_while_release_unknown_reaches_only_authorized_text_provider(self):
+        from desktop.voice.test_continuous import Driver
+        driver=Driver(self,ordered=True)
+        src=self.open_voice(driver)
+        self.processes[0].exit_code=1
+        self.launcher.loop.call_soon_threadsafe(self.writer.reader.feed_eof)
+        self.eventually(lambda:self.app.ingress._physical_detached and self.consent._owner_release_unknown)
+        final="synthetic offline keyboard"
+        self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal="pending objective"))
+        self.native_send(final)
+        plan=self.eventually(lambda:self.app.ingress._intent_wait)
+        self.assertEqual(plan.original.input.source,"text")
+        self.assertTrue(plan.original.input.offline_intent)
+        self.assertEqual(self.calls,[final])
+        self.assertEqual(len(self.processes),1)
+        self.assertIsNone(self.app.native_c_prior())
+        self.assertEqual(len(self.writer.model_requests),self.initial)
+        self.assertTrue(self.consent.revoke(self.owner))
+        self.assertTrue(src.join(2))
+        self.assertFalse(self.consent.enable(self.owner))
+        self.assertEqual(len(self.processes),1)

@@ -165,6 +165,11 @@ class _IntentPlan:
     rejected_plans:int=0
     next_probe_ns:int=0
     reattached:bool=False
+
+    def defer_visual_retry(self,now):
+        self.rejected_plans+=1
+        self.next_probe_ns=now+(1<<min(3,self.rejected_plans-1))*1_000_000_000
+
     @property
     def physical_relation(self):return "new" if self.reattached else self.decision.relation
     @property
@@ -372,7 +377,7 @@ class HostFirstIngress:
             try:
                 if type(source_epoch) is not int or source_epoch<0 or not text.strip():return False
                 text_hash(text)
-                return self._enqueue_locked(text,"text",0,source_epoch,self._seq+1,None)
+                return self._enqueue_locked(text,"text",0,source_epoch,self._seq+1,None,offline=self._physical_detached)
             except Exception:return False
 
     def _c3_external(self,scope):
@@ -411,6 +416,7 @@ class HostFirstIngress:
         for old in tuple(self._turns.values()):
             if old is turn or old.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or old.ticket.input.intent_generation>=g:continue
             old.superseded=True;old.veto.set()
+            self._mark(old,"turnSuperseded")
             old.target_veto.update(x.alias for x in old.ticket.selection.targets or () if any(r=="C" for r,_ in x.allowed))
             if old is self._active_turn:self._active_turn=None
             if old.task is None:self._finish_queued_locked(old)
@@ -521,6 +527,8 @@ class HostFirstIngress:
                     if type(receipt.source) is ContinuousSpeechSource:
                         voice_marks=receipt.source._timing_marks_for_claimed_final(receipt)
                 turn.metrics=self._metrics.begin(source,voice_marks)
+                if external:self._mark(turn,"intentGeneration")
+                elif kept is not None:self._mark(turn,"retainedReobserve")
             if resume_new is not None:resume_new.resume_started=True
             keep=True
             # Establish chronological input feedback before the original model
@@ -741,6 +749,11 @@ class HostFirstIngress:
         plan=t.ticket.input.intent_plan
         return plan.original.input.intent_generation if plan is not None else t.ticket.input.intent_generation
 
+    def _mark_decision(self,t,relation):
+        event={"pause":"decisionPause","end":"decisionEnd","new":"decisionNew",
+               "continue":"decisionContinue","revise":"decisionRevise"}.get(relation)
+        if event is not None:self._mark(t,event)
+
     def _select_intent_locked(self,t,*,control=None):
         seq=self._choice_seq(t)
         if seq!=self._intent_choice_seq or t.superseded:return False
@@ -764,39 +777,16 @@ class HostFirstIngress:
             decision=IntentOnlyDecision(env,"C",alias=alias,relation=relation,goal=receipt["goal"])
             old=_IntentPlan(t.ticket,decision,self._now()+t.ticket.scope.c3_max_seconds*1_000_000_000,decision.goal,t.ticket.input.ordinal)
         if t.ticket.input.intent_plan is not None:
-            old.rejected_plans+=1
-            # Physical readiness is proved locally before every model POST;
-            # this additionally avoids a fast loop if a fresh visual proposal
-            # is repeatedly rejected for a different technical reason.
-            old.next_probe_ns=self._now()+int(min(8,2**min(3,old.rejected_plans-1))*1e9)
+            old.defer_visual_retry(self._now())
         self._intent_wait=old;t.intent_consumed=True
         self._intent_frame_cue=True  # only a LOCAL probe; cannot POST without native current proof
         return old.decision
 
-    def _restore_unclaimed_intent_locked(self,t):
-        # A retained goal is already a real model decision. If a subsequent
-        # visual planning attempt returns an invalid/unknown result BEFORE
-        # accepting any physical command, losing that goal is incorrect.
-        # Keep the same logical goal, and make a new visual planning attempt
-        # only on a later current frame. Never re-POST the original final,
-        # invent an allocation/release, or resurrect an older generation.
-        plan=t.ticket.input.intent_plan
-        if (plan is None or t.accepted or t.superseded or t.veto.is_set()
-                or self._intent_wait is not None or self._choice_seq(t)!=self._intent_choice_seq
-                or self._now()>=plan.deadline or not self._intent_live(plan.original)):
-            return False
-        plan.rejected_plans+=1
-        plan.next_probe_ns=self._now()+int(min(8,2**min(3,plan.rejected_plans-1))*1e9)
-        self._intent_wait=plan;t.intent_consumed=True
-        return True
-
     async def _prepost_intent(self,t):
         t.proven_unsent=True
         if t.ticket.input.intent_plan is not None:
-            # An authenticated exact not_admitted proves no provider POST.
-            # A future real frame rebind can retry visual planning only.
-            with self.host.lock:
-                if self._intent_wait is None and self._choice_seq(t)==self._intent_choice_seq:self._intent_wait=t.ticket.input.intent_plan
+            # The same goal is still pending unless explicitly withdrawn.
+            # Never restore it from an older request after Stop or mute.
             return True
         return await self._drive_intent_only(t)
 
@@ -818,8 +808,11 @@ class HostFirstIngress:
             if provider is None:return False
             a=t.ticket.input
             history=a.historical_context if a.historical_epoch==t.ticket.binding.authority_epoch else ""
+            self._mark(t,"textOnlyAttempt")
             decision=await IntentOnlyAttempt(t.target_tx.envelope,provider,current=current,max_tokens=t.ticket.selection.max_tokens,now_ns=self._now,historical_context=history).run()
             if type(decision) is not IntentOnlyDecision or decision.envelope is not t.target_tx.envelope or not current():return False
+            self._mark(t,"textOnly"+decision.route)
+            self._mark_decision(t,decision.relation if decision.route=="C" else decision.disposition)
             if decision.route=="A" and decision.disposition in ("ready","clarify"):
                 with self.host.lock:
                     if not current() or self._answer(t.ticket,decision.answer,decision.disposition) is not True:return False
@@ -834,6 +827,7 @@ class HostFirstIngress:
                 if not current():return False
                 if not self._select_intent_locked(t,control=decision.disposition if decision.route=="A" else None):return False
                 if decision.route=="C":
+                    if decision.alias in t.target_veto:return False
                     goal=decision.goal
                     if decision.relation=="continue":
                         app=getattr(self.host,"_native_first_application",None)
@@ -881,6 +875,7 @@ class HostFirstIngress:
             if not made:return
             ticket,header,tx=made
             t=_Turn(ticket,header,target_tx=tx)
+            if self._metrics is not None:t.metrics=self._metrics.begin_visual_plan(a.source)
             self._turns[a.request_id]=t;keep=True
             self._advance_locked()
         finally:
@@ -1212,6 +1207,20 @@ class HostFirstIngress:
         """Host exact TaskID/revision Stop, separate from mute and other turns."""
         with self.host.lock:
             cancelled=False
+            # A sealed no-frame goal exists even when there is no live
+            # request, allocated native ref or retained handoff to cancel.
+            plan=self._intent_wait
+            if plan is not None and type(revision) is int and revision>0:
+                target=plan.decision.envelope.target(plan.decision.alias)
+                b=plan.original.binding
+                if ((task_id,revision)==(b.task_id,b.revision) or
+                        task_id==target.task_id and revision in (target.revision,target.prior_revision)):
+                    self._intent_wait=None
+                    self._intent_frame_cue=False
+                    cancelled=True
+                    if self._report_kept is not None:
+                        try:self._report_kept(plan.original,"computer_update_stopped")
+                        except Exception:pass
             for k in tuple(self._kept_c.values()):
                 ref=k.execution_ref or k.binding
                 if (task_id==ref.task_id and
@@ -1230,7 +1239,9 @@ class HostFirstIngress:
                                  and revision in (x.revision,x.prior_revision)),None)
                     if target is not None:
                         t.target_veto.add(target.alias);cancelled=True
-                        if selected==target.alias or target.alias=="new" and exact and not t.accepted:matches.append(t)
+                        if (selected==target.alias or target.alias=="new" and exact and not t.accepted
+                                or t.ticket.input.intent_plan is not None and t.ticket.input.intent_plan.physical_alias==target.alias):
+                            matches.append(t)
                     elif exact and not t.accepted:matches.append(t)
                     continue
                 if c_prior is None:
@@ -1285,9 +1296,8 @@ class HostFirstIngress:
             if t.veto.is_set() or not self._live(t):raise RuntimeError("retired")
             request=t.target_tx.request(a) if t.target_tx is not None else request_message(t.header,a,b.final_text,sel.context)
             t.request_sent=True
-            if t.ticket.input.intent_plan is not None:
-                with self.host.lock:
-                    if self._intent_wait is t.ticket.input.intent_plan:self._intent_wait=None
+            # The active turn serializes visual planning. A request write
+            # consumes no logical goal and grants no physical input.
             self._mark(t,"requestWriteStart")
             await self._send(t,request)
             self._mark(t,"requestWritten")
@@ -1348,6 +1358,8 @@ class HostFirstIngress:
                 self._mark(t,"replyStreamMismatch")
                 raise RuntimeError("different final stream")
             if t.target_tx is not None:
+                if self._c3_external(t.ticket.scope) and route in ("A","C"):
+                    self._mark_decision(t,rel if route=="C" else r.get("disposition"))
                 final=await self._complete_multi(t,a,r)
                 return
             if ((route,rel) not in sel.allowed or route=="D" and
@@ -1442,11 +1454,23 @@ class HostFirstIngress:
                 with self.host.lock:
                     try:
                         if self._turns.get(t.ticket.binding.request_id) is t:
-                            if self._restore_unclaimed_intent_locked(t):
-                                # Only a no-accept internal planning attempt
-                                # may be recovered here. The original model
-                                # goal remains current until superseded.
-                                self._status(t,"computer_deferred",after_claim=self._physical_detached)
+                            plan=t.ticket.input.intent_plan
+                            if (plan is not None and self._intent_wait is plan and t.request_sent
+                                    and not t.proven_unsent and not t.intent_consumed):
+                                # A rejected planning result consumes no goal.
+                                # Keep it in place, never restore a removed plan.
+                                # A lost owner needs positive reattachment. With
+                                # no receipt on a live pipe, do not repeat a POST.
+                                lost=(self._physical_detached or self.generation!=t.ticket.binding.owner_generation
+                                      or self.pipe.closed or self.pipe.stopping)
+                                if t.accepted or (t.veto.is_set() and not lost):
+                                    self._intent_wait=None
+                                elif t.terminal_seen and not lost and self._intent_live(plan.original):
+                                    plan.defer_visual_retry(self._now())
+                                    t.intent_consumed=True
+                                    try:self._status(t,"computer_deferred")
+                                    except Exception:pass  # projection cannot block retirement
+                                elif not lost:self._intent_wait=None
                             self._turns.pop(t.ticket.binding.request_id,None)
                             self._finish(t.ticket.input,t.ticket.selection,
                                          "retired" if t.superseded else

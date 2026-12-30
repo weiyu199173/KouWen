@@ -129,6 +129,7 @@ class NativeFirstStopChoice:
     task_id:str
     revision:int
     label:str
+    intent_request_id:str|None=None
 
 
 class CompanionHost(Host):
@@ -358,6 +359,15 @@ class CompanionHost(Host):
         with self.lock:
             self._native_text_life+=1;self._native_text_prompt=None
 
+    @staticmethod
+    def _text_lane_available(c,app):
+        # A release failure forbids acquiring or using a physical owner.
+        # Only the existing detached C3 dialogue may accept keyboard text.
+        # Ingress independently rechecks the persisted scope and receiver.
+        return (not c._closed and not c._durable_unknown and
+                (c._owner_release_unknown is None or
+                 app is not None and app.ingress._physical_detached))
+
     def _begin_native_text(self,owner):
         with self.lock:
             c=self._interaction_consent;app=self._native_first_application
@@ -370,8 +380,8 @@ class CompanionHost(Host):
         with self.lock,c._lock:
             if (self._closing or self._interaction_consent is not c or self.assistant is not profile
                     or self.dsh_project!=project or self._native_first_application is not app
-                    or self._native_text_life!=life or c._serial!=serial or c._closed or c._durable_unknown
-                    or c._owner_release_unknown is not None or c._busy is not None
+                    or self._native_text_life!=life or c._serial!=serial or not self._text_lane_available(c,app)
+                    or c._busy is not None
                     or self._native_text_prompt is not None or self._native_enable_worker is not None
                     or self._native_text_epoch>=2**63-2):return None
             self._native_text_epoch+=1
@@ -399,7 +409,7 @@ class CompanionHost(Host):
                     or self._native_text_life!=ticket.life or self._native_first_application is not ticket.application
                     or self._native_enable_worker is not None):return False
             with c._lock:
-                if c._serial!=ticket.serial or c._closed or c._durable_unknown or c._owner_release_unknown is not None:return False
+                if c._serial!=ticket.serial or not self._text_lane_available(c,ticket.application):return False
             token=self._native_enable_worker=object()
         def work():
             accepted=False;new_owner=None
@@ -419,6 +429,8 @@ class CompanionHost(Host):
                             or self._native_first_application is None
                             or ticket.application is not None and self._native_first_application is not ticket.application):return
                     if c._scope()!=ticket.scope:return
+                    app=self._native_first_application
+                    if app.ingress._physical_detached and not app.offline_scope_available(ticket.scope):return
                     accepted=self.native_first_text(owner,text,ticket.source_epoch) is True
             finally:
                 # A cancelled/unadmitted first text must not leave a new
@@ -482,6 +494,13 @@ class CompanionHost(Host):
                 b=self._pending_c1_stop_binding(app,pending,verify=True)
                 if b is not None:
                     choices.append(NativeFirstStopChoice(app,"P",b.task_id,b.revision,"停止本次待判别指令"))
+            plan=app.ingress._intent_wait
+            if (plan is not None and plan.deadline>app.ingress._now()
+                    and app.ingress._intent_live(plan.original)):
+                target=plan.decision.envelope.target(plan.decision.alias)
+                if not any((x.task_id,x.revision)==(target.task_id,target.revision) for x in choices):
+                    choices.append(NativeFirstStopChoice(app,"P",target.task_id,target.revision,"取消等待中的电脑操作",
+                                                        plan.original.binding.request_id))
             ref=app.native_c_prior()
             observed=getattr(app,"_c_observed",None)
             if ref is not None and observed is not None and len(observed)>9 and observed[9] in ("scheduled","running","handoff","goal_paused"):
@@ -548,6 +567,7 @@ class CompanionHost(Host):
             # between the user's menu opening and clicking it. No other
             # route/revision/request may inherit that trusted choice.
             matched=next((x for x in current if x.application is choice.application
+                and x.intent_request_id==choice.intent_request_id
                 and (x.task_id,x.revision)==(choice.task_id,choice.revision)
                 and (x.route==choice.route or choice.route=="P" and x.route=="C")),None)
             if matched is None:return False
@@ -576,7 +596,7 @@ class CompanionHost(Host):
                 # Capture promotion/start gap; a failed initial activation
                 # cannot leave an independently admitted task behind.
                 if c._busy is not None and c._owner_authority is c._active:return False
-                if c._owner_release_unknown is not None:return False
+                if not self._text_lane_available(c,a):return False
             return a.ingress.admit_text(text,source_epoch=source_epoch)
 
     def native_first_stop(self,owner,task_id,revision):
@@ -845,7 +865,7 @@ class CompanionHost(Host):
             # current target; no task ID or grant minted by this projection.
             c=self._interaction_consent
             with c._lock:
-                text_ok=not c._closed and not c._durable_unknown and c._owner_release_unknown is None
+                text_ok=self._text_lane_available(c,first)
             rows=() if projection is None else projection["records"]
             stop_ok=any((r.get("route")=="C" and r.get("status") in ("computer_scheduled","computer_running","computer_deferred")
                          or r.get("route")=="D" and r.get("status") in ("dsh_submitted","dsh_queued","dsh_running","dsh_result_unknown"))
@@ -872,6 +892,10 @@ class CompanionHost(Host):
                     if not stop_ok:
                         stop_ok=any(self._pending_c1_stop_binding(first,p,verify=False) is not None
                                     for p in first.ingress._turns.values())
+                    if not stop_ok:
+                        plan=first.ingress._intent_wait
+                        stop_ok=(plan is not None and plan.deadline>first.ingress._now()
+                                 and plan.original.profile is self.assistant and plan.original.project==self.dsh_project)
                     if not stop_ok:
                         stop_ok=any(k.confirmed and k.deadline>time.monotonic_ns()
                                     and k.profile is self.assistant and k.project==self.dsh_project

@@ -686,6 +686,18 @@ class FirstOwnerIPC:
                 # Exact authenticated PRE-REQUEST technical refusal. Never
                 # an ambiguous POST or forged native action authorization.
                 return {"v":2,"op":"unavailable","request_id":rid,"header_hash":digest(h),"target_set_hash":h["target_set_hash"]}
+            # A stuck first HTTP stream must not retain the only pending
+            # provider slot. A transferred job is outside this table. Leave
+            # allocating claim workers to their own barrier and release path.
+            for old in tuple(self._active.values()):
+                prior=old.header.get("direct_grant",{}).get("c3_intent_generation")
+                if (prior is not None and prior<h["direct_grant"]["c3_intent_generation"]
+                        and old.state in ("running","await_claim") and old.execution_barrier is None):
+                    if old.state=="await_claim":
+                        self._cancel(old)  # queued, has not entered the allocator
+                    else:
+                        self._retire(old)
+                        if old.task is not None:old.task.cancel()
         wait=self._wait_for_pending_frame(h)
         if callable(wait):
             # Keep reader free for the metadata message on this very
