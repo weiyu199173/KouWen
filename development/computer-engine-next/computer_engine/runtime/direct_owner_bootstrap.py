@@ -403,7 +403,7 @@ class DirectOwnerBootstrap:
                     if fresh:
                         states=("completed","stopped","interrupted","paused") if slot is not None and slot.parked_for_new else ("completed","stopped","interrupted")
                         if goal.state not in states:return None
-                    elif goal.state not in ("running","paused","handoff","completed","stopped","interrupted"):
+                    elif goal.state not in (("running","paused","handoff","completed","stopped","interrupted") if initial else ("running","paused","handoff")):
                         # A previous real C candidate may be in retirement
                         # during a very fast subsequent complete utterance.
                         # Reserve the exact current target manifest for A
