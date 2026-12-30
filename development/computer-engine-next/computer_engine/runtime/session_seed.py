@@ -697,6 +697,16 @@ class SessionSeed:
                         and not key_nav_receipt_matches(self._c2_action_cmd,reply)):
                     self._c2_count("native","c3KeyNavReceiptRejected")
                     return
+            if ok and self.c3_pointer_profile():
+                metrics=getattr(self.provider,"_kouwen_timing",None)
+                if metrics is not None:
+                    try:
+                        from .visual_grounding import grounding_geometry
+                        cmd=self._c2_action_cmd or self.command
+                        if cmd.as_written==self._action.line:
+                            record=grounding_geometry(cmd,self._action.identity,reply,space=self.space)
+                            if record is not None:metrics.geometry(record)
+                    except Exception:pass  # Diagnostics never gate the original ACK.
             from .verified_readback import COMMAND_CLOCK_FIELD
             self._ack={"cmd_id":cmd_id,"ok":ok,"at":reply["at"]}
             if failure is not None:self._ack["observed"]={"kouwen_c3_pointer_failure":failure.wire()}

@@ -162,6 +162,22 @@ def core(s):
         let c3_receipt=if c3_pointer{
             Some(self.b.input.take_owner_c3_pointer_receipt().filter(|r|r.matches_line(&line))
                 .ok_or("C3 actual checked pointer receipt unavailable after original post")?)
+        }else{None};
+        // Anonymous diagnostic only, from the already checked original post.
+        let c3_geometry=if c3_receipt.is_some()&&std::env::var_os("KOUWEN_CORE_METRICS").as_deref()==Some(std::ffi::OsStr::new("1")){
+            (||->Option<Value>{
+                let m=mapping?;let seq=c.frame_seq?;
+                let pixels=match &line{
+                    Line::Drag{x1,y1,x2,y2}=>vec![[*x1,*y1],[*x2,*y2]],
+                    _=>{let(x,y)=line.point()?;vec![[x,y]]}
+                };
+                let posted:Vec<_>=events.iter().filter_map(|e|match e{
+                    plan::PlannedEvent::MouseMove{x,y}=>Some([2*(x.floor() as i64),2*(y.floor() as i64)]),_=>None
+                }).collect();
+                if posted.len()!=pixels.len(){return None}
+                let points:Vec<_>=pixels.iter().zip(posted.iter()).map(|(p,g)|[p[0],p[1],g[0],g[1]]).collect();
+                Some(json!({"v":1,"frame_seq":seq,"frame":m.frame,"points":points,"mark_box":[]}))
+            })()
         }else{None};''')
     s=once(s,'''                Line::Click{x,y,..}=>{
                     let (gx,gy)=mapping.ok_or("C2 click frame mapping missing")''','''                // Same native positive field proof originates ONLY in a
@@ -177,6 +193,7 @@ def core(s):
         ) {''')
     s=once(s,'''        if checked_c2_scroll{
             result["kouwen_c2_scroll"]''','''        if let Some(r)=c3_receipt{result["kouwen_c3_pointer"]=json!(r);}
+        if let Some(g)=c3_geometry{result["kouwen_c3_geometry"]=g;}
         if checked_c2_scroll{
             result["kouwen_c2_scroll"]''')
     return s

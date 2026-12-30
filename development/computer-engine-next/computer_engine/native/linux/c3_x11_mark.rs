@@ -293,7 +293,7 @@ impl NativeEffects for X11Mark{
         let result=self.renderer.as_mut().ok_or("native mark renderer unavailable")?.paint(r);
         if let Err(e)=result{self.renderer.take();return Err(e)}
         if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){eprintln!("kw_ink kind=circle")}
-        Ok(C3MarkReceipt{v:1,kind:"circle",mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:TTL_MS as u32})
+        Ok(C3MarkReceipt{v:1,kind:"circle",mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:TTL_MS as u32,geometry:Some([i32::from(r.x),i32::from(r.y),i32::from(r.w),i32::from(r.h)])})
     }
     fn c3_annotation_available(&self)->bool{self.c3_mark_available()}
     fn c3_annotation_text_available(&self)->bool{self.active&&self.renderer.as_ref().is_some_and(|r|r.text.is_some())}
@@ -314,7 +314,7 @@ impl NativeEffects for X11Mark{
             self.renderer.take();return Err(e)
         }
         if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){eprintln!("kw_ink kind={}",shape.kind())}
-        Ok(C3MarkReceipt{v:2,kind:shape.kind(),mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:shape.ttl_ms()})
+        Ok(C3MarkReceipt{v:2,kind:shape.kind(),mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:shape.ttl_ms(),geometry:None})
     }
     // Never inherit the old generic registered-app/legacy draw adapter.
     fn open(&mut self,_:&str,_:Option<TargetBinding>,_:bool)->Result<Value,String>{Err("C3 mark is presentation only".into())}

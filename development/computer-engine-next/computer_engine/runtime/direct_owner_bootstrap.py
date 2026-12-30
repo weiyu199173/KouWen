@@ -596,6 +596,7 @@ class DirectOwnerBootstrap:
             p.provider=reserve_direct_first(self.owner.cfg,self.receiver,owner_current=p.provider_current)
             if p.provider is None:raise ValueError("direct configured provider unavailable")
             p.provider._kouwen_timing=self.metrics
+            p.provider._kouwen_c3_coordinate_frame=is_c3_trial(self.selection.c_trial)
             def current(h,b):return h==p.header and p.request_current() and (b is None or all(getattr(b,k)==h[k] for k in FIELDS))
             cap=int(self.owner.cfg.max_tokens)
             if not 1<=cap<=16384:raise ValueError("invalid direct token cap")

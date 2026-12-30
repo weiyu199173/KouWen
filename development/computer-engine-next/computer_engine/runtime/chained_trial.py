@@ -157,9 +157,18 @@ C3_COORDINATE_PROMPT=(
     "\nFor pointer coordinates use integer X,Y on the attached full screenshot's 0–1000 grid, "
     "not JPEG pixels, desktop pixels or a square padded image. X is the fraction across the actual image width; "
     "Y is independently the fraction down the actual image height. (500,500) is the image centre. "
-    "Choose the centre of the visible target; do not use the region's edge or infer from an old image. "
+    "Find the visible target bounding box, calculate its midpoint in the current image, then normalize each axis independently. For a circle, enclose the actual requested element, not a nearby duplicate or blank area. Never guess from an old image. "
     "For scroll only X,Y use this grid; DX,DY are scroll amounts, not positions."
 )
+
+def c3_frame_coordinate_prompt(width,height):
+    if type(width) is not int or type(height) is not int or not 0<width<=65535 or not 0<height<=65535:return ""
+    return (f"\nThe current full JPEG is exactly {width} pixels wide and {height} pixels high. "
+            f"Convert a visual target midpoint (px,py) to X=round(1000*px/{width}), Y=round(1000*py/{height}). "
+            "Origin is top-left; X increases right, Y increases down. "
+            "The receiver maps each grid integer to floor(value*dimension/1000), clamped to the last pixel. "
+            "Independently normalize both drag endpoints; for radius R use the mean of image width and height. "
+            "Never use the physical desktop size, a model-resized square, or an earlier image.")
 
 C3_CONTINUE_PROMPT=(
     "\nC3 exact reviewed native pointer profile: for the JSON action field exactly ONE complete action line, no prose or second line. "
@@ -171,6 +180,6 @@ C3_CONTINUE_PROMPT=(
     "attested native same safe editable focus (Return requires native navigation or positive multiline document proof). Every action requires actual "
     "native acknowledgement, settled input and a fresh actual observation before the next. "
     "Settlement is not semantic effect success. Only the independent whole-goal check establishes completion; "
-    "a planning resource slice or one action never establishes it."
+    "a planning resource slice or one action never establishes it. If the observed mark misses its intended visible item, re-ground on the new image, correcting the mark using existing annotation operations instead of repeating its previous coordinates."
     + C3_COORDINATE_PROMPT
 )

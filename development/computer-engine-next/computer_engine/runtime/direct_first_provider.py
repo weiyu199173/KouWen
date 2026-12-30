@@ -137,6 +137,11 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
                     discard_progress();raise ProviderError("C3 current progress unavailable")
             messages=[Message("system",messages[0].content+getattr(self,"_kouwen_c3_prompt",C2_CONTINUE_PROMPT)
                               +context(images[0])+progress),messages[1]]
+        if (getattr(self,"_kouwen_c3_coordinate_frame",False) and not self._direct_effect and len(images)==1
+                and len(messages)==2 and messages[0].role=="system"):
+            from freefall.types import Message
+            from .chained_trial import c3_frame_coordinate_prompt
+            messages=[Message("system",messages[0].content+c3_frame_coordinate_prompt(images[0].width,images[0].height)),messages[1]]
         # Original Freefall DeepSeek streaming path, no extra HTTP client.
         self._kouwen_role="verify" if self._direct_effect else "continuation" if continuation else "first"
         previous=self.timing

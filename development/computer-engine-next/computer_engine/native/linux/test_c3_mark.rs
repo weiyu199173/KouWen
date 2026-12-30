@@ -48,11 +48,11 @@ impl NativeEffects for Mark{
  fn c3_annotation(&mut self,seq:u32,a:&Annotation)->Result<C3MarkReceipt,String>{
     self.annotations.borrow_mut().push(a.clone());
     Ok(C3MarkReceipt{v:2,kind:a.kind(),mapped:self.bad.get()!=1,input_passthrough:true,
-                     frame_seq:seq,ttl_ms:if self.bad.get()==2{10}else{a.ttl_ms()}})
+                     frame_seq:seq,ttl_ms:if self.bad.get()==2{10}else{a.ttl_ms()},geometry:None})
  }
  fn c3_circle(&mut self,seq:u32,center:[i64;2],radius:i64)->Result<C3MarkReceipt,String>{
     self.calls.borrow_mut().push((seq,center,radius));
-    Ok(C3MarkReceipt{v:1,kind:"circle",mapped:self.bad.get()!=1,input_passthrough:true,frame_seq:seq,ttl_ms:if self.bad.get()==2{2500}else{10000}})
+    Ok(C3MarkReceipt{v:1,kind:"circle",mapped:self.bad.get()!=1,input_passthrough:true,frame_seq:seq,ttl_ms:if self.bad.get()==2{2500}else{10000},geometry:None})
  }
  fn frame(&mut self,_:u32,_:&CapturePlan,_:[u32;2]){}
  fn frame_lost(&mut self){self.clear()}

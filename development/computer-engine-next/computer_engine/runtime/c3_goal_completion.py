@@ -111,6 +111,9 @@ async def check_observed_goal(seed,brain,frame,result_text=None):
         witness=effect._goal_witness;witness._read_only=None
         q=whole_goal_question();q.options=[GOAL_ESTABLISHED,GOAL_INCOMPLETE,GOAL_UNKNOWN]
         q.instructions+=" If the current evidence definitively shows more work needed, choose whole_goal_not_complete. Otherwise uncertain, choose whole_goal_incomplete_or_unknown."
+        from .c3_display_mark import MARK_VERBS
+        if getattr(getattr(seed,"_action",None),"verb",None) in MARK_VERBS:
+            q.instructions+=" A mark merely being present or acknowledged does not establish the goal. Verify its actual visible relationship to the requested item; a mark on a neighboring item, wrong duplicate or blank space is not complete. If clearly misplaced select whole_goal_not_complete."
         if result_text is not None:
             from .c3_goal_progress import _text
             if not _text(result_text,512,2048):return None

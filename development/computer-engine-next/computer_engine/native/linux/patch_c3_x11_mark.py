@@ -12,6 +12,7 @@ def core(s):
 #[derive(Debug,Clone,Copy,PartialEq,Eq,serde::Serialize)]
 pub struct C3MarkReceipt{
     pub v:u8,pub kind:&'static str,pub mapped:bool,pub input_passthrough:bool,pub frame_seq:u32,pub ttl_ms:u32,
+    #[serde(skip)] pub geometry:Option<[i32;4]>,
 }
 fn c3_circle_line(line:&str)->Option<([i64;2],i64)>{
     let mut w=line.split_whitespace();
@@ -87,7 +88,14 @@ pub trait NativeEffects {
         // Only actual visual mark changed the display. It is not a physical
         // action, and no pointer/button/keyboard event is posted.
         self.mark_owner_visual_mutation();
-        Ok(json!({"kouwen_c3_mark":receipt}))
+        let mut result=json!({"kouwen_c3_mark":receipt});
+        if std::env::var_os("KOUWEN_CORE_METRICS").as_deref()==Some(std::ffi::OsStr::new("1")){
+            if let Some([gx,gy,w,h])=receipt.geometry{
+                result["kouwen_c3_geometry"]=json!({"v":1,"frame_seq":seq,"frame":m.frame,
+                    "points":[[x,y,2*i64::from(gx)+i64::from(w),2*i64::from(gy)+i64::from(h)]],"mark_box":[w,h]});
+            }
+        }
+        Ok(result)
     }
     fn run(&mut self, c: &WireCommand) -> Result<Value, String> {''')
     # Releasing physical input does not cancel the user's board. Escape,

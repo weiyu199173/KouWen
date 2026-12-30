@@ -4,6 +4,8 @@ from math import ceil,isfinite
 from threading import Lock
 from time import monotonic_ns
 import json
+from copy import deepcopy
+from .visual_grounding import GEOMETRY_WINDOW,checked_geometry_record
 
 MARKER="KOUWEN_DIRECT_TIMINGS_V1"
 PREFIX=b"kouwen-native-timings-v1 "
@@ -70,7 +72,7 @@ ACTION_SPANS=("reserveFrameAge","reserveToFirstInputIntent","inputIntentToAck","
 
 class DirectTiming:
     def __init__(self):
-        self._lock=Lock();self._counts=Counter();self._samples={};self._emitted=False
+        self._lock=Lock();self._counts=Counter();self._samples={};self._emitted=False;self._geometry=deque(maxlen=GEOMETRY_WINDOW)
     def count(self,lane,name):
         with self._lock:self._counts[lane,name]+=1
     def sample(self,lane,name,value):
@@ -79,9 +81,12 @@ class DirectTiming:
             k=(lane,name)
             if k not in self._samples:self._samples[k]=deque(maxlen=WINDOW)
             self._samples[k].append(value)
+    def geometry(self,record):
+        if checked_geometry_record(record):
+            with self._lock:self._geometry.append(deepcopy(record))
     def snapshot(self):
         with self._lock:
-            counts=dict(self._counts); samples={k:tuple(x) for k,x in self._samples.items()}
+            counts=dict(self._counts); samples={k:tuple(x) for k,x in self._samples.items()}; geometry=deepcopy(list(self._geometry))
         out={}
         for lane in (*ROLES,"native"):
             cn=ACTION_COUNTS if lane=="native" else COUNTS
@@ -96,7 +101,7 @@ class DirectTiming:
             optional=FRAME_COUNTS+C2_NATIVE_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else EFFECT_COUNTS if lane=="verify" else C2_CONTINUATION_COUNTS)
             cn=(*cn,*(n for n in optional if (lane,n) in counts))
             out[lane]={"counts":{n:counts.get((lane,n),0) for n in cn},"samples":durations}
-        return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out}
+        return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out,**({"geometry":geometry} if geometry else {})}
     def emit_once(self):
         if self._emitted:return
         self._emitted=True
@@ -109,13 +114,13 @@ def checked_summary(raw):
     # Parent's selected process, bounded public numeric vocabulary only.
     # Never forward free-form child stdout, nested keys/strings or IDs.
     try:
-        if not isinstance(raw,bytes) or len(raw)>8192 or not raw.startswith(PREFIX):return None
+        if not isinstance(raw,bytes) or len(raw)>16384 or not raw.startswith(PREFIX):return None
         def pairs(items):
             d=dict(items)
             if len(d)!=len(items):raise ValueError("duplicate timing field")
             return d
         out=json.loads(raw[len(PREFIX):],object_pairs_hook=pairs)
-        if (set(out)!={"schema","evidence","window","lanes"} or type(out["schema"]) is not int or out["schema"]!=1
+        if (set(out)-{"geometry"}!={"schema","evidence","window","lanes"} or type(out["schema"]) is not int or out["schema"]!=1
                 or out["evidence"]!="original-owner-boundaries" or type(out["window"]) is not int or out["window"]!=WINDOW
                 or set(out["lanes"])!=set((*ROLES,"native"))):return None
         for lane,node in out["lanes"].items():
@@ -128,6 +133,8 @@ def checked_summary(raw):
                 if (set(v)!={"n","p50","p95"} or type(v["n"]) is not int or not 1<=v["n"]<=WINDOW
                         or any(type(v[k]) not in (float,int) or not isfinite(v[k]) for k in ("p50","p95"))
                         or not 0<=v["p50"]<=v["p95"]<2**53):return None
+        if "geometry" in out and (type(out["geometry"]) is not list or not 1<=len(out["geometry"])<=GEOMETRY_WINDOW
+                or not all(checked_geometry_record(r) for r in out["geometry"])):return None
         return out
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
 
