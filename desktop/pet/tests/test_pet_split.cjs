@@ -2228,7 +2228,7 @@ test('C/D summary opens unified reader only when exact receipt is still present'
  }
 });
 
-test('C readback uncertainty removes existing bubble, leaves truthful conversation and native Stop',()=>{
+test('C readback uncertainty is quiet, leaves truthful conversation and native Stop',()=>{
  const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0');
  const scope=id(99),running={requestId:id(1),taskId:id(101),revision:1,status:'computer_running',route:'C',text:''};
  const show=(r,stop)=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,
@@ -2236,7 +2236,7 @@ test('C readback uncertainty removes existing bubble, leaves truthful conversati
    nativeConversation:{scope,records:[r.status==='computer_unknown'?{...r,elapsedMs:2150}:r]}});
  show(running,true);
  assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
- assert.equal($('task-briefs').children.length,1);
+ assert.equal($('task-briefs').children.length,0);
  const unknown={...running,status:'computer_unknown'};
  // Visibility of the genuine native Stop is supplied independently by
  // Host; suppressing a verification detail must never hide/claim Stop.
@@ -2252,16 +2252,16 @@ test('C readback uncertainty removes existing bubble, leaves truthful conversati
  assert.equal(f.commands.length,0);
 });
 
-test('successful C clears live brief, creates no terminal bubble, retains real duration in chat',()=>{
+test('successful C stays quiet throughout, retains real duration in chat',()=>{
  const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0');
  const scope=id(99),running={requestId:id(1),taskId:id(101),revision:1,status:'computer_running',route:'C',text:''};
  const show=(r,stop)=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,
    nativeFirstControls:{text:true,stop},nativeFirstDecision:{scope,records:[r]},
    nativeConversation:{scope,records:[r.status==='computer_verified'?{...r,elapsedMs:1830}:r]}});
  show(running,true);
- assert.equal($('task-briefs').children.length,1);
+ assert.equal($('task-briefs').children.length,0);
  assert.equal($('stop').hidden,false);
- const completed={...running,status:'computer_verified'};
+ const completed={...running,status:'computer_verified',goalFeedback:'实际目标核验：96'};
  show(completed,true);
  assert.equal($('task-briefs').children.length,0);
  assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
@@ -2271,5 +2271,44 @@ test('successful C clears live brief, creates no terminal bubble, retains real d
  f.api.openConversation();
  assert.equal($('native-conversation-list').children.length,1);
  assert.match($('native-conversation-list').children[0].children[0].textContent,/电脑任务已核验.*用时 1\.8 秒/);
+ assert.equal($('native-conversation-list').children[0].children[1].textContent,'实际目标核验：96');
+ assert.equal(f.commands.length,0);
+});
+
+test('actual native voice-control observations never create intermediate C bubbles or stale rail, but genuine notice is brief',()=>{
+ const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0'),scope=id(987);
+ const base={phase:'idle',taskId:null,receiptCurrent:false,nativeMicControl:true,
+   nativeFirstControls:{text:true,stop:true},voice:{available:true,active:true,stage:'instruction',captureRevision:3,
+     hint:'正在聆听。',asrBusy:false,notice:null}};
+ const record=(n,status,route)=>({requestId:id(n),taskId:id(200+n),revision:1,status,text:'',...(route?{route}:{})});
+ const history=[];
+ const observe=(rows,detail=history)=>f.observe({...base,nativeFirstDecision:{scope,records:rows},nativeConversation:{scope,records:detail}});
+ // Same real Host snapshot shape, one microphone activation; no synthetic
+ // physical action or new authorization. Every intermediate view is quiet.
+ for(let n=1;n<=9;n++){
+  for(const status of ['queued','waiting','computer_admitted','computer_scheduled','computer_running','computer_handoff']){
+   const r=record(n,status,status.startsWith('computer_')?'C':null);
+   observe([r],status.startsWith('computer_')?[...history,r]:history);
+   assert.equal($('task-briefs').children.length,0,status);
+   assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+   assert.equal($('voice').hidden,false);assert.equal($('voice').dataset.micState,'on');
+  }
+  history.push(record(n,'computer_handoff','C'));
+ }
+ const answer={...record(100,'answer','A'),text:'独立回答',inputText:'自然问答'};
+ observe([history.at(-1),answer],[...history,answer]);
+ assert.equal($('task-briefs').children.length,1);
+ assert.match($('task-briefs').children[0].children[0].children[1].textContent,/独立回答/);
+ // No fake title or mandatory X for a genuinely rejected request; its own
+ // short lifetime expires and neither polling nor prior operation revives it.
+ f.step(9000);observe([history.at(-1)]);
+ const blocked=record(101,'blocked_visual','C');observe([blocked]);
+ const notice=$('task-briefs').children[0];assert.ok(notice);
+ assert.equal(notice.dataset.fixed,'false');assert.equal(notice.dataset.contentOnly,'true');
+ assert.equal(notice.children[0].children[0].textContent,'');
+ assert.match(notice.children[0].children[1].textContent,/未操作/);
+ f.step(9000);observe([blocked,history.at(-1)]);
+ assert.equal($('task-briefs').children.length,0);
+ assert.equal($('stop').hidden,false);assert.equal($('voice').dataset.micState,'on');
  assert.equal(f.commands.length,0);
 });

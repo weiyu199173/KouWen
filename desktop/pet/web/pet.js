@@ -268,6 +268,7 @@
           a.textContent=r.label+(r.elapsedMs===undefined?'':' · 用时 '+(r.elapsedMs<1000?r.elapsedMs+' ms':(r.elapsedMs/1000).toFixed(1)+' 秒'));
         }else a.textContent=r.label;
         item.append(a);
+        if(r.route==='C'&&r.reply){const result=document.createElement('p');result.className='conversation-message conversation-assistant';result.textContent=r.reply;item.append(result);}
         if(r.route==='D'&&finalWorkbenchAvailable){
           const scope=view.scope,link=document.createElement('button');link.type='button';link.className='conversation-dsh';
           link.textContent='在 DSH 中查看';
@@ -621,7 +622,7 @@
   const briefTitle=c=>c.title+(briefGoal(c)?' · '+briefGoal(c):'')+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
   // Only display the actual answer or status body; keep ordinals and
   // control identities in the model, not in conversational copy.
-  const bodyOnly=c=>c?.plainText===true||c?.firstInput===true&&
+  const bodyOnly=c=>c?.plainText===true||c?.firstNotice===true||c?.firstInput===true&&
     !c.status.startsWith('first-computer_')&&!c.status.startsWith('first-dsh_');
   const bubbleTitle=c=>c.status.startsWith('natural-')?
     c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);

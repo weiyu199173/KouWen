@@ -640,10 +640,17 @@
     unknown:['结果待核对','未取得可核对的完整结果，请勿自动重试。',true],
     withdrawn_unknown:['已撤回','本机已撤回；已送达内容仍需核对。',true]
   });
-  // Verification and the actual verified C result belong in the task/
-  // conversation detail, not a separate desktop notification to dismiss.
-  // Uncertainty remains uncertainty; real failures and Stop still notify.
-  const cVerificationDetails=new Set(['computer_deferred','computer_reobserved','computer_unknown','computer_verified','computer_goal_paused','computer_goal_queued','computer_goal_replacing','computer_interrupted']);
+  // Ordinary computer operation is quiet. Every admitted C goal/revision,
+  // progress, handoff, pause, Stop and result remains in truthful task/
+  // conversation detail; none is another desktop card to dismiss. A blocked
+  // request or real failure may need attention, but only a short notice.
+  // Before a route is known, queued/waiting is not a user-visible operation.
+  const cNoticeStatuses=new Set(['computer_update_unverified','computer_update_expired',
+    'blocked_visual','blocked_owner_input','provider_unavailable','not_admitted',
+    'route_not_authorized','unknown','withdrawn_unknown']);
+  const unclassifiedNoticeStatuses=new Set(['queue_retired','blocked_visual','blocked_owner_input',
+    'provider_unavailable','not_admitted','route_not_authorized','unknown','withdrawn_unknown']);
+  const unclassifiedWaitingStatuses=new Set(['queued','waiting']);
   function validGoalFeedback(r){
     return !Object.hasOwn(r,"goalFeedback")||(r.route==="C"&&r.status==="computer_verified"&&typeof r.goalFeedback==="string"&&r.goalFeedback.length>0&&r.goalFeedback.length<=1024&&r.goalFeedback===r.goalFeedback.trim()&&!/[\p{C}\u2028\u2029]/u.test(r.goalFeedback));
   }
@@ -666,13 +673,14 @@
          r.status.startsWith('dsh_')&&r.route!=='D')return null;
       seen.add(r.requestId);
       const [title,label,fixed]=firstLabels[r.status];
-      const detailOnly=r.route==='C'&&cVerificationDetails.has(r.status);
+      const notice=r.route==='C'?cNoticeStatuses.has(r.status):!r.route&&unclassifiedNoticeStatuses.has(r.status);
+      const detailOnly=r.route==='C'&&!notice||!r.route&&unclassifiedWaitingStatuses.has(r.status);
       const body=r.status==='answer'||r.status==='provisional'||r.status==='dsh_completed'?r.text:'';
       const summary=body&&r.status!=='dsh_completed'?boundedReplyPreview(body,false)||label:label;
       // The local display id is the immutable input request, not a task
       // control ID. No action/permission or DSH Session reference is exposed.
-      out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed&&r.status!=='answer'&&!detailOnly]),
-        firstInput:true,firstRoute:r.route||null,firstDetailOnly:detailOnly,ordinaryReadable:r.status==='answer',
+      out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed&&r.status!=='answer'&&!detailOnly&&!notice]),
+        firstInput:true,firstRoute:r.route||null,firstDetailOnly:detailOnly,firstNotice:notice,ordinaryReadable:r.status==='answer',
         firstQuestion:r.inputText||'',firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:r.goalFeedback||body||label,
         boundTaskId:r.taskId,boundRevision:r.revision,
         // Internal display latch only. The original Host's actual
@@ -774,9 +782,9 @@
     const streamHeads=new Map(), highestTurns=new Map();
     const firstKeys=new Set();let firstScope=null;
     let scope=null, highest=0, currentKey=null, currentGroup=null, lineage=null, revision=null;
-    let visible=[], tick=null, held=false, generation=0, ordinal=0;
+    let visible=[], tick=null, held=false, generation=0, ordinal=0, warningOrdinal=0;
     function clear(){
-      generation++;ordinal=0;records.clear();retired.clear();revokedRevisions.clear();
+      generation++;ordinal=0;warningOrdinal=0;records.clear();retired.clear();revokedRevisions.clear();
       taskOrdinals.clear();streamHeads.clear();highestTurns.clear();firstKeys.clear();firstScope=null;visible=[];
       currentKey=currentGroup=lineage=revision=null;scope=null;held=false;
     }
@@ -810,7 +818,7 @@
     function displayRates(){
       const out=new Map();
       const shown=visible.filter(k=>active(records.get(k)));
-      for(const k of shown)if(!records.get(k).fixed)out.set(k,held&&records.get(k).status!=='first-answer'?0:1);
+      for(const k of shown)if(!records.get(k).fixed)out.set(k,held&&records.get(k).status!=='first-answer'&&!records.get(k).firstNotice?0:1);
       // Pressure does not remove a card or change its elapsed progress.
       // Only the oldest displayed temporary card runs faster. The initial
       // eight-second budget remains the same; 1/2/3+ waiting cards produce
@@ -836,9 +844,9 @@
         r.left=Math.max(0,r.left-elapsed*rate);
         if(r.left===0)r.closed=true;
       }
-      // A reply is a brief notification, not a backlog of sticky tasks.
+      // An ordinary reply or failure notice is transient, not a backlog.
       // Its lifetime continues off-rail (reader open/all safety slots full).
-      for(const r of records.values())if(active(r)&&r.status==='first-answer'&&!visible.includes(r.key)){
+      for(const r of records.values())if(active(r)&&(r.status==='first-answer'||r.firstNotice)&&!visible.includes(r.key)){
         r.left=Math.max(0,r.left-elapsed);
         if(r.left===0)r.closed=true;
       }
@@ -847,9 +855,15 @@
       // One latest ordinary answer, not a queue of fixed task alerts.
       // Never close an independent C/D status, including Stop/approval.
       const ordinary=r=>r.firstInput===true&&r.firstRoute==='A'&&['first-waiting','first-queued','first-provisional','first-answer'].includes(r.status);
-      const latest=[...records.values()].filter(r=>ordinary(r)&&firstKeys.has(r.key))
-        .reduce((best,r)=>!best||r.ordinal>best.ordinal?r:best,null);
-      for(const r of records.values())if(ordinary(r)&&r!==latest)r.closed=true;
+      // At most the latest genuine first-route warning competes for a slot.
+      // Older warnings stay in the task list, never revived by stale polls.
+      // A shared animation tick needs no extra history array allocations.
+      let latest=null,warning=null;
+      for(const r of records.values()){
+        if(ordinary(r)&&firstKeys.has(r.key)&&(!latest||r.ordinal>latest.ordinal))latest=r;
+        if(r.firstNotice&&(!warning||r.warningOrdinal>warning.warningOrdinal))warning=r;
+      }
+      for(const r of records.values())if(ordinary(r)&&r!==latest||r.firstNotice&&r!==warning)r.closed=true;
       visible=visible.filter(k=>active(records.get(k)));
       // A shared visual flow may temporarily have count capacity but no
       // collision-free birthplace. It alone decides actual display admission.
@@ -899,15 +913,17 @@
         }
         firstKeys.add(key);
         if(!r){
-          records.set(key,{...fact,key,ordinal:++ordinal,closed:false,left:ttl,duration:ttl});
+          records.set(key,{...fact,key,ordinal:++ordinal,closed:false,left:ttl,duration:ttl,
+            ...(fact.firstNotice?{warningOrdinal:++warningOrdinal}:{})});
         }else{
           const answer=fact.status==='first-answer';
-          const closed=answer?false:r.closed&&!fact.fixed;
-          // A completed A starts its finite display budget at the real
-          // terminal, even if an earlier provisional timed out. Repeated
-          // terminal snapshots are handled above and cannot renew it.
+          const notice=fact.firstNotice&&(!r.firstNotice||r.status!==fact.status);
+          const fresh=answer||notice;
+          const closed=fresh?false:r.closed&&!fact.fixed;
+          // An actual answer or newly observed failure starts its finite
+          // display budget only once. Repeated polls cannot renew it.
           Object.assign(r,fact,{closed,firstBound:r.firstBound===true||fact.firstBound===true,
-            ...(answer?{left:ttl,duration:ttl}:{})});
+            ...(fresh?{left:ttl,duration:ttl}:{}),...(notice?{warningOrdinal:++warningOrdinal}:{})});
         }
       }
       for(const r of records.values())if(r.firstInput===true&&!r.firstTerminal&&!firstKeys.has(r.key))r.closed=true;
@@ -1042,6 +1058,7 @@
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
         ...(r.firstInput===true?{firstInput:true,firstRoute:r.firstRoute,firstQuestion:r.firstQuestion,firstDetail:r.firstDetail,boundTaskId:r.boundTaskId,boundRevision:r.boundRevision}:{}),
+        ...(r.firstNotice===true?{firstNotice:true}:{}),
         ...(r.ordinaryReadable===true?{ordinaryReadable:true}:{}),
         ...(r.ordinaryDshCompletion===true?{ordinaryDshCompletion:true,...(r.navigationTitle?{navigationTitle:r.navigationTitle}:{})}:{}),
         ...(r.visualOutcome===true?{visualOutcome:true}:{}),

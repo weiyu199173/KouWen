@@ -39,15 +39,16 @@ test('corruption, wrong route or oversize records deny display without fake stat
  h.feed({...old,nativeFirstDecision:{scope:'bad',records:[]}});assert.equal(h.view().records.some(x=>x.firstInput),false);
 });
 
-test('queued final reports no model send and exact stale queue terminal is fixed',()=>{
+test('unclassified waiting is silent and exact unsent failure is transient',()=>{
  const h=harness();
  h.feed(snapshot([record(1,'queued'),record(2,'answer','A','另一个有效答复')],id(999),old));
  const q=h.view().records.find(x=>x.status==='first-queued');
  assert.ok(q);assert.equal(q.fixed,false);assert.match(q.firstDetail,/尚未发送模型/);
+ assert.ok(!h.view().visible.some(x=>x.key===q.key));assert.equal(h.view().queued,0);
  h.feed(snapshot([record(1,'queue_retired'),record(2,'answer','A','另一个有效答复')],id(999),old));
- const r=h.m.select(q.key);assert.equal(r.status,'first-queue_retired');assert.equal(r.fixed,true);
+ const r=h.m.select(q.key);assert.equal(r.status,'first-queue_retired');assert.equal(r.fixed,false);assert.equal(r.firstNotice,true);
  assert.match(r.firstDetail,/没有发送模型/);assert.ok(h.view().records.some(x=>x.kind==='dsh'&&x.current));
- h.m.dismiss(q.key,0);h.feed(snapshot([record(1,'queue_retired')],id(999),old));
+ h.step(1001);h.feed(snapshot([record(1,'queue_retired')],id(999),old));
  assert.ok(!h.view().visible.some(x=>x.key===q.key));
 });
 
@@ -71,32 +72,35 @@ test('actual independent D observations retain task list with at most three visu
  assert.ok(h.view().records.some(x=>x.kind==='dsh'&&x.current));
 });
 
-test('deferred C updates distinguish reobservation from unresolved old effect or local withdrawal',()=>{
- for(const [status,fixed] of [['computer_update_unverified',true],['computer_update_expired',true],['computer_update_stopped',true],['computer_reobserved',false]]){
+test('deferred C updates disclose actual terminal without sticky operation notices',()=>{
+ for(const [status,notice] of [['computer_update_unverified',true],['computer_update_expired',true],['computer_update_stopped',false],['computer_reobserved',false]]){
   const h=harness();h.feed(snapshot([record(1,'computer_deferred','C')]));
   h.feed(snapshot([record(1,status,'C')]));
   const r=h.view().records.find(x=>x.status==='first-'+status);
-  assert.ok(r,status);assert.equal(r.fixed,fixed);assert.notEqual(r.status,'done');
+  assert.ok(r,status);assert.equal(r.fixed,false);assert.notEqual(r.status,'done');
+  assert.equal(h.view().visible.some(x=>x.key===r.key),notice);
+  h.step(1001);h.feed(snapshot([record(1,status,'C')]));
+  assert.equal(h.view().visible.length,0);assert.equal(h.view().queued,0);
  }
 });
 
-test('typed C state preserves independent D and real Stop/handoff stay fixed',()=>{
+test('all routine C states are detail-only; independent A/D and terminal latch remain',()=>{
  for(const status of ['computer_verified','computer_unknown','computer_stopped','computer_handoff']){
   const h=harness();
   const same=[record(2,'answer','A','独立回答'),record(3,'dsh_submitted','D')];
   h.feed(snapshot([record(1,'computer_running','C'),...same],id(999),old));
   const c=h.view().records.find(x=>x.status==='first-computer_running');
-  assert.ok(c);assert.equal(c.fixed,false);
+  assert.ok(c);assert.equal(c.fixed,false);assert.ok(!h.view().visible.some(x=>x.key===c.key));
   h.feed(snapshot([record(1,status,'C'),...same],id(999),old));
   const ended=h.m.select(c.key);
-  const silent=['computer_unknown','computer_verified'].includes(status);
-  assert.equal(ended.status,'first-'+status);assert.equal(ended.fixed,!silent);
-  if(silent)assert.ok(!h.view().visible.some(x=>x.key===c.key));
+  assert.equal(ended.status,'first-'+status);assert.equal(ended.fixed,false);
+  assert.ok(!h.view().visible.some(x=>x.key===c.key));
   assert.equal(h.view().records.find(x=>x.status==='first-answer').firstDetail,'独立回答');
   assert.equal(h.view().records.find(x=>x.status==='first-dsh_submitted').fixed,false);
   assert.ok(h.view().visible.length<=3);
   h.feed(snapshot([record(1,'computer_running','C'),...same],id(999),old));
   assert.equal(h.m.select(c.key).status,'first-'+status);
+  assert.ok(!h.view().visible.some(x=>x.key===c.key));
  }
 });
 
@@ -168,7 +172,7 @@ test('nine ordinary A replies each replace the prior notification and expire',()
   assert.equal(m.view(now).visible.length,0);assert.equal(m.view(now).queued,0);
  }
 });
-test('older C Stop/D terminal stays fixed while replacing A; hold never preserves old A',()=>{
+test('C Stop stays truthful detail, D terminal stays fixed while replacing A',()=>{
  const h=harness(),c=record(60,'computer_stopped','C'),d=record(61,'dsh_completed','D','任务终稿');
  h.feed(snapshot([c,d,record(1,'answer','A','答复一')]));
  const v=h.view(),old=v.visible.find(r=>r.status==='first-answer');
@@ -176,8 +180,9 @@ test('older C Stop/D terminal stays fixed while replacing A; hold never preserve
  h.feed(snapshot([c,d,record(2,'answer','A','答复二')]));
  assert.ok(!h.view().visible.some(r=>r.key===old.key));
  h.m.view(0,{hold:false});
- const final=h.view();assert.equal(final.visible.length,3);
- assert.ok(final.visible.some(r=>r.status==='first-computer_stopped'));
+ const final=h.view();assert.equal(final.visible.length,2);
+ assert.ok(!final.visible.some(r=>r.status==='first-computer_stopped'));
+ assert.ok(final.records.some(r=>r.status==='first-computer_stopped'&&!r.fixed));
  assert.ok(final.visible.some(r=>r.status==='first-dsh_completed'));
  assert.ok(final.visible.some(r=>r.firstDetail==='答复二'));
  assert.ok(!final.visible.some(r=>r.key===old.key));
@@ -198,7 +203,7 @@ test('conversation projection accepts only exact same-scope complete A and statu
  assert.equal(conversationFact(snapshot([a],scope)),null);
 });
 test('three pinned safety receipts cannot be evicted by A, and queued A expires',()=>{
- const h=harness(),c=record(60,'computer_stopped','C'),d=record(61,'dsh_completed','D'),d2=record(63,'dsh_stop_unknown','D');
+ const h=harness(),c=record(60,'dsh_failed','D'),d=record(61,'dsh_completed','D'),d2=record(63,'dsh_stop_unknown','D');
  h.feed(snapshot([c,d,d2]));h.feed(snapshot([c,d,record(1,'answer','A','新聊天')]));
  assert.equal(h.view().visible.filter(x=>x.fixed).length,3);
  assert.ok(!h.view().visible.some(x=>x.status==='first-answer'));
@@ -217,8 +222,8 @@ test('C verification detail never occupies a visible/queued slot or requires man
    return v;
   };
   let v=feed([record(1,'computer_running','C'),...base]);
-  const running=v.visible.find(r=>r.status==='first-computer_running');
-  assert.ok(running);assert.equal(v.visible.length,3);
+  const running=v.records.find(r=>r.status==='first-computer_running');
+  assert.ok(running);assert.equal(v.visible.length,2);assert.ok(!v.visible.some(x=>x.key===running.key));
   v=feed([record(1,'computer_unknown','C'),...base]);
   assert.equal(v.visible.length,2);assert.equal(v.queued,0);assert.equal(v.next,null);
   assert.ok(v.visible.some(r=>r.status==='first-dsh_stop_unknown'&&r.fixed));
@@ -240,25 +245,66 @@ test('C verification detail never occupies a visible/queued slot or requires man
   assert.equal(m.view(now,{hold:false}).queued,0);
  }
 });
-test('C verification processing is detail-only; real C errors and Stop still notify',()=>{
- for(const silent of ['computer_deferred','computer_reobserved']){
-  for(const terminal of ['computer_stopped','computer_update_unverified','computer_update_expired','computer_update_stopped','computer_handoff']){
-   const h=harness();
-   h.feed(snapshot([record(1,silent,'C')]));
-   const v=h.view();assert.equal(v.visible.length,0);assert.equal(v.queued,0);
+test('C processing and deliberate Stop are detail-only; only true failure warns transiently',()=>{
+ for(const silent of ['computer_admitted','computer_deferred','computer_reobserved','computer_scheduled','computer_running',
+    'computer_goal_queued','computer_goal_replacing','computer_goal_paused','computer_interrupted','computer_verified','computer_unknown',
+    'computer_stopped','computer_handoff','computer_update_stopped']){
+   const h=harness();h.feed(snapshot([record(1,silent,'C')]));
+   const v=h.view();assert.equal(v.visible.length,0,silent);assert.equal(v.queued,0,silent);
    assert.equal(v.records.length,1);assert.equal(v.records[0].status,'first-'+silent);
-   h.feed(snapshot([record(1,terminal,'C')]));
-   assert.equal(h.view().visible.length,1);assert.equal(h.view().visible[0].status,'first-'+terminal);
-   assert.equal(h.view().visible[0].fixed,true);
-  }
-  const h=harness();
-  h.feed(snapshot([record(1,silent,'C')]));
-  h.feed(snapshot([record(1,'computer_running','C')]));
-  assert.equal(h.view().visible[0].status,'first-computer_running');
  }
- // Genuine C failure to obtain a frame is not a verification observation.
- const h=harness();h.feed(snapshot([record(2,'blocked_visual','C')]));
- assert.equal(h.view().visible[0].status,'first-blocked_visual');
+ for(const status of ['computer_update_unverified','computer_update_expired','blocked_visual','blocked_owner_input','provider_unavailable',
+    'not_admitted','route_not_authorized','unknown','withdrawn_unknown']){
+   const h=harness();h.feed(snapshot([record(1,'computer_deferred','C')]));
+   h.feed(snapshot([record(1,status,'C')]));
+   const v=h.view();assert.equal(v.visible.length,1,status);assert.equal(v.visible[0].status,'first-'+status);
+   assert.equal(v.visible[0].fixed,false);assert.equal(v.visible[0].firstNotice,true);
+   h.m.view(0,{hold:true});h.step(1001);h.feed(snapshot([record(1,status,'C')]));
+   assert.equal(h.view().visible.length,0,status);assert.equal(h.view().queued,0,status);
+ }
+});
+
+test('many actual C goal observations never form a rail backlog, before or after route, hold, Stop or stale poll',()=>{
+ for(const manualAdmission of [false,true]){
+  const m=create({ttl:1000,manualAdmission});let seq=0,now=0;
+  const scope=id(999),base=[record(500,'dsh_completed','D'),record(501,'answer','A','独立真实答复')];
+  const feed=rs=>{
+   m.ingest(snapshot(rs,scope),{scope:'local-page',sequence:++seq},now);
+   let v=m.view(now,{hold:false});while(manualAdmission&&v.next&&v.visible.length<3){assert.ok(m.admit(v.next.key,now));v=m.view(now);}
+   assert.ok(!v.visible.some(x=>x.firstRoute==='C'||x.status==='first-queued'||x.status==='first-waiting'));
+   assert.equal(v.queued,0);assert.equal(v.visible.length,2);
+   return v;
+  };
+  // More than the 53 observations of the real report, with exact request IDs
+  // and the actual 3-latest Host-shaped window. No synthetic work receipts.
+  for(let n=1;n<=60;n++){
+   for(const status of ['queued','waiting','computer_admitted','computer_scheduled','computer_running','computer_handoff']){
+    const v=feed([record(n,status,status.startsWith('computer_')?'C':undefined),...base]);
+    assert.equal(v.records.find(x=>x.taskId===id(n)).status,'first-'+status);
+   }
+   feed([record(n,'computer_running','C'),...base]); // late nonterminal cannot revive terminal handoff
+  }
+  assert.equal(feed(base).records.filter(x=>x.firstRoute==='C').length,60);
+ }
+});
+
+test('transient first failure cannot accumulate or wait behind pinned D warnings',()=>{
+ for(const manualAdmission of [false,true]){
+  const m=create({ttl:1000,manualAdmission});let seq=0,now=0;
+  const ds=[record(60,'dsh_failed','D'),record(61,'dsh_completed','D'),record(62,'dsh_stop_unknown','D')];
+  const feed=rs=>{m.ingest(snapshot(rs),{scope:'local-page',sequence:++seq},now);let v=m.view(now);
+   while(manualAdmission&&v.next&&v.visible.length<3){assert.ok(m.admit(v.next.key,now));v=m.view(now);}
+   return v;};
+  feed(ds);
+  for(let i=1;i<=20;i++){
+   const v=feed([...ds,record(i,'computer_update_unverified','C')]);assert.equal(v.queued,1);
+   assert.equal(v.visible.filter(x=>x.fixed&&x.firstRoute==='D').length,3);
+  }
+  now+=1001;assert.equal(m.view(now,{hold:true}).queued,0);
+  const v=feed(ds);assert.equal(v.visible.length,3);assert.ok(v.records.some(x=>x.firstNotice));
+  assert.ok(m.dismiss(v.visible[0].key,now));assert.equal(m.view(now,{hold:false}).queued,0);
+  assert.ok(!m.view(now).visible.some(x=>x.firstNotice));
+ }
 });
 
 test('successful verified C is detail-only on both live transition and initial observation',()=>{
@@ -272,7 +318,7 @@ test('successful verified C is detail-only on both live transition and initial o
    return v;
   };
   const c=record(1,'computer_running','C');
-  if(fromRunning)assert.ok(feed([c,...base]).visible.some(r=>r.status==='first-computer_running'));
+  if(fromRunning){const running=feed([c,...base]);assert.ok(running.records.some(r=>r.status==='first-computer_running'));assert.ok(!running.visible.some(r=>r.status==='first-computer_running'));}
   const done={...c,status:'computer_verified'};
   const v=feed([done,...base]);
   assert.equal(v.visible.length,2);assert.equal(v.queued,0);assert.equal(v.next,null);
