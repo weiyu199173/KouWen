@@ -636,17 +636,34 @@ class DirectOwnerBootstrap:
                     old=suspended_resume.old if suspended_resume is not None else self._c2_last_transfer
                     goal=old[3]._c3_goal if old is not None and asdict(old[1])==g.get("prior_c") else None
                     if goal is not None:
-                        continuation_goal=goal.goal_text
+                        if ("C","continue") in targets.target("t1").allowed:continuation_goal=goal.goal_text
                         if suspended_resume is not None and goal.state=="paused":resumed=goal.goal_text
                 if suspended_resume is not None and (resumed is None or not suspended_resume.header_matches(header)):
                     raise ValueError("exact suspended-goal target required")
+                # Same-task cooperative reobserve: the exact retained Host
+                # final still seals local utterance identity, while the old
+                # *model selected* target/relationship/goal is already known.
+                # Only use it when the original actual handoff reports ready
+                # and matches the single retained target and exact raw hash.
+                revision_goal=None;revision_relation=None
+                if (is_c3_trial(self.selection.c_trial) and targets is not None and len(targets.targets)==1
+                        and targets.targets[0].alias=="t1" and suspended_resume is None):
+                    from dataclasses import asdict
+                    from .active_c_handoff import handoffs
+                    t=targets.targets[0];hs=handoffs(self.owner).get((b.profile_ref,t.task_id))
+                    previous=hs.latest_update if hs is not None else None
+                    if (hs is not None and hs.cooperative and hs.phase=="ready" and previous is not None
+                            and g.get("prior_c")==asdict(hs.prior) and b.request_id not in hs.retired_requests
+                            and ("C",previous.relation) in t.allowed
+                            and previous.matches(b,previous.relation,execution=t) and previous.goal):
+                        revision_goal,revision_relation=previous.goal,previous.relation
                 return FirstDecisionAttempt(b,p.provider,session=self.owner,verbs=verbs,frame_lease=p.lease,
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
                     on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial,
                     prior_verified_scroll=prior_scroll,allow_new_transition=g.get("c3_new_goal") is True,
-                    retained_goal=b.final_text if "c3_intent_plan" in g else self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else resumed,
-                    retained_goal_relation=g.get("c3_intent_plan","continue" if resumed is not None else "new"),continuation_goal=continuation_goal,
+                    retained_goal=b.final_text if "c3_intent_plan" in g else self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else revision_goal if revision_goal is not None else resumed,
+                    retained_goal_relation=g.get("c3_intent_plan",revision_relation or ("continue" if resumed is not None else "new")),continuation_goal=continuation_goal,
                     intent_plan="c3_intent_plan" in g,historical_context=g.get("c3_previous_context",""))
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:

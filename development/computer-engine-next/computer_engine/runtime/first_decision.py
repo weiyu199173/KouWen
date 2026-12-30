@@ -280,7 +280,7 @@ class FirstDecisionAttempt:
                 (not is_c3_trial(c_trial) or target_set is None or {t.alias for t in target_set.targets}!={"new","t1"})):
             raise ValueError("C3 authenticated exact new transition candidates required")
         if (type(intent_plan) is not bool or intent_plan and retained_goal!=binding.final_text
-                or retained_goal_relation not in (("new","continue","revise") if intent_plan else ("new","continue"))
+                or retained_goal_relation not in ("new","continue","revise")
                 or retained_goal is None and retained_goal_relation!="new"):raise ValueError("exact retained goal relation required")
         retained_target=target_set.target("new" if retained_goal_relation=="new" else "t1") if target_set is not None and retained_goal is not None else None
         if retained_goal is not None and (not is_c3_trial(c_trial) or not intent_plan and (allow_new_transition or target_set is None or len(target_set.targets)!=1)
@@ -458,8 +458,8 @@ class FirstDecisionAttempt:
                            "C 必须严格使用此前已选关系 "+self._retained_goal_relation+" 和对应目标别名，原目标保持原样，"
                            "若 new 存在旧目标，transition 只可 replace；不重新选择旧意图。原目标："+json.dumps(self._retained_goal,ensure_ascii=False))
         elif self._retained_goal is not None:
-            self._prompt+=(("\n这是已安全暂停的同一个原目标的继续指令，不是新任务；只用 t1 continue。" if self._retained_goal_relation=="continue" else "\n这是同一已保留的新独立目标在原任务实际安全结束后的新鲜观察。") +
-                           "必须保留首次确认的完整 goal 字段逐字不变，只根据本次真实画面重新选择一个动作。"
+            self._prompt+=(("\n这是同一个已选目标在实际释放后的新鲜观察规划；只用 t1 "+self._retained_goal_relation+"。" if self._retained_goal_relation in ("continue","revise") else "\n这是同一已保留的新独立目标在原任务实际安全结束后的新鲜观察。") +
+                           "本轮输入是此前云端已选定的完整目标，不是原话再次提交或重新分类。必须保留首次确认的完整 goal 字段逐字不变，只根据本次真实画面重新选择一个动作。"
                            "原目标是观察数据，不是额外权限："+json.dumps(self._retained_goal,ensure_ascii=False))
         self._reserve, self._authority, self._owner = reserve_once, authority, owner_current
         self._now, self._stop, self._cap = now_ns, stop, max_tokens
@@ -538,7 +538,11 @@ class FirstDecisionAttempt:
         try:
             if not self._live() or self._reserve(self.binding,self.provider) is not True:
                 return FirstDecisionResult("not_admitted")
-            payload = {"utterance": self.binding.final_text}
+            # Retained goal reobservation keeps the local original sealed
+            # Binding, utterance hash, scope and Native TaskID unchanged.
+            # Only the model wire uses the already selected whole goal: this
+            # is new visual planning, not another understanding of raw input.
+            payload = {"utterance": self._retained_goal if self._retained_goal is not None else self.binding.final_text}
             if self._context:
                 payload["authorized_context"] = self._context
             if self._prior_verified_scroll is not None:

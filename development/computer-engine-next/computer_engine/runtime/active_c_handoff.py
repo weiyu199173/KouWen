@@ -40,6 +40,7 @@ class FinalRef:
     utterance_id:str
     utterance_revision:int
     text_sha256:str
+    goal:str=field(default="",repr=False) # actual selected strict C goal, not another grant
     def matches(self,b,relation,*,execution=None):
         x=b if execution is None else execution
         return (self.revision,self.relation,self.utterance_id,self.utterance_revision,self.text_sha256)==(
@@ -209,7 +210,7 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
         if host_current(result,claim,prior.native_task_id,None if h.job.done() else h.seed._brain) is not True:
             result.lease.cancel()
             return CDispatchReceipt("not_admitted","Host update reservation retired",prior)
-        ref=FinalRef(x.revision,relation,b.utterance_id,b.utterance_revision,text_digest(b.final_text))
+        ref=FinalRef(x.revision,relation,b.utterance_id,b.utterance_revision,text_digest(b.final_text),d.goal if h.cooperative else "")
         ukey=(b.utterance_id,b.utterance_revision,x.revision)
         existing=h.updates.get(ukey)
         latest=h.latest_update
