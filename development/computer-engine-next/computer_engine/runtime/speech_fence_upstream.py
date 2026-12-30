@@ -8,6 +8,20 @@ def patch_tree(root,once):
                 return ExecResult(cmd,error="user_speech_pending: no input posted")
         if seed is not None and not seed.before_post(cmd, frame, item, s):
             return ExecResult(cmd, error="prepared_scope_unavailable: no input posted")''')
+    s=once(s,'''        if error or timing.extra.get("verdict") == "deny":
+            self._done_summary = None''','''        if error=="user_speech_pending: no input posted":
+            from computer_engine.runtime.c3_speech_fence import proves_unposted
+            seed=getattr(self,"_kouwen_session_seed",None)
+            if seed is not None and proves_unposted(seed,frame,s):
+                # Exact local veto, not physical failure/unknown ACK. The
+                # enclosing original run reobserves; do not fire killswitch.
+                self._done_summary=None
+                self._refused_turn=True
+                self._refused_line=None
+                if self._turn_actions and self._turn_actions[-1]==cmd.as_written:self._turn_actions.pop()
+                return
+        if error or timing.extra.get("verdict") == "deny":
+            self._done_summary = None''')
     p.write_text(s)
     p=root/"freefall/brain/loop.py";s=p.read_text()
     s=once(s,'''        prepared = seed if turn == 1 else None

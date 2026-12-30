@@ -42,6 +42,15 @@ async def before_post(seed,cmd,frame):
     await rt.wait_speech_release(seed)
     return True
 
+def proves_unposted(seed,frame,owner):
+    try:
+        mark=getattr(seed,"_kouwen_c3_speech_veto",None);ledger=seed.action_ledger
+        return (type(mark) is SpeechVeto and owner is seed._owner and owner.sent_cmd_id!=owner.cmd_id
+                and mark.identity==seed._identity(frame) and ledger.ready
+                and ledger.input_count==mark.input_count and ledger.display_count==mark.display_count
+                and seed._task_current())
+    except Exception:return False
+
 async def reobserve_unposted(seed,brain):
     """Replan a continuation only with zero additional physical input."""
     mark=getattr(seed,"_kouwen_c3_speech_veto",None)
