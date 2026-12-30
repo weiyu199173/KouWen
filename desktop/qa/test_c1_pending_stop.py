@@ -17,6 +17,9 @@ class PendingC1StopTests(unittest.TestCase):
         self.ingress=N(host=self.host,_turns={},_kept_c={},_intent_wait=None,_active_turn=None,
             _now=lambda:self.now,loop=N(call_soon_threadsafe=Mock()))
         self.ingress._claim_lane=MethodType(HostFirstIngress._claim_lane,self.ingress)
+        # C3 claim lookup is part of the shared Stop menu; a C1 fixture
+        # must bind the real method (and reject non-C3 synthetic turns).
+        self.ingress.pending_claim_target=MethodType(HostFirstIngress.pending_claim_target,self.ingress)
         self.ingress.stop=MethodType(HostFirstIngress.stop,self.ingress)
         self.ingress._expire_queued=Mock()
         self.app=N(_closing=False,dsh=None,ingress=self.ingress,native_c_prior=lambda:None,
