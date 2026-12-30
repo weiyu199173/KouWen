@@ -776,13 +776,8 @@ class HostFirstIngress:
     async def _prepost_intent(self,t):
         t.proven_unsent=True
         if t.ticket.input.intent_plan is not None:
-            # An authenticated exact not_admitted proves no provider POST.
-            # A future real frame rebind can retry visual planning only.
-            with self.host.lock:
-                plan=t.ticket.input.intent_plan
-                if (self._intent_wait is None and self._choice_seq(t)==self._intent_choice_seq
-                        and not t.veto.is_set() and plan.physical_alias not in t.target_veto):
-                    self._intent_wait=plan
+            # The same goal is still pending unless explicitly withdrawn.
+            # Never restore it from an older request after Stop or mute.
             return True
         return await self._drive_intent_only(t)
 
@@ -1288,9 +1283,8 @@ class HostFirstIngress:
             if t.veto.is_set() or not self._live(t):raise RuntimeError("retired")
             request=t.target_tx.request(a) if t.target_tx is not None else request_message(t.header,a,b.final_text,sel.context)
             t.request_sent=True
-            if t.ticket.input.intent_plan is not None:
-                with self.host.lock:
-                    if self._intent_wait is t.ticket.input.intent_plan:self._intent_wait=None
+            # The active turn serializes visual planning. A request write
+            # consumes no logical goal and grants no physical input.
             self._mark(t,"requestWriteStart")
             await self._send(t,request)
             self._mark(t,"requestWritten")
@@ -1445,6 +1439,15 @@ class HostFirstIngress:
                 with self.host.lock:
                     try:
                         if self._turns.get(t.ticket.binding.request_id) is t:
+                            plan=t.ticket.input.intent_plan
+                            if (plan is not None and self._intent_wait is plan and t.request_sent
+                                    and not t.proven_unsent and not t.intent_consumed):
+                                # Only a lost owner before accept may leave the goal
+                                # for a positively released replacement. Never repeat
+                                # an ambiguous POST on the same owner or retry input.
+                                lost=(self._physical_detached or self.generation!=t.ticket.binding.owner_generation
+                                      or self.pipe.closed or self.pipe.stopping)
+                                if t.accepted or t.terminal_seen or not lost:self._intent_wait=None
                             self._turns.pop(t.ticket.binding.request_id,None)
                             self._finish(t.ticket.input,t.ticket.selection,
                                          "retired" if t.superseded else

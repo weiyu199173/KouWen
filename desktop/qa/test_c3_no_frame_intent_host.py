@@ -265,3 +265,37 @@ class NoFrameHost(unittest.TestCase):
         self.assertEqual(self.calls,[final])
         self.assertEqual(len(self.writer.model_requests),self.initial)
         self.assertIsNone(self.app.native_c_prior())
+
+    def test_owner_loss_during_visual_planning_preserves_goal_without_old_accept(self):
+        from desktop.voice.test_continuous import Driver
+        from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess
+        final="synthetic voice final"
+        goal="independent synthetic objective"
+        self.writer.blind=True
+        self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=final):
+            driver=Driver(self,ordered=True)
+            src=self.open_voice(driver)
+            driver.utterance(3700,voiced=10,quiet=33)
+            plan=self.eventually(lambda:self.app.ingress._intent_wait)
+            self.writer.blind=False
+            self.writer.held_text.add(goal)
+            self.writer.plans[goal]=("C","new",goal)
+            self.frame()
+            pending=self.eventually(lambda:self.writer.pending)
+            self.launcher.loop.call_soon_threadsafe(self.writer.reader.feed_eof)
+            self.eventually(lambda:len(self.processes)==2 and not self.app.ingress._physical_detached)
+            self.eventually(lambda:pending["request_id"] not in self.app.ingress._turns)
+            self.assertIs(self.app.ingress._intent_wait,plan)
+            self.assertFalse(any(x["request_id"]==pending["request_id"] for x in self.writer.accepted))
+            peer=self.processes[1].writer
+            peer.app=self.app
+            peer.plans[goal]=("C","new",goal)
+            self.launcher.loop.call_soon_threadsafe(peer.push,dict(type="frame",sent=True,frame_seq=1))
+            ref=self.eventually(lambda:self.app.native_c_prior())
+            self.assertEqual(ref.task_id,plan.logical_task_id)
+            self.assertEqual(ref.owner_generation,self.app.generation)
+            self.assertEqual([x["text"] for x in peer.model_requests],[goal])
+            self.assertEqual(self.calls,[final])
+            self.assertTrue(self.consent.mute(self.owner))
+            self.assertTrue(src.join(2))
