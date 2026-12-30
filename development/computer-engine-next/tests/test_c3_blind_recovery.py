@@ -58,3 +58,17 @@ class Recovery(SelectedGoal):
         self.assertEqual(len(self.physical()),2)
         self.assertEqual(self.lanes,["first","continue","continue","continue","goal_check"])
         self.assertEqual(self.seed()._c3_noninput_turn_count,2)
+
+
+    async def test_dynamic_display_first_and_continuation_scroll_same_mapping(self):
+        self.proposal="scroll 500 500 0 120";self.desired=3
+        self.dynamic_first_scene=True
+        self.plans=["scroll 750 500 0 120","click 750 500"]
+        async def animate():
+            await self.frame("purple" if self.plan_count%2 else "orange",self.at+.15)
+        self.before_continuation=animate
+        await self.start_c();await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual([c["line"].split(" ")[0] for c in self.physical()],["scroll","scroll","click"])
+        self.assertEqual(self.lanes,["first","continue","continue","continue","goal_check"])
+        self.assertEqual(self.verify_count,0)

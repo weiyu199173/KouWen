@@ -491,6 +491,37 @@ class NativeFrameFactory:
         return (is_c3_trial(getattr(selection,"c_trial",None)) and self._c2_source_allowed(binding)
                 and C3_POINTER_CAPABILITY in self.owner.capabilities)
 
+    def _c3_display_observation_current(self,binding,identity,latest):
+        """Dynamic C3 model observation, not an input or action witness.
+        The exact action is bound separately after strict model parsing.
+        """
+        try:
+            from .verified_readback import native_clock_required
+            o=self.owner
+            if (not self._c3_source_allowed(binding) or not self.live()
+                    or type(identity) is not FrameIdentity or type(latest) is not FrameIdentity
+                    or binding.owner_generation!=self.generation or binding.frame_identity!=identity
+                    or latest!=self.latest or identity.epoch!=latest.epoch or identity.mapping!=latest.mapping
+                    or not 0<=latest.frame_seq-identity.frame_seq<16
+                    or o.platform!="linux" or o.mode!="drive" or o.consent is not True or "drive" not in o.modes
+                    or o.capture_mode!="screen" or o.private_capture or o.frames_held is not None
+                    or str(o.display)!=identity.mapping.display_ref or DISPLAY_WITNESS_CAPABILITY not in o.capabilities
+                    or not native_clock_required(o)):return False
+            rows=[(f,i) for f,i,_,_ in self._identities if identity.frame_seq<=i.frame_seq<=latest.frame_seq]
+            if (len(rows)!=latest.frame_seq-identity.frame_seq+1 or rows[0][1]!=identity
+                    or rows[-1][1]!=latest or rows[-1][0] is not self.latest_frame):return False
+            source=self.receipt_for(rows[0][0])
+            if source is None or not hex64(source.target_signature):return False
+            for n,(f,i) in enumerate(rows,identity.frame_seq):
+                r=self.receipt_for(f)
+                if (i.frame_seq!=n or i.epoch!=identity.epoch or i.mapping!=identity.mapping
+                        or r is None or r.source_kind!="x11_sync" or r.scope_kind!="screen"
+                        or r.target_signature!=source.target_signature or r.native_session!=o.id
+                        or r.display!=o.display or r.epoch(self.generation)!=identity.epoch or r.mapping()!=identity.mapping
+                        or self.identity_for(f)!=i):return False
+            return self.latest==latest and self.live() and self._c3_source_allowed(binding)
+        except Exception:return False
+
     def create_c3_target_witness(self,binding,frame,cmd,*,identity=None,max_age_ns=3_000_000_000):
         from .chained_trial import c3_command_allowed,C3_POINTER_VERBS
         try:
@@ -505,10 +536,10 @@ class NativeFrameFactory:
             if cmd.verb!="drag":
                 return self._create_point_witness(binding,frame,(cmd.args["x"],cmd.args["y"]),
                     c2=True,source_identity=identity,max_age_ns=max_age_ns,clip_c3=True)
-            # One exact bounded rectangle containing BOTH endpoints, their
-            # normal point margins and the entire straight drag corridor in
-            # every retained observation. Unrelated UI animation outside
-            # this region need not invalidate the real selected target.
+            # Both endpoints and the entire bounded straight corridor are
+            # inside the real selected display. C3 is a dynamic scene: every
+            # actual signed frame must keep its mapping/epoch/scope, but
+            # scene pixels are observations, not a frozen input permission.
             a=cmd.args
             return self._create_point_witness(binding,frame,(a["x1"],a["y1"]),
                 c2=True,source_identity=identity,max_age_ns=max_age_ns,
@@ -519,13 +550,14 @@ class NativeFrameFactory:
                               extra_point=None,clip_c3=False):
         """One local authorized point on the original signed frame.
 
-        This opt-in witness compares exact decoded RGB pixels of a fixed,
-        bounded neighborhood around the parsed model point in every retained
-        observation. It is neither a general window-recognition claim nor
-        an input grant. The caller still owns the exact separately admitted
-        command, lease ages, authority and independent action verification.
-        Private image bytes stay in the existing ring; only short-lived
-        per-witness content and crop digests are memoized.
+        Historical C1/C2 use exact decoded RGB pixels of a bounded ROI.
+        Selected C3 is instead a continuously observed, dynamic display
+        mapping: require real, fresh, contiguous signed observations of the
+        SAME selected display, source, epoch and physical coordinates. Do
+        not make changing content a semantic veto. The model reobserves the
+        actual effect and decides the next whole-goal step; the original
+        native gate, exact command, leases and physical settlement remain.
+        No pixel, frame, input grant or window identity is invented.
         """
         try:
             from .verified_readback import native_clock_required
@@ -585,7 +617,7 @@ class NativeFrameFactory:
                         and r.display==o.display and r.epoch(self.generation)==original.epoch
                         and r.mapping()==mapping and self.identity_for(f)==i)
 
-            if not screen_live() or not signed(frame,original):return None
+            if clip_c3 and not full_roi or not screen_live() or not signed(frame,original):return None
             cache={}
 
             def crop_digest(f,i):
@@ -620,7 +652,12 @@ class NativeFrameFactory:
                         if (i.frame_seq!=n or i.epoch!=original.epoch or i.mapping!=mapping
                                 or not signed(f,i)):
                             return False
-                    if not self.exact_target_current(original,latest):
+                    # C3 reviewer explicitly approved the selected display
+                    # for continuous control even while its content changes.
+                    # Signed exact frame/mapping and live scope above are the
+                    # physical target witness; no static-pixel equality gate.
+                    # Older C1/C2 retain their historical exact ROI contract.
+                    if not clip_c3 and not self.exact_target_current(original,latest):
                         expected=crop_digest(frame,original)
                         if expected is None or any(crop_digest(f,i)!=expected for f,i in rows):return False
                     return (screen_live() and self.latest==latest and self.latest_frame is rows[-1][0]
@@ -647,7 +684,10 @@ class NativeFrameFactory:
                 or binding.frame_identity.epoch!=self.mailbox.epoch
                 or not any(self.identity_for(f)==binding.frame_identity for f,_,_,_ in self._identities)):
             return None
-        witness=self.exact_target_current if target_current is None else target_current
+        # Reading the selected changing display is not permission to act:
+        # C3 still requires binding the actual strict proposed command later.
+        witness=((lambda i,latest:self._c3_display_observation_current(binding,i,latest))
+                 if allow_c3_target else self.exact_target_current if target_current is None else target_current)
         options={"scroll_witness_factory":self.create_scroll_target_witness} if allow_scroll_target else (
             {"c2_witness_factory":self.create_c2_target_witness} if allow_c2_target else
             {"c3_witness_factory":self.create_c3_target_witness} if allow_c3_target else {})

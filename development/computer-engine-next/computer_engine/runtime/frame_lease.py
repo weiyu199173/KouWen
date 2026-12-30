@@ -188,6 +188,11 @@ class FrameLease:
     def original_for_owner(self):
         """Recheck after model latency and again at final input boundary."""
         frame = self._original
+        if self._c3_factory is not None and self._c2_command is None:
+            # Dynamic model observation is not native input permission.
+            # The exact parsed C3 action must bind its own target first.
+            self.last_issue = "owner_witness_missing"
+            return None
         if frame is None:
             self.last_issue = "no_original"
             return None

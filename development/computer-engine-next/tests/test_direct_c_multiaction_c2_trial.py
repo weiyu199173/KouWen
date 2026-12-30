@@ -94,6 +94,8 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
                     text='{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
                 else:text=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=data["utterance"],proposal=self.proposal))
                 if self.first_wire_override is not None:text=self.first_wire_override
+                if c3 and getattr(self,"dynamic_first_scene",False):
+                    await self.frame("red",self.at+.15)
             elif isinstance(data,dict) and "questions" in data and c3:
                 # Only independent whole-goal read of one actual current
                 # frame in selected C3, never a per-action semantic check.
