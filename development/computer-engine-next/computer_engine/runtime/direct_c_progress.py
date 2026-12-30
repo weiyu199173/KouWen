@@ -56,6 +56,10 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                     value["goal_feedback"]=goal_feedback
                 if header.get("v")==2 and not valid_reply_wire(value):return
                 lane._emit(value)
+                # One immutable receipt for the current V2 owner. Never hold
+                # a plan, frame or action to resume from this reference.
+                if header.get("v")==2 and rt.selection.c_trial is None:
+                    rt.last_verified_v2=(ref,rt.scope_epoch,scope_key) if status=="verified" else None
                 if seed._c3_goal is not None and seed._c3_goal.selection is rt.selection:
                     seed._c3_terminal_status=status
                 if metrics is not None and reserve_ns is not None:

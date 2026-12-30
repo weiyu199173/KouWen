@@ -273,6 +273,21 @@ class DirectCScheduler:
                         or type(claim) is TargetClaim and (x.prior_revision!=previous.revision or x.native_task_id!=previous.native_task_id)
                         or previous.owner_generation!=b.owner_generation or previous.project_ref!=b.project_ref):
                     return reject("exact prior native execution grant unavailable","blocked_prior_outcome")
+            # V2 offers several mutually exclusive aliases. A verified old
+            # target offered for revision is not the selected "new" binding.
+            # Never relax C1/C2/C3 transition or physical readiness gates.
+            if (prior_g is not None and h["v"]==2 and permit.runtime.selection.c_trial is None
+                    and type(claim) is TargetClaim and proposal.alias=="new" and d.relation=="new"
+                    and x.revision==1 and x.native_task_id is None and x.prior_revision is None
+                    and x.task_id!=prior_g["task_id"] and previous is None):
+                old=refs.get((x.profile_ref,prior_g["task_id"]))
+                if (type(old) is NativeCTaskRef and asdict(old)==prior_g
+                        and getattr(permit.runtime,"last_verified_v2",None)==(
+                            old,b.authority_epoch,permit.runtime.key(h,g))
+                        and o.tasks.get(old.native_task_id) is not None
+                        and o.tasks.get(old.native_task_id).status=="done"
+                        and old.native_task_id not in o.stopped):
+                    prior_g=None
             if (not continuation and (d.relation!="new" or prior_g is not None and slot is None)) or permit.native_ref is not None:
                 return reject("same-task update requires actual Host retention and release/effect handoff","blocked_prior_outcome")
             from .active_c_handoff import handoffs

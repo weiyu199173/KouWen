@@ -222,6 +222,7 @@ class DirectOwnerBootstrap:
         self.ws=owner.ws;self.pending=self.executing=None;self.closed=False
         self.scope_epoch=None;self.scope_key=None;self.scheduler=None
         self.c1_verified_scroll=None # only previous independently verified direction in exact scope
+        self.last_verified_v2=None  # Legacy multi-target metadata only. No action or input authority.
         self._c2_last_transfer=None # one exact original transfer, independent of visual outcome
         self._c3_new_goal=None # one Host-retained independent goal, no task/physical claim
         self._c3_suspended=[] # bounded retired original queued goals, no active permit
