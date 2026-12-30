@@ -1,9 +1,11 @@
 """Actual original owner transfer when the Host misses its first claim."""
 import asyncio,json
 from . import test_c3_physical_release as fixture
+from . import test_c3_admission_recovery as admission_fixture
 from computer_engine.runtime.multi_target_wire import cancel_message
 
 class OrphanRecovery(fixture.PhysicalRecovery):
+    _old_unknown=admission_fixture.AdmissionRecovery._old_unknown
     async def _stop_before_claim_seen(self,*,held_unknown=False):
         send=self.ws.send;working=asyncio.Event();block=asyncio.Event()
         async def hold_working(raw):
@@ -97,6 +99,38 @@ class OrphanRecovery(fixture.PhysicalRecovery):
         self.assertFalse(await asyncio.wait_for(asyncio.shield(rt._c3_physical_recovery.worker),2))
         self.assertEqual(len(self.physical()),1)
         self.assertEqual(len(self.cleanup),2)
+
+    async def test_same_voice_generation_exact_old_unknown_positive_release_allows_new(self):
+        prior,seed=await self._old_unknown()
+        self.desired=4
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        fresh=await self._new_no_prior(2);await self.finish()
+        self.assertNotEqual(fresh["native_ref"]["task_id"],prior["task_id"])
+        self.assertNotEqual(fresh["native_ref"]["native_task_id"],prior["native_task_id"])
+        self.assertEqual(len(self.physical()),4)
+        self.assertEqual(seed._c3_terminal_status,"interrupted")
+        self.assertNotIn("release all",[cmd["line"] for cmd in self.commands])
+        self.assertEqual(self.states[-3:],["interrupted","running","verified"])
+
+    async def test_same_voice_generation_positive_old_held_report_must_not_be_faked(self):
+        prior,seed=await self._old_unknown()
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        self.s.state["held"]=["synthetic held"]
+        await self._new_no_prior(2,should_schedule=False)
+        self.assertEqual(len(self.physical()),3);self.assertNotIn("release all",[cmd["line"] for cmd in self.commands])
+        self.assertEqual(seed._c3_terminal_status,"unknown")
+
+    async def test_same_voice_generation_active_old_task_never_preempted_by_plain_orphan_new(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        prior=(await self.start_c())["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        old_job=self.s.job
+        await self._new_no_prior(2,should_schedule=False)
+        self.assertIs(self.s.job,old_job);self.assertFalse(old_job.done())
+        self.assertEqual(self.s.current,prior["native_task_id"])
+        self.release_continuation.set();await self.finish()
+        self.assertEqual(len(self.physical()),3)
+        self.assertEqual(self.states[-1],"verified")
 
     async def test_same_voice_generation_unknown_no_prior_cannot_cleanup_or_resume(self):
         old,seed=await self._lose_original_ack()

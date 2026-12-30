@@ -1,8 +1,10 @@
 """Recover a prior native voice transfer the Host never learned.
 
-No reconstructed Host ref/alias or execution grant. Only a new authenticated
-voice generation, a plain independent NEW model claim, and this owner's exact
-old retired transfer can enter physical settlement. An unproved old release
+No reconstructed Host ref/alias or execution grant. A plain independent NEW
+model claim in the same or a newer authenticated voice generation can use
+this owner's exact old retired, positively settled transfer. Only a newer
+generation may initiate fixed release recovery when not yet positively
+settled; the same generation is not another permission requirement. An unproved old release
 cannot block cloud understanding, and cannot authorize a new physical post.
 """
 import asyncio
@@ -29,7 +31,7 @@ class NativeOrphan:
                 and p.request_current() is True and p.phase=="accepted" and p.accepted["route"]=="C"
                 and p.accepted["relation"]=="new" and p.accepted["task_id"]==h["task_id"]
                 and h.get("v")==2 and h["source"]=="voice"
-                and type(before) is int and type(now) is int and before<now==rt._c3_voice_generation
+                and type(before) is int and type(now) is int and before<=now==rt._c3_voice_generation
                 and old.header["source"]=="voice" and old.header["authority_epoch"]==h["authority_epoch"]
                 and rt.key(old.header,old.grant)==rt.key(h,g)==rt.scope_key
                 and not ({"prior_c","c3_new_goal","c3_reobserve_new","c3_resume_suspended"}&set(g))
@@ -70,7 +72,7 @@ class NativeOrphan:
         s=self.seed
         if getattr(s,"_c3_terminal_status",None)=="unknown":
             s._c3_goal.state="interrupted"
-            s._c3_goal.reason="new_voice_generation_replaced_orphan"
+            s._c3_goal.reason="new_model_goal_replaced_orphan"
             emit=getattr(s,"_kouwen_c_state_emit",None)
             if callable(emit):emit("interrupted")
 
@@ -94,6 +96,11 @@ def orphan_new_decision(runtime,permit,result):
         if view.mechanical_frame_current(frame,identity):
             view.retire_logical_unknown();count("c3OrphanPriorSettled")
             return True,True
+        # A same-activation orphan is recoverable only from existing
+        # positive mechanical evidence. Do not widen the separate fixed
+        # release-only repair to an unproved same-generation input state.
+        if generation_for(view.old_permit)==generation_for(permit):
+            count("c3OrphanReleaseUnconfirmed");return True,False
         release=getattr(runtime,"_c3_physical_recovery",None)
         if release is not None and release.current(view,frame,identity):
             view.retire_logical_unknown();count("c3OrphanRecovered")
