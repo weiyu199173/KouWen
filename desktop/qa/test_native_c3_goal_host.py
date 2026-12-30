@@ -664,6 +664,11 @@ class GoalHost(unittest.TestCase):
         self.assertEqual(self.app._c_observed[9],"goal_paused")
         self.assertIsNotNone(self.app.native_c_cancel(old.task_id,old.revision))
         self.assertIsNone(self.app.native_c_cancel(old.task_id,old.revision+1))
+        # The pause caused by a newer final is mechanical, not an end.
+        # Exercise the actual explicit Stop entry before the native receipt.
+        self.assertTrue(self.app.stop_task(old.task_id,old.revision))
+        self.eventually(lambda:self.writer.cancelled)
+        self.assertEqual(self.writer.cancelled[-1],self.app.native_c_cancel(old.task_id,old.revision))
         self.send_peer(self.writer.state(old.request_id,"stopped"))
         self.eventually(lambda:self.app._c_observed[9]=="stopped")
         row=next(r for r in self.app.projection.conversation() if r["requestId"]==old.request_id)
