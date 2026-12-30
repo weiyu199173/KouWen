@@ -773,6 +773,23 @@ class HostFirstIngress:
         self._intent_frame_cue=True  # only a LOCAL probe; cannot POST without native current proof
         return old.decision
 
+    def _restore_unclaimed_intent_locked(self,t):
+        # A retained goal is already a real model decision. If a subsequent
+        # visual planning attempt returns an invalid/unknown result BEFORE
+        # accepting any physical command, losing that goal is incorrect.
+        # Keep the same logical goal, and make a new visual planning attempt
+        # only on a later current frame. Never re-POST the original final,
+        # invent an allocation/release, or resurrect an older generation.
+        plan=t.ticket.input.intent_plan
+        if (plan is None or t.accepted or t.superseded or t.veto.is_set()
+                or self._intent_wait is not None or self._choice_seq(t)!=self._intent_choice_seq
+                or self._now()>=plan.deadline or not self._intent_live(plan.original)):
+            return False
+        plan.rejected_plans+=1
+        plan.next_probe_ns=self._now()+int(min(8,2**min(3,plan.rejected_plans-1))*1e9)
+        self._intent_wait=plan;t.intent_consumed=True
+        return True
+
     async def _prepost_intent(self,t):
         t.proven_unsent=True
         if t.ticket.input.intent_plan is not None:
@@ -1425,6 +1442,11 @@ class HostFirstIngress:
                 with self.host.lock:
                     try:
                         if self._turns.get(t.ticket.binding.request_id) is t:
+                            if self._restore_unclaimed_intent_locked(t):
+                                # Only a no-accept internal planning attempt
+                                # may be recovered here. The original model
+                                # goal remains current until superseded.
+                                self._status(t,"computer_deferred",after_claim=self._physical_detached)
                             self._turns.pop(t.ticket.binding.request_id,None)
                             self._finish(t.ticket.input,t.ticket.selection,
                                          "retired" if t.superseded else
