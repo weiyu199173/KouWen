@@ -232,7 +232,10 @@ def configure_selected_goal(seed,brain,permit,*,prior_context=""):
             old=suspended.old if suspended is not None else rt._c2_last_transfer
             old_seed=old[3] if old is not None else None
             old_goal=old_seed._c3_goal if old_seed is not None else None
-            if (old_goal is None or old_goal.selection is not sel or old_goal.state not in ("paused","handoff")
+            recovered_unknown=(permit._c3_unknown_revision is old and old is not None
+                and getattr(old_seed,"_c3_terminal_status",None)=="unknown"
+                and old_goal is not None and old_goal.state not in ("completed","interrupted"))
+            if (old_goal is None or old_goal.selection is not sel or old_goal.state not in ("paused","handoff") and not recovered_unknown
                     or old[1].revision!=seed.execution.prior_revision or old[1].native_task_id!=ref.native_task_id
                     or not old_seed.action_ledger.ready):return False
             earlier_verified=old_goal.earlier_verified+old_seed.action_ledger.verified_effect_count

@@ -89,6 +89,7 @@ class DirectPermit:
         self._transfer_stop=None
         self._normal_job_retired=False
         self._c3_resume_suspended=None
+        self._c3_unknown_revision=None  # exact mechanically released unknown prior; not semantic completion
         self._effect_provider=None;self._effect_decider=None
     def request_current(self):
         try:

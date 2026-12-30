@@ -31,6 +31,42 @@ NONACTING = frozenset(("say","done","note","task","wait"))
 POINTER_FIRST = frozenset(("click","double","drag","scroll"))
 OPEN_CAPABILITY = "kouwen.native.open.v1"
 
+
+def _released_unknown_revision(runtime,permit,result,prior):
+    """Fresh *same logical* revision after UNKNOWN retired old outcome.
+
+    A model-selected continue/revise is not a replay of the earlier physical
+    action. Require actual retired exact prior, positive Native ACK/held
+    release, current captured scope/mapping and frame no earlier than every
+    posted ACK. Explicit stopped/verified/interrupted goals never qualify.
+    """
+    try:
+        from .c2_quiescence import new_c_issue
+        from .active_c_handoff import handoffs
+        from .c3_physical_release import PhysicalRelease
+        old=runtime._c2_last_transfer;o=runtime.owner
+        if (old is None or old[1]!=prior or permit.grant.get("prior_c")!=asdict(prior)
+                or permit.accepted is None or permit.accepted.get("relation") not in ("continue","revise")
+                or handoffs(o) or runtime._c3_new_goal is not None):return None
+        old_permit,ref,job,seed=old;goal=seed._c3_goal
+        if (goal is None or goal.selection is not runtime.selection or goal.state in ("completed","interrupted")
+                or getattr(seed,"_c3_terminal_status",None)!="unknown"
+                or seed.binding.authority_epoch!=permit.binding.authority_epoch
+                or runtime.key(old_permit.header,old_permit.grant)!=runtime.key(permit.header,permit.grant)
+                or not seed.action_ledger.ready or o.last_planned!=(ref.native_task_id,seed._brain)
+                or o.tasks.get(ref.native_task_id) is None or o.tasks.get(ref.native_task_id).status!="done"
+                or new_c_issue(runtime,permit) is not None):return None
+        # Read-only view of the same checked native recovery frame criteria.
+        from types import SimpleNamespace
+        view=SimpleNamespace(runtime=runtime,old_permit=old_permit,prior=ref,job=job,seed=seed,header=permit.header)
+        proof=PhysicalRelease(view);i=permit.binding.frame_identity;frame=result.lease.original_for_owner()
+        floor=getattr(seed._proof,"identity",None) or seed.binding.frame_identity
+        last=max((a.native_clock.mono_ns for a in seed.action_ledger.actions if a.native_clock is not None),default=floor.captured_ns)
+        if (not proof.frame_current(frame,i) or i.frame_seq<floor.frame_seq or i.captured_ns<max(floor.captured_ns,last)):
+            return None
+        return old
+    except Exception:return None
+
 class DirectCScheduler:
     def __init__(self, owner):
         from .session import ComputerSession
@@ -209,8 +245,17 @@ class DirectCScheduler:
                 if c3 and suspended is None:
                     old=permit.runtime._c2_last_transfer
                     if (old is None or old[1]!=previous or old[3].binding.authority_epoch!=b.authority_epoch
-                            or old[3]._owner is not o or getattr(old[3]._c3_goal,"selection",None) is not permit.runtime.selection
-                            or old[3]._c3_goal.state in ("completed","stopped","interrupted")):
+                            or old[3]._owner is not o or getattr(old[3]._c3_goal,"selection",None) is not permit.runtime.selection):
+                        if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalStaleContinuation")
+                        return reject("stale old context cannot authorize native continuation","owner_input_unavailable")
+                    if getattr(old[3],"_c3_terminal_status",None)=="unknown":
+                        exact=_released_unknown_revision(permit.runtime,permit,result,previous)
+                        if exact is None:
+                            if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3UnknownRevisionReleaseUnconfirmed")
+                            return reject("unknown prior physical release/current frame unavailable; no input","owner_input_unavailable")
+                        permit._c3_unknown_revision=exact
+                        if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3UnknownRevisionReady")
+                    elif old[3]._c3_goal.state in ("completed","stopped","interrupted"):
                         if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalStaleContinuation")
                         return reject("stale old context cannot authorize native continuation","owner_input_unavailable")
                 if c3 and h["source"]=="voice" and suspended is None:
@@ -296,6 +341,9 @@ class DirectCScheduler:
             try:
                 if not (advance(r,c,prior) and previous_current()):return False
                 tid=prior.native_task_id
+                if permit._c3_unknown_revision is not None:
+                    return (old_brain is permit._c3_unknown_revision[3]._brain and
+                        _released_unknown_revision(permit.runtime,permit,result,prior)==permit._c3_unknown_revision)
                 if suspended is not None:
                     from .c3_suspended_goals import latest_physical_terminal
                     from .c2_quiescence import new_c_issue
