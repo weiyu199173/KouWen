@@ -340,12 +340,15 @@ class NativeFrameFactory:
         self._last_seq=0;self._last_capture=-1;self._digest_bytes=None;self._digest=None
         self._retired=False
         self._presentation_pin=None
+        self._c3_source_pin=None
+        owner.ring._kouwen_c3_pin_current=self._c3_pinned_frame
     def now_ns(self):return time.monotonic_ns()
     def live(self):
         o=self.owner
         return (not self._retired and o.ws is self.ws and o.owner is True and not o.local
                 and not o.closing and not o.stopping and not o.guard_tripped() and capability(o))
     def suspend(self):
+        self._c3_source_pin=None
         if self.mailbox is not None:self.mailbox.retire()
         self._presentation_pin=None
         self.mailbox=None;self._identities.clear();self._digest_bytes=None;self._digest=None
@@ -395,6 +398,13 @@ class NativeFrameFactory:
                     self._presentation_pin=None
                 else:self._presentation_pin=(token,pinned_source,identity,signature)
             self._identities.append((frame,identity,frame.jpeg,r.native_captured))
+            pin=self._c3_source_pin
+            if pin is not None:
+                token,bound,pinned_frame,ident,receipt,jpeg,prior=pin
+                if (identity.frame_seq!=prior.frame_seq+1 or identity.epoch!=ident.epoch or identity.mapping!=ident.mapping
+                        or r.target_signature!=receipt.target_signature or not 0<=self.now_ns()-ident.captured_ns<=3_000_000_000):
+                    self._c3_source_pin=None
+                else:self._c3_source_pin=(token,bound,pinned_frame,ident,receipt,jpeg,identity)
             self._scope_source=source;self._last_epoch=r.capture_epoch;self._last_layout=r.layout_revision
             self._last_source_geometry=mapping.source_geometry();self._last_seq=r.frame_seq;self._last_capture=r.captured_mono_ns
             return True
@@ -407,7 +417,8 @@ class NativeFrameFactory:
                     and (frame.width,frame.height)==(i.mapping.frame_width,i.mapping.frame_height)
                     and frame.meta.get("meta_received") is True and frame.meta.get("captured")==native_captured):
                 return i
-        return None
+        pin=self._c3_source_pin
+        return pin[3] if pin is not None and pin[2] is frame and self._c3_pinned_frame(frame) else None
     @property
     def latest(self):
         f=self.owner.ring.newest()
@@ -490,7 +501,10 @@ class NativeFrameFactory:
     def receipt_for(self,frame):
         i=self.identity_for(frame)
         if i is None:return None
-        return next((r for f,r in _inbox(self.owner) if f is frame and r.frame_seq==i.frame_seq),None)
+        actual=next((r for f,r in _inbox(self.owner) if f is frame and r.frame_seq==i.frame_seq),None)
+        if actual is not None:return actual
+        pin=self._c3_source_pin
+        return pin[4] if pin is not None and pin[2] is frame and pin[3]==i and self._c3_pinned_frame(frame) else None
     @property
     def latest_frame(self):
         f=self.owner.ring.newest()
@@ -600,6 +614,45 @@ class NativeFrameFactory:
         return (is_c3_trial(getattr(selection,"c_trial",None)) and self._c2_source_allowed(binding)
                 and {C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY}<=self.owner.capabilities)
 
+    def _c3_pin_current(self,identity,latest):
+        try:
+            p=self._c3_source_pin
+            if p is None:return False
+            _,bound,frame,source,receipt,jpeg,observed=p
+            last=self._identities[-1]
+            o=self.owner
+            if not 0<=self.now_ns()-source.captured_ns<=3_000_000_000:
+                self._c3_source_pin=None;return False
+            return (identity==source and latest==observed and self.mailbox is not None and self.mailbox.latest==latest
+                    and last[1]==latest and o.ring.newest() is last[0] and last[0].jpeg is last[2]
+                    and latest.epoch==source.epoch and latest.mapping==source.mapping
+                    and self.live() and self._c3_source_allowed(bound) and o.frames_held is None
+                    and frame.jpeg is jpeg and frame.seq==source.frame_seq and frame.meta.get("captured")==receipt.native_captured
+                    and frame.meta.get("meta_received") is True and o.frame_hold(frame) is None
+                    and (frame.width,frame.height)==(source.mapping.frame_width,source.mapping.frame_height))
+        except Exception:return False
+
+    def _c3_pinned_frame(self,frame):
+        p=self._c3_source_pin
+        return p is not None and p[2] is frame and self._c3_pin_current(p[3],p[6])
+
+    def pin_c3_source(self,binding,frame):
+        # Only exact ring-resident real source may create the sole new pin.
+        # Subsequent authenticated publishes track continuous same selected
+        # geometry; old pixel bytes are not copied or remapped.
+        try:
+            from dataclasses import replace
+            if not any(x is frame for x in self.owner.ring.latest(16)):return None
+            i=self.identity_for(frame);latest=self.latest;r=self.receipt_for(frame)
+            if i is None or r is None or latest is None or not hex64(r.target_signature):return None
+            bound=replace(binding,frame_identity=i)
+            if not self._c3_display_observation_current(bound,i,latest):return None
+            token=object();self._c3_source_pin=(token,bound,frame,i,r,frame.jpeg,latest)
+            def clear():
+                if self._c3_source_pin is not None and self._c3_source_pin[0] is token:self._c3_source_pin=None
+            return clear
+        except Exception:return None
+
     def _c3_display_observation_current(self,binding,identity,latest):
         """Dynamic C3 model observation, not an input or action witness.
         The exact action is bound separately after strict model parsing.
@@ -611,11 +664,12 @@ class NativeFrameFactory:
                     or type(identity) is not FrameIdentity or type(latest) is not FrameIdentity
                     or binding.owner_generation!=self.generation or binding.frame_identity!=identity
                     or latest!=self.latest or identity.epoch!=latest.epoch or identity.mapping!=latest.mapping
-                    or not 0<=latest.frame_seq-identity.frame_seq<16
                     or o.platform!="linux" or o.mode!="drive" or o.consent is not True or "drive" not in o.modes
                     or o.capture_mode!="screen" or o.private_capture or o.frames_held is not None
                     or str(o.display)!=identity.mapping.display_ref or DISPLAY_WITNESS_CAPABILITY not in o.capabilities
                     or not native_clock_required(o)):return False
+            if self._c3_pin_current(identity,latest):return True
+            if not 0<=latest.frame_seq-identity.frame_seq<16:return False
             rows=[(f,i) for f,i,_,_ in self._identities if identity.frame_seq<=i.frame_seq<=latest.frame_seq]
             if (len(rows)!=latest.frame_seq-identity.frame_seq+1 or rows[0][1]!=identity
                     or rows[-1][1]!=latest or rows[-1][0] is not self.latest_frame):return False
@@ -816,9 +870,11 @@ class NativeFrameFactory:
             def witness(identity,latest):
                 try:
                     if (identity!=original or type(latest) is not FrameIdentity or latest!=self.latest
-                            or latest.epoch!=original.epoch or latest.mapping!=mapping or not screen_live()
-                            or not 0<=latest.frame_seq-original.frame_seq<16):
+                            or latest.epoch!=original.epoch or latest.mapping!=mapping or not screen_live()):
                         return False
+                    if clip_c3 and self._c3_pin_current(original,latest):
+                        return self.identity_for(frame)==original and signed(frame,original) and signed(self.latest_frame,latest)
+                    if not 0<=latest.frame_seq-original.frame_seq<16:return False
                     rows=[(f,i) for f,i,_,_ in self._identities
                           if original.frame_seq<=i.frame_seq<=latest.frame_seq]
                     if (len(rows)!=latest.frame_seq-original.frame_seq+1
@@ -873,7 +929,8 @@ class NativeFrameFactory:
                  if allow_c3_target else self.exact_target_current if target_current is None else target_current)
         options={"scroll_witness_factory":self.create_scroll_target_witness} if allow_scroll_target else (
             {"c2_witness_factory":self.create_c2_target_witness} if allow_c2_target else
-            {"c3_witness_factory":self.create_c3_target_witness} if allow_c3_target else {})
+            {"c3_witness_factory":self.create_c3_target_witness,"c3_source_pin":self.pin_c3_source,
+             "c3_source_current":self._c3_pin_current} if allow_c3_target else {})
         # A screen writing may be independent of C's candidate/physical
         # readiness. Use the same signed dynamic selected-display continuity
         # solely for display presentation, not the ordinary model/input lease.

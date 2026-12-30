@@ -68,6 +68,7 @@ def core(s):
            ||c.kouwen_key_nav.is_some()||c.kouwen_detail.is_some()||(!answer_overlay&&self.handoff_active_tasks.len()!=1)
            ||self.native_detail_main_geometry_seq.is_none()||self.native_detail_main_geometry_seq!=self.native_frame_seq()
            ||self.selected_display_witness_current()!=self.native_display_signature{return Err(err())}
+        if !answer_overlay&&self.cfg.c3_key_nav&&!self.c3_physical_source_current(c){return Err(err())}
         let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
         let m=if answer_overlay{self.c3_answer_mapping(seq)}else{self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m)}.ok_or_else(err)?;
         let (_,latest)=self.frames.back().ok_or_else(err)?;

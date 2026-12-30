@@ -198,6 +198,7 @@ class FrameMailbox:
         self, identity: FrameIdentity, *, now_ns: int, now_clock_ref: str,
         max_age_ns: int, target_current: Callable[[FrameIdentity, FrameIdentity], bool] | None,
         max_proposal_age_ns: int | None = None,
+        pinned_source_current=None,
     ) -> FrameCheck:
         """Check provenance and freshness; require original owner target witness.
 
@@ -222,7 +223,9 @@ class FrameMailbox:
         if identity.mapping != latest.mapping:
             return FrameCheck(False, "mapping_changed")
         if identity not in self._history:
-            return FrameCheck(False, "unretained_frame")
+            try:pinned=callable(pinned_source_current) and pinned_source_current(identity,latest) is True
+            except Exception:pinned=False
+            if not pinned:return FrameCheck(False,"unretained_frame")
         if (self._received_ns is None or now_ns < self._received_ns
                 or latest.captured_ns > now_ns or identity.captured_ns > now_ns):
             return FrameCheck(False, "clock_mismatch")

@@ -533,8 +533,15 @@ impl FirstReply{
                 if !common_version(*v,request_id,nonce,header_hash,target_set_hash)
                     ||overlay_count.is_some_and(|n|*v!=2||!(1..=8).contains(&n)||status!="completed"||!*model_terminal||r.as_deref()!=Some("A")||disposition.as_deref()!=Some("ready"))
                     ||*v==1&&target_alias.is_some()
-                    ||t.as_ref().is_some_and(|t|*v!=2||!transition(t)||status!="completed"||!*model_terminal
+                    ||t.as_ref().is_some_and(|t|*v!=2||!transition(t)||!matches!(status.as_str(),"completed"|"blocked_visual")||!*model_terminal
                         ||r.as_deref()!=Some("C")||rel.as_deref()!=Some("new")||target_alias.as_deref()!=Some("new")){false}
+                else if status=="blocked_visual"&&*model_terminal&&*v==2&&r.as_deref()==Some("C"){
+                    disposition.is_none()&&answer.is_none()&&proposal_hash.is_none()&&overlay_count.is_none()
+                    &&goal.as_ref().is_some_and(|s|!s.trim().is_empty()&&bounded(s,4096))
+                    &&rel.as_ref().is_some_and(|s|relation(s))&&target_alias.as_deref().is_some_and(alias)
+                    &&(target_alias.as_deref()==Some("new"))==(rel.as_deref()==Some("new"))
+                    &&t.as_ref().is_none_or(|s|s=="replace")
+                }
                 else if status=="completed"&&*model_terminal {
                     match r.as_deref(){
                         Some("A")=>disposition.as_deref().is_some_and(|s|matches!(s,"ready"|"clarify"))

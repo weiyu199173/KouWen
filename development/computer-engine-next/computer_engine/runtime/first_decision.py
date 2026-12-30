@@ -677,6 +677,11 @@ class FirstDecisionAttempt:
                                 self._first_failure_count("firstVisualScrollTargetBound")
                         lease_issue=None
                         if original is None:lease_issue="firstVisualNoOriginal"
+                        elif is_c3_trial(self._c_trial) and action_issue:
+                            # No witness was bound because the command itself
+                            # was rejected. Do not misdiagnose this as a
+                            # second missing/evicted native frame witness.
+                            pass
                         elif self._lease.original_for_owner() is not original:
                             lease_issue=VISUAL_LEASE_COUNTS.get(self._lease.last_issue,"firstVisualLeaseOther")
                         elif not self._same_frame(original):lease_issue="firstVisualOriginalMismatch"
@@ -692,6 +697,16 @@ class FirstDecisionAttempt:
                             if action_issue:
                                 self._first_failure_count("firstVisualActionInvalid")
                                 self._first_failure_count(action_issue)
+                            if (is_c3_trial(self._c_trial) and type(turn) is MultiTargetDecisionTurn
+                                    and proposal is not None and proposal.route=="C" and self._live()):
+                                # Model selected a real whole goal, but its
+                                # visual action is not executable. Publish
+                                # only the exact semantic terminal; no lease
+                                # or command may transfer. Existing exact
+                                # claim will retire preallocation, letting
+                                # Host preserve the same goal and reobserve.
+                                return FirstDecisionResult("blocked_visual",turn,d,self.space,
+                                    provider=self.provider,session=self.session,target_proposal=proposal)
                             return FirstDecisionResult("blocked_visual")
                         if not self._live():
                             self._first_not_live()

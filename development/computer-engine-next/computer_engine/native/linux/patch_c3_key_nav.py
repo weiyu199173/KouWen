@@ -108,13 +108,18 @@ def owner(s):
   let mut client=Client::new(cfg,t,real.backends);''')
 
 def core(s):
+    # Mapping metadata only: bounded extra selected-C3 geometry retention
+    # for the one actual in-flight owner-approved 3 s physical source.
+    # The original legacy frame/history caps and all age/lease gates remain.
+    s=once(s,'''        while self.frames.len() > KEEP_FRAMES {''','''        while self.frames.len() > if self.cfg.c3_goal && self.cfg.c3_key_nav {48} else {KEEP_FRAMES} {''')
     s=once(s,'''    pub c3_goal:bool,''','''    pub c3_goal:bool,
     pub c3_key_nav:bool,''')
     s=once(s,'''            c2_focus:false,c3_goal:false,''','''            c2_focus:false,c3_goal:false,c3_key_nav:false,''')
     s=once(s,'''    c3_document_receipts:VecDeque<crate::protocol::NativeC3DocumentFocus>,''','''    c3_document_receipts:VecDeque<crate::protocol::NativeC3DocumentFocus>,
     c3_key_nav_receipts:VecDeque<crate::protocol::NativeC3KeyNav>,
-    c3_scope_keyboard_frames:VecDeque<(u32,u64,u64,String,String,u64)>,''')
-    s=once(s,'''c3_document_receipts:VecDeque::new(),''','''c3_document_receipts:VecDeque::new(),c3_key_nav_receipts:VecDeque::new(),c3_scope_keyboard_frames:VecDeque::new(),''')
+    c3_scope_keyboard_frames:VecDeque<(u32,u64,u64,String,String,u64)>,
+    c3_physical_frames:VecDeque<(u32,u64,u64,String,String,u64)>,''')
+    s=once(s,'''c3_document_receipts:VecDeque::new(),''','''c3_document_receipts:VecDeque::new(),c3_key_nav_receipts:VecDeque::new(),c3_scope_keyboard_frames:VecDeque::new(),c3_physical_frames:VecDeque::new(),''')
     s=once(s,'''            capabilities.push("kouwen.c3.pointer.v1".into());''','''            capabilities.push("kouwen.c3.pointer.v1".into());
             if self.c3_key_nav_capable(){capabilities.push("kouwen.c3.keyboard-nav.v1".into());}
             if self.c3_window_keyboard_capable(){capabilities.push("kouwen.c3.desktop-keyboard.v1".into());}''')
@@ -132,6 +137,19 @@ def core(s):
     fn c3_window_keyboard_capable(&self)->bool{
         self.cfg.c3_key_nav&&self.c3_pointer_capable()
             &&self.b.capture.display_bounds(self.cfg.scope.display()).is_some_and(|b|self.b.input.owner_c3_window_keyboard_supported(b))
+    }
+    fn c3_physical_source_current(&self,c:&WireCommand)->bool{
+        let Some(seq)=c.frame_seq.filter(|seq|c.seq==Some(*seq))else{return false};
+        let Some(r)=self.c3_physical_frames.iter().find(|r|r.0==seq)else{return false};
+        let Some(now)=self.b.capture.owner_command_clock().filter(|n|n.valid()&&n.clock_ref==r.4)else{return false};
+        let Some((_,mapping))=self.frames.iter().find(|(s,_)|*s==seq)else{return false};
+        self.owner_verified&&self.cfg.c3_goal&&self.cfg.c3_key_nav
+            &&r.1==self.capture_epoch&&r.2==self.geometry_revision
+            &&self.native_display_signature.as_ref()==Some(&r.3)&&self.native_command_clock_ref.as_ref()==Some(&r.4)
+            &&self.selected_display_witness_current().as_ref()==Some(&r.3)
+            &&now.mono_ns.checked_sub(r.5).is_some_and(|age|age<=3_000_000_000)
+            &&self.frames.back().is_some_and(|(_,m)|m==mapping)
+            &&self.b.capture.display_bounds(self.cfg.scope.display())==Some(mapping.region)
     }
     fn c3_arm_scope_keyboard(&mut self,c:&WireCommand,line:&Line)->Result<(),String>{
         let err=||"C3 actual reviewed desktop keyboard scope unavailable; no key input posted".to_string();
@@ -196,10 +214,16 @@ def core(s):
         }else{None};
         let c2_before=if (self.c2_focus_capable()||self.c3_document_capable())&&self.owner_verified{''')
     s=once(s,'''                data["kouwen_geometry"]=side;''','''                data["kouwen_geometry"]=side;
+                if self.cfg.c3_key_nav&&self.c3_pointer_capable()&&self.owner_verified&&g.source_kind=="x11_sync"{
+                    if let (Some(sig),Some(clock),Some(captured))=(signature,g.clock_ref.as_ref(),g.captured_mono_ns){
+                        self.c3_physical_frames.push_back((seq,self.capture_epoch,self.geometry_revision,sig.clone(),clock.clone(),captured));
+                        while self.c3_physical_frames.len()>48{self.c3_physical_frames.pop_front();}
+                    }
+                }
                 if self.c3_window_keyboard_capable()&&self.owner_verified&&plan.hide.is_empty()&&g.source_kind=="x11_sync"{
                     if let (Some(sig),Some(clock),Some(captured))=(signature,g.clock_ref.as_ref(),g.captured_mono_ns){
                         self.c3_scope_keyboard_frames.push_back((seq,self.capture_epoch,self.geometry_revision,sig.clone(),clock.clone(),captured));
-                        while self.c3_scope_keyboard_frames.len()>KEEP_FRAMES{self.c3_scope_keyboard_frames.pop_front();}
+                        while self.c3_scope_keyboard_frames.len()>48{self.c3_scope_keyboard_frames.pop_front();}
                     }
                 }
                 if let (Some(before),Some(sig),Some(clock),Some(sampled))=(nav_before.as_ref(),signature,g.clock_ref.as_ref(),g.captured_mono_ns){
@@ -214,6 +238,14 @@ def core(s):
                         }
                     }
                 }''')
+    s=once(s,'''            ||!crate::backend::c3_pointer_allowed(&line)||c.seq.is_none()||c.seq!=c.frame_seq||c.element.is_some()''','''            ||!crate::backend::c3_pointer_allowed(&line)||c.seq.is_none()||c.seq!=c.frame_seq||c.element.is_some()
+            ||self.cfg.c3_key_nav&&!self.c3_physical_source_current(c)''')
+    s=once(s,'''        let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
+        let m=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m).ok_or_else(err)?;
+        let (_,latest)=self.frames.back().ok_or_else(err)?;''','''        if self.cfg.c3_key_nav&&!self.c3_physical_source_current(c){return Err(err())}
+        let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
+        let m=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m).ok_or_else(err)?;
+        let (_,latest)=self.frames.back().ok_or_else(err)?;''')
     s=once(s,'''        let c2_key=self.cfg.c2_focus&&matches!(&line,Line::Type{..}|Line::Press{..});''','''        let c3_window_type=self.c3_window_keyboard_capable()&&matches!(&line,Line::Type{text} if crate::backend::c3_window_text_allowed(text));
         let c3_window_return=self.c3_window_keyboard_capable()&&matches!(&line,Line::Press{keys} if keys.as_slice()==["return"]);
         let c3_key_nav=self.cfg.c3_key_nav&&(c3_window_type||c3_window_return||matches!(&line,Line::Press{keys} if crate::backend::c3_nav_keys_allowed(keys)));

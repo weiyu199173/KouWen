@@ -260,6 +260,19 @@ def valid_reply_wire(value):
                     or not 0<len(f)<=512 or f!=f.strip() or len(f.encode("utf-8"))>2048
                     or any(unicodedata.category(c)[0]=="C" or c in "\u2028\u2029" for c in f)):return False
         transition=value.get("transition")
+        # A strictly returned C goal whose visual action failed local
+        # validation is semantic-only. It cannot produce accept_message or
+        # a native action claim, and preserves the actual blocked status.
+        if op=="receipt" and value.get("status")=="blocked_visual" and route=="C":
+            fields=V2_BASE|{"status","model_terminal","route","relation","goal","target_alias"}
+            if "transition" in value:fields=fields|{"transition"}
+            plain={k:v for k,v in value.items() if k not in ("route","relation","goal","target_alias","transition")}
+            return (exact(value,fields) and value.get("model_terminal") is True and _alias(value.get("target_alias"))
+                    and value.get("relation") in ("new","continue","revise")
+                    and (value["target_alias"]=="new")==(value["relation"]=="new")
+                    and _line(value.get("goal"),4096)
+                    and ("transition" not in value or transition=="replace" and value["target_alias"]=="new")
+                    and v1_reply(_legacy_message(plain)))
         if "transition" in value and (type(transition) is not str or transition not in ("replace","queue","suspend")
                 or route!="C" or value.get("target_alias")!="new"
                 or op not in ("receipt","deferred","reobserve")
@@ -417,6 +430,24 @@ def accept_message(header,reserved,receipt,*,retained_final=None,retained_goal_d
     return r
 
 
+def blocked_visual_goal_receipt(header,reserved,proposal):
+    if type(proposal) is not TargetProposal or proposal.route!="C" or proposal.envelope.target_set_hash!=header["target_set_hash"]:
+        raise ValueError("unbound blocked C goal")
+    d=proposal.decision
+    if d.binding is not proposal.envelope.request or d.binding.frame_identity is None:
+        raise ValueError("wrong blocked goal source")
+    bind_targets(header,d.binding,model_context(proposal.envelope))
+    if reserved["frame_hash"]!=digest(asdict(d.binding.frame_identity)):
+        raise ValueError("wrong blocked goal frame")
+    attrs=dict(status="blocked_visual",model_terminal=True,route="C",relation=d.relation,goal=d.goal,target_alias=proposal.alias)
+    if proposal.transition is not None:attrs["transition"]=proposal.transition
+    result=owner_reply(header,reserved,"receipt",**attrs)
+    row=_target_row(header,result);g=header["direct_grant"]
+    if (row is None or ["C",d.relation] not in g["allowed"] or bool(proposal.transition)!=bool(g.get("c3_new_goal") is True and proposal.alias=="new")):
+        raise ValueError("blocked semantic target not in current grant")
+    return result
+
+
 def proposal_receipt(header,reserved,proposal):
     """Owner's same strict completed model proposal; no raw C action on wire."""
     if type(proposal) is not TargetProposal or proposal.envelope.target_set_hash!=header["target_set_hash"]:
@@ -558,6 +589,27 @@ class HostTargetTransaction:
             r=request_message(self._header,reserved,self.envelope.request,model_context(self.envelope))
             self._reserved=reserved;self._frame_renewed=True
             return r
+
+    def blocked_goal(self,receipt,*,now_ns,current):
+        # Consume an authenticated strict C semantic result, never create
+        # an accept message, native reference, physical claim or re-run of
+        # the original user final.
+        with self._lock:
+            if self._state!="requested":return None
+            self._state="checking"
+        try:
+            if (not valid_reply_wire(receipt) or receipt.get("status")!="blocked_visual" or receipt.get("route")!="C"
+                    or any(receipt.get(k)!=v for k,v in _base(self._header,self._reserved,"receipt").items())
+                    or self._reserved["frame_hash"] is None or not _uint(now_ns) or now_ns>=self.envelope.request.deadline_ns
+                    or not callable(current)):return None
+            row=_target_row(self._header,receipt);g=self._header["direct_grant"]
+            relation=receipt["relation"];alias=receipt["target_alias"];target=self.envelope.target(alias)
+            if (target is None or row is None or ["C",relation] not in g["allowed"]
+                    or bool(receipt.get("transition"))!=bool(g.get("c3_new_goal") is True and alias=="new")
+                    or current(self.envelope,target,"C",relation) is not True):return None
+            return target,relation,receipt["goal"]
+        except Exception:return None
+        finally:self.retire()
 
     def accept(self,receipt,*,now_ns,current,retain=None,retained_final=None,retained_goal_deadline_ns=None):
         with self._lock:

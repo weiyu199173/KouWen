@@ -861,6 +861,33 @@ class HostFirstIngress:
         self._intent_frame_cue=True  # only a LOCAL probe; cannot POST without native current proof
         return old.decision
 
+    async def _retain_blocked_visual_goal(self,t,receipt):
+        from computer_engine.runtime.c3_intent_only import IntentOnlyDecision
+        with self.host.lock:
+            if (not self._intent_live(t.ticket) or t.veto.is_set() or t.target_tx is None
+                    or self._choice_seq(t)!=self._intent_choice_seq or t.superseded):return False
+            old=t.ticket.input.intent_plan
+            if old is not None and (self._intent_wait is not old or receipt.get("goal")!=old.goal
+                    or receipt.get("relation")!=old.physical_relation or receipt.get("target_alias")!=old.physical_alias):return False
+            def current(env,target,route,relation):
+                return (env is t.target_tx.envelope and route=="C" and (route,relation) in t.ticket.selection.allowed
+                        and target.alias not in t.target_veto and self._intent_live(t.ticket))
+            fact=t.target_tx.blocked_goal(receipt,now_ns=self._now(),current=current)
+            if fact is None:return False
+            target,relation,goal=fact
+            if old is None:
+                if not self._select_intent_locked(t):return False
+                decision=IntentOnlyDecision(t.target_tx.envelope,"C",alias=target.alias,relation=relation,goal=goal)
+                old=_IntentPlan(t.ticket,decision,self._now()+t.ticket.scope.c3_max_seconds*1_000_000_000,goal,t.ticket.input.ordinal)
+            else:old.defer_visual_retry(self._now())
+            self._intent_wait=old;t.intent_consumed=True;self._intent_frame_cue=True
+            self._remember_goal_locked(t,goal);self._mark_decision(t,relation)
+            self._status(t,"computer_deferred")
+        if self._intent_control is not None:
+            try:await self._intent_control(t.ticket,old.decision)
+            except Exception:pass
+        return True
+
     async def _prepost_intent(self,t):
         t.proven_unsent=True
         if t.ticket.input.intent_plan is not None:
@@ -1473,6 +1500,10 @@ class HostFirstIngress:
                 break
             if r["status"]!="completed":
                 self._mark(t,"nonterminal")
+                if (r["status"]=="blocked_visual" and r.get("route")=="C" and r.get("model_terminal") is True
+                        and (hint is None or hint=="C") and not provisional
+                        and await self._retain_blocked_visual_goal(t,r)):
+                    final=True;return
                 if r["status"]=="not_admitted" and r.get("model_terminal") is False and hint is None and not provisional:
                     if await self._prepost_intent(t):final=True;return
                 self._status(t,"unknown" if t.intent_started else r["status"]);final=True;return

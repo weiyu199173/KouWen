@@ -133,6 +133,8 @@ class SessionSeed:
         self._cancelled.set()
         if self._c3_progress_memory is not None:self._c3_progress_memory.retire()
         self._c3_progress_turn=None;self._c3_noninput=None
+        clear=getattr(self,"_c3_continuation_unpin",None)
+        if callable(clear):clear()
         if self._c3_goal is not None:self._c3_goal.stop_local()
         self._effect_pin=None;self._c2_plan=None;self._c2_focus=None;self._c2_candidate_focus=None
         self._c3_document_focus=None
@@ -412,6 +414,11 @@ class SessionSeed:
         if type(context) is not str:
             memory.discard(turn);return None
         self._c3_progress_turn=turn
+        from .native_frame_factory import native_factory
+        f=native_factory(self._owner)
+        if f is not None:
+            clear=f.pin_c3_source(self.binding,frame)
+            if callable(clear):self._c3_continuation_unpin=clear
         from .visual_grounding import settled_pointer_context
         context+=settled_pointer_context(self,frame)
         if self._c3_plan_rejected:

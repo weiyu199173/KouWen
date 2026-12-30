@@ -14,7 +14,7 @@ class FrameLease:
     last-post boundary remain authoritative.
     """
     def __init__(self, binding: Binding, *, ring, mailbox, authority, now_ns,
-                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None,c2_witness_factory=None,c3_witness_factory=None,presentation_target=None,presentation_pin=None):
+                 clock_ref, max_age_ns, target_current, readback=None, scroll_witness_factory=None,c2_witness_factory=None,c3_witness_factory=None,presentation_target=None,presentation_pin=None,c3_source_pin=None,c3_source_current=None):
         if type(binding) is not Binding or binding.frame_identity is None:
             raise ValueError("bound frame required")
         if readback is not None and type(readback) is not VerifiedReadback:
@@ -38,6 +38,9 @@ class FrameLease:
         self._presentation_target=presentation_target
         self._presentation_pin_factory=presentation_pin
         self._presentation_release=None
+        if c3_source_pin is not None and (c3_witness_factory is None or not callable(c3_source_pin) or not callable(c3_source_current)):
+            raise ValueError("exact C3 retained source callbacks required")
+        self._c3_source_pin=c3_source_pin;self._c3_source_current=c3_source_current;self._c3_unpin=None
         self._c3_factory=c3_witness_factory
         self._c2_factory=c2_witness_factory
         self._c2_command=None
@@ -52,6 +55,10 @@ class FrameLease:
     def cancel(self):
         self._cancelled.set()
         if self._presentation_release is not None:self._presentation_release()
+        if callable(self._c3_unpin):
+            try:self._c3_unpin()
+            except Exception:pass
+            self._c3_unpin=None
 
     def _allowed(self, *, input=False):
         a = self._authority()
@@ -79,7 +86,11 @@ class FrameLease:
                 return self._reject("ring_evicted")
             if not matches_frame(newest, latest):
                 return self._reject("latest_mismatch")
-            if initial and self._readback is None and (latest != ident or newest is not frame):
+            # A dynamic C3 model reading may use its exact retained signed
+            # reservation even if a fresh heartbeat arrived before the
+            # one-shot handoff. Its actual dynamic witness below still
+            # proves continuous same scope/mapping and current age.
+            if initial and self._c3_factory is None and self._readback is None and (latest != ident or newest is not frame):
                 return self._reject("initial_stale")
             if self._readback is not None and not self._readback.admits_frame(
                     self.binding, frame, self._ring):
@@ -93,6 +104,7 @@ class FrameLease:
             # paths keep their existing freshness limits.
             age=8_000_000_000 if presentation and not input and not initial else self._age
             extra={"max_proposal_age_ns":age} if presentation else {}
+            if self._c3_source_current is not None:extra["pinned_source_current"]=self._c3_source_current
             # Independently pinned A source; physical ring remains unchanged.
             if pinned:
                 if latest is None or latest.epoch!=ident.epoch or latest.mapping!=ident.mapping:
@@ -141,6 +153,11 @@ class FrameLease:
         self._original = found[0]
         if self._presentation_pin_factory is not None:
             self._presentation_release=self._presentation_pin_factory(self._original)
+        if self._c3_source_pin is not None:
+            # Best effort retention; the normal original Ring path remains
+            # valid if no pin is available. No additional capture or grant.
+            try:self._c3_unpin=self._c3_source_pin(self.binding,self._original)
+            except Exception:pass
         return self._original.jpeg
 
     @property

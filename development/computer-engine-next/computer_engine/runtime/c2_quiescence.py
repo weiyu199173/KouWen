@@ -26,7 +26,7 @@ def idle_issue(owner):
         return None
     except Exception:return "c2QuietException"
 
-def ledger_issue(seed):
+def ledger_issue(seed,*,retired_c3_input_only=False):
     """The same original WireSink records every possible C2 post first.
     ACK clocks prove returned native commands only. Effects never decide
     whether another independently authorized task is technically safe.
@@ -55,6 +55,15 @@ def ledger_issue(seed):
         if not any(not a.cleanup for a in actions):return "c2QuietLedgerIncomplete"
         latest=0
         for a in actions:
+            # Only the already retired exact old C3 goal/new input
+            # admission may ignore unresolved display-only ink. This
+            # native overlay lane never held physical keys/buttons.
+            # Its semantic/display result remains unknown; active resume
+            # and whole-goal verification use the original strict ledger.
+            if retired_c3_input_only and a.display_only:
+                if (goal is None or goal.selection is None or not is_c3_trial(getattr(goal.selection,"c_trial",None))
+                        or a.cleanup):return "c2QuietLedgerIncomplete"
+                continue
             stamp=a.native_clock
             if not ledger.settled_native_result(a) or not finite_time(a.native_at) or a.conflict or a.cancelled:
                 return "c2QuietAckUnsettled"
@@ -106,5 +115,5 @@ def new_c_issue(runtime,permit):
             identity=permit.binding.frame_identity
             frame=permit.lease.original_for_owner()
             return None if recovery.current(slot,frame,identity) else "c3RecoveryObservationUnconfirmed"
-        return ledger_issue(seed)
+        return ledger_issue(seed,retired_c3_input_only=is_c3_trial(runtime.selection.c_trial))
     except Exception:return "c2QuietException"

@@ -883,6 +883,18 @@ class FirstOwnerIPC:
                     receipt_count("firstAuthorityLost")
                     receipt_count("firstNonterminalQueued")
                 return
+            if (result.status=="blocked_visual" and result.target_proposal is not None and result.turn is not None
+                    and result.decision is not None and result.lease is None and e.header["v"]==2
+                    and result.decision.route=="C"):
+                from .chained_trial import is_c3_trial
+                from .multi_target_wire import blocked_visual_goal_receipt
+                rt=getattr(self.session,"_direct_owner_runtime",None)
+                if (not is_c3_trial(getattr(getattr(rt,"selection",None),"c_trial",None))
+                        or not e.consumed or result.decision.binding!=e.binding or result.turn.binding!=e.binding
+                        or e.reservation.provider.timing.full_completion_verified is not True):raise ValueError("wrong blocked C goal")
+                self._emit(blocked_visual_goal_receipt(e.header,e.reserved,result.target_proposal))
+                receipt_count("firstTerminalQueued")
+                return  # finally retires exact reservation, no accept/dispatch
             if result.status=="completed" and result.turn is not None and result.decision is not None:
                 d=result.decision
                 if (not e.consumed or d.binding!=e.binding or result.turn.binding!=e.binding

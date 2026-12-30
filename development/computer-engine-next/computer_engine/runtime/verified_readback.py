@@ -81,7 +81,11 @@ def matches_frame(frame, identity):
         return False
 
 def retained(ring, frame):
-    return any(f is frame for f in ring.latest(16))
+    if any(f is frame for f in ring.latest(16)):return True
+    # Exact original C3 model-source pin maintained only by the real owner;
+    # not a broad historical Ring, fabricated frame, or additional input grant.
+    pinned=getattr(ring,"_kouwen_c3_pin_current",None)
+    return callable(pinned) and pinned(frame) is True
 
 def same_task(a, b):
     # Source epoch and utterance identity can differ for a new finalized
