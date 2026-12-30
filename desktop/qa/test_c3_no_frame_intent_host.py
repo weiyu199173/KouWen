@@ -244,3 +244,24 @@ class NoFrameHost(unittest.TestCase):
         self.native_send("third independent request");ref=self.eventually(lambda:self.app.native_c_prior())
         self.assertNotEqual(ref.task_id,k.logical_task_id)
         self.assertEqual(self.writer.headers[ref.request_id]["direct_grant"]["c3_intent_generation"],k.original.input.intent_generation+2)
+
+    def test_exact_stop_withdraws_offline_goal_before_first_visual_reserve(self):
+        final="synthetic keyboard final"
+        goal="synthetic retained objective"
+        self.writer.blind=True
+        self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+        self.native_send(final)
+        kept=self.eventually(lambda:self.app.ingress._intent_wait)
+        self.eventually(lambda:not self.app.ingress._turns)
+        target=kept.decision.envelope.target(kept.decision.alias)
+        self.assertFalse(self.app.stop_task(target.task_id,target.revision+1))
+        self.assertIs(self.app.ingress._intent_wait,kept)
+        self.assertTrue(self.app.stop_task(target.task_id,target.revision))
+        self.assertIsNone(self.app.ingress._intent_wait)
+        self.assertEqual(self.app.projection._items[kept.original.binding.request_id]["status"],"computer_update_stopped")
+        self.writer.blind=False
+        self.frame(2)
+        self.eventually(lambda:self.app.ingress._intent_frame_cue)
+        self.assertEqual(self.calls,[final])
+        self.assertEqual(len(self.writer.model_requests),self.initial)
+        self.assertIsNone(self.app.native_c_prior())

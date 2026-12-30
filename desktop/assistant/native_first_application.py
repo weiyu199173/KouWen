@@ -11,7 +11,7 @@ import asyncio
 from dataclasses import dataclass,field,replace
 import secrets,sqlite3,threading,time
 from . import delegation
-from .first_decision_host import HostFirstIngress,HostFirstProjection,HostTaskSelection,voice_activation_current
+from .first_decision_host import HostFirstTicket,HostFirstIngress,HostFirstProjection,HostTaskSelection,voice_activation_current
 from .official_desktop_link import OfficialDesktopLink
 from .official_desktop_speech import OfficialListeningAsrAccess
 from .persistent_interaction_consent import InteractionReceiver,InteractionScope,NativeInteractionConsent,InteractionActivation
@@ -1140,9 +1140,10 @@ class NativeFirstApplication:
                     or grant is None or grant[1:]!=(k.binding.authority_epoch,k.binding.profile_ref)
                     or self._display_key!=(k.profile,self.host._visual_selection,k.project,grant[0],grant[1])
                     or self._display_scope is None):return
-            row=self.projection._items.get(k.request_id)
-            ref=k.execution_ref or k.binding
-            self.projection.conversation_status(k.request_id,ref.task_id,ref.revision,status)
+            ref=k.binding if type(k) is HostFirstTicket else k.execution_ref or k.binding
+            rid=k.binding.request_id
+            row=self.projection._items.get(rid)
+            self.projection.conversation_status(rid,ref.task_id,ref.revision,status)
             if (row is not None and row["status"] in ("computer_deferred","computer_goal_queued","computer_goal_replacing","computer_reobserved") and row["taskId"]==ref.task_id
                     and row["revision"]==ref.revision):
                 row.update(status=status,text="")

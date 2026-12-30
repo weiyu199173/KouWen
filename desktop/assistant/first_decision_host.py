@@ -779,7 +779,10 @@ class HostFirstIngress:
             # An authenticated exact not_admitted proves no provider POST.
             # A future real frame rebind can retry visual planning only.
             with self.host.lock:
-                if self._intent_wait is None and self._choice_seq(t)==self._intent_choice_seq:self._intent_wait=t.ticket.input.intent_plan
+                plan=t.ticket.input.intent_plan
+                if (self._intent_wait is None and self._choice_seq(t)==self._intent_choice_seq
+                        and not t.veto.is_set() and plan.physical_alias not in t.target_veto):
+                    self._intent_wait=plan
             return True
         return await self._drive_intent_only(t)
 
@@ -817,6 +820,7 @@ class HostFirstIngress:
                 if not current():return False
                 if not self._select_intent_locked(t,control=decision.disposition if decision.route=="A" else None):return False
                 if decision.route=="C":
+                    if decision.alias in t.target_veto:return False
                     goal=decision.goal
                     if decision.relation=="continue":
                         app=getattr(self.host,"_native_first_application",None)
@@ -1195,6 +1199,20 @@ class HostFirstIngress:
         """Host exact TaskID/revision Stop, separate from mute and other turns."""
         with self.host.lock:
             cancelled=False
+            # A sealed no-frame goal exists even when there is no live
+            # request, allocated native ref or retained handoff to cancel.
+            plan=self._intent_wait
+            if plan is not None and type(revision) is int and revision>0:
+                target=plan.decision.envelope.target(plan.decision.alias)
+                b=plan.original.binding
+                if ((task_id,revision)==(b.task_id,b.revision) or
+                        task_id==target.task_id and revision in (target.revision,target.prior_revision)):
+                    self._intent_wait=None
+                    self._intent_frame_cue=False
+                    cancelled=True
+                    if self._report_kept is not None:
+                        try:self._report_kept(plan.original,"computer_update_stopped")
+                        except Exception:pass
             for k in tuple(self._kept_c.values()):
                 ref=k.execution_ref or k.binding
                 if (task_id==ref.task_id and
@@ -1213,7 +1231,9 @@ class HostFirstIngress:
                                  and revision in (x.revision,x.prior_revision)),None)
                     if target is not None:
                         t.target_veto.add(target.alias);cancelled=True
-                        if selected==target.alias or target.alias=="new" and exact and not t.accepted:matches.append(t)
+                        if (selected==target.alias or target.alias=="new" and exact and not t.accepted
+                                or t.ticket.input.intent_plan is not None and t.ticket.input.intent_plan.physical_alias==target.alias):
+                            matches.append(t)
                     elif exact and not t.accepted:matches.append(t)
                     continue
                 if c_prior is None:
