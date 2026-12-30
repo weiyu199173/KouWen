@@ -68,6 +68,7 @@ impl Fixture{
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.first-wire.v2"),c3&&support);
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.pause.v2"),c3&&support);
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.suspend.v2"),c3&&support);
+      assert_eq!(caps.iter().any(|v|v=="kouwen.c3.voice-gen.v2"),c3&&support);
       let nonce=m["data"]["owner_nonce"].as_str().unwrap();
       send(&mut b,"session.created",json!({"session":"c3-fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce)}));b});
    f.c.start(T).unwrap();f.b=t.join().unwrap();
@@ -205,6 +206,31 @@ impl Fixture{
     assert_eq!(serde_json::to_value(request).unwrap(),*expected);
  }
  assert!(!stop.load(Ordering::Acquire)); // actual open pipe, not EOF
+ writer.write_all(b"{\"kind\":\"stop\"}\n").unwrap();
+ assert!(rx.recv_timeout(T).is_err());assert!(stop.load(Ordering::Acquire));
+}
+
+#[test]fn exact_voice_generation_actual_native_reader_keeps_current_owner_open(){
+ use freefall_client_core::{app_wire::{read_control,spawn_reader,Control,UiInput},protocol::FirstRequest};
+ use std::io::{Cursor,BufReader,Write};
+ use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+ use std::os::unix::net::UnixStream;
+ let cases:std::collections::BTreeMap<String,Value>=serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_voice_generation_cases.json")).unwrap();
+ assert_eq!(cases.len(),5);
+ let encode=|v:&Value|{let mut raw=serde_json::to_vec(&json!({"kind":"input","event":{"type":"first_decision","request":v}})).unwrap();raw.push(b'\n');raw};
+ let (reader,mut writer)=UnixStream::pair().unwrap();let stop=Arc::new(AtomicBool::new(false));
+ let rx=spawn_reader(BufReader::new(reader),stop.clone()).unwrap();
+ for (name,base) in cases{
+    let v:FirstRequest=serde_json::from_value(base.clone()).unwrap();assert!(v.valid(),"{name}");
+    for n in [Value::Null,json!(false),json!(0),json!(1u64<<63)]{
+        let mut wrong=base.clone();wrong["direct_grant"]["c3_voice_generation"]=n;assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+    }
+    let mut wrong=base.clone();wrong["source"]=json!("text");assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+    writer.write_all(&encode(&base)).unwrap();
+    let Control::Input{event:UiInput::FirstDecision{request}}=rx.recv_timeout(T).unwrap()else{panic!("wrong native voice-generation control")};
+    assert_eq!(serde_json::to_value(request).unwrap(),base,"{name}");
+ }
+ assert!(!stop.load(Ordering::Acquire));
  writer.write_all(b"{\"kind\":\"stop\"}\n").unwrap();
  assert!(rx.recv_timeout(T).is_err());assert!(stop.load(Ordering::Acquire));
 }

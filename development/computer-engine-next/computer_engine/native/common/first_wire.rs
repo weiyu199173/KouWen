@@ -31,6 +31,10 @@ pub struct DirectGrant{
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_new_goal:Option<bool>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_reobserve_new:Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_resume_suspended:Option<String>,
+    // Current mic activation generation is checked against the actual
+    // Host voice session by the original owner. Rust only relays a strictly
+    // typed positive v2 voice value, never an authorization or a task id.
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_voice_generation:Option<u64>,
 }
 impl DirectGrant{
     fn valid(&self,want_frame:bool)->bool{
@@ -51,6 +55,8 @@ impl DirectGrant{
             &&self.target_signature.is_some()&&self.dsh_configuration.is_none()
             &&self.screen=="selected-display"&&self.input=="selected-display"&&self.allowed.len()==2
             &&self.allowed.iter().any(|(r,rel)|r=="C"&&rel.as_deref()==Some("continue")))
+        &&self.c3_voice_generation.is_none_or(|n|positive(n)&&self.target_signature.is_some()
+            &&self.dsh_configuration.is_none()&&self.screen=="selected-display"&&self.input=="selected-display")
         &&self.target_signature.as_ref().is_none_or(|s|self.screen=="selected-display"&&hex(s,64,64))
         &&want_frame==(self.screen!="none")
         &&(1..=7).contains(&self.allowed.len())&&self.allowed.iter().any(|(r,rel)|r=="A"&&rel.is_none())
@@ -221,11 +227,11 @@ impl FirstRequest{
                 &&clock_ref.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:-".contains(&b))
                 &&match *v{
                     1=>targets.is_none()&&direct_grant.as_ref().is_none_or(|g|provider_name=="deepseek:deepseek-flash"&&g.valid(*want_frame)
-                       &&g.c3_new_goal.is_none()&&g.c3_reobserve_new.is_none()&&g.c3_resume_suspended.is_none()&&g.prior_c.as_ref().is_none_or(|p| &p.profile_ref==profile_ref && &p.task_id==task_id &&
+                       &&g.c3_new_goal.is_none()&&g.c3_reobserve_new.is_none()&&g.c3_resume_suspended.is_none()&&g.c3_voice_generation.is_none()&&g.prior_c.as_ref().is_none_or(|p| &p.profile_ref==profile_ref && &p.task_id==task_id &&
                         &p.project_ref==project_ref && p.owner_generation==*owner_generation && p.revision.checked_add(1)==Some(*revision) && &p.request_id!=request_id)),
                     2=>*revision==1&&dsh_session_ref.is_none()&&*context_allowed&&provider_name=="deepseek:deepseek-flash"
                         &&targets.as_ref().zip(direct_grant.as_ref()).is_some_and(|(ts,g)|g.valid(*want_frame)
-                          &&(g.c3_resume_suspended.is_none()||source=="voice")
+                          &&((g.c3_resume_suspended.is_none()&&g.c3_voice_generation.is_none())||source=="voice")
                           &&valid_targets(ts,g,task_id,profile_ref,project_ref,*owner_generation,request_id)),
                     _=>false,
                 }
@@ -802,6 +808,41 @@ mod c3_python_wire_parity{
         }
         let mut bad=p.clone();bad["scope"]=json!("task");assert!(!request(&bad));
         let mut bad=p;bad["command"]=json!("pause");assert!(!request(&bad));
+    }
+    fn voice_generation_cases()->std::collections::BTreeMap<String,Value>{
+        serde_json::from_str(include_str!("first_wire_c3_voice_generation_cases.json")).unwrap()
+    }
+    #[test]fn exact_python_voice_generation_roundtrips_across_tasks_and_a_only(){
+        let data=voice_generation_cases();
+        assert_eq!(data.len(),5);
+        for (name,v) in data{
+            assert_eq!(v["op"],"reserve");assert_eq!(v["source"],"voice");
+            assert_eq!(v["direct_grant"]["c3_voice_generation"],7);
+            let m:FirstRequest=serde_json::from_value(v.clone()).unwrap_or_else(|e|panic!("{name}: {e}"));
+            assert!(m.valid(),"{name}");assert_eq!(serde_json::to_value(m).unwrap(),v,"{name}");
+        }
+    }
+    #[test]fn voice_generation_positive_u63_v2_voice_selected_display_no_dsh(){
+        let c=voice_generation_cases();
+        for base in c.values(){
+            for generation in [Value::Null,json!(false),json!(true),json!(0),json!(-1),json!(7.0),json!("7"),json!(1u64<<63)]{
+                let mut bad=base.clone();bad["direct_grant"]["c3_voice_generation"]=generation;assert!(!request(&bad));
+            }
+            let mut good=base.clone();good["direct_grant"]["c3_voice_generation"]=json!(i64::MAX);assert!(request(&good));
+            let mut previous=base.clone();previous["direct_grant"].as_object_mut().unwrap().remove("c3_voice_generation");assert!(request(&previous));
+            for (field,value) in [("target_signature",Value::Null),("target_signature",json!("bad")),
+                ("screen",json!("selected-window")),("input",json!("none")),("dsh_configuration",json!("a".repeat(64)))]{
+                let mut bad=base.clone();bad["direct_grant"][field]=value;assert!(!request(&bad));
+            }
+            let mut bad=base.clone();bad["direct_grant"].as_object_mut().unwrap().remove("target_signature");assert!(!request(&bad));
+            let mut bad=base.clone();bad["source"]=json!("text");assert!(!request(&bad));
+        }
+        // A valid old v1 A-only reservation remains valid but cannot carry
+        // the new generation field. No generic version coercion.
+        let mut v1=c["voice_a_only"].clone();v1["v"]=json!(1);
+        v1.as_object_mut().unwrap().remove("targets");v1.as_object_mut().unwrap().remove("target_set_hash");
+        assert!(!request(&v1));
+        v1["direct_grant"].as_object_mut().unwrap().remove("c3_voice_generation");assert!(request(&v1));
     }
     fn suspend_cases()->std::collections::BTreeMap<String,Value>{
         serde_json::from_str(include_str!("first_wire_c3_suspend_cases.json")).unwrap()

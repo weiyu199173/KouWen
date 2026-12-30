@@ -138,6 +138,8 @@ mod c3_python_pipe_parity{
         let mut data:std::collections::BTreeMap<String,Value>=serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_cases.json")).unwrap();
         let suspend:std::collections::BTreeMap<String,Value>=serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_suspend_cases.json")).unwrap();
         for (name,v) in suspend{assert!(data.insert(format!("suspend/{name}"),v).is_none());}
+        let voice_gen:std::collections::BTreeMap<String,Value>=serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_voice_generation_cases.json")).unwrap();
+        for (name,v) in voice_gen{assert!(data.insert(format!("voice_gen/{name}"),v).is_none());}
         data
     }
     fn inputs()->Vec<Vec<u8>>{
