@@ -32,3 +32,12 @@ Independent application directory. Existing API configuration and historical ins
 - Initial activation gate: 15 pass before exact Stop correction; repeat after correction.
 - Extended Host and engine runs interrupted by remote network disconnect; detached sequential reruns in progress. Record final outcomes separately; do not treat partial logs as passes.
 - Human acceptance: **not yet tested**. Owner opens mic and freely chooses tasks. Only anonymous counts/timing/resources retained; no raw audio, screenshots, keys or unnecessary personal text.
+
+### 00:21 UTC+8: software regression completed, live guide launched
+
+- Expanded Host: 358 cases; initial run 349 pass, 2 skip, 7 harness errors. Three missing copied fixture imports and four old C1 synthetic ingress objects missing the new exact claim predicate. Bind the actual C3 predicate in C1 fixture, without changing runtime behavior. All seven affected cases passed on exact rerun. Total 356 pass, 2 skip.
+- Expanded installed engine: 392/392 pass in 253.634 seconds, final exit 0.
+- Repeated final activation gate: 15/15 pass.
+- Prior main C1 30/30, VIS 130/130, DSH bridge 27 pass/1 skip. Suites overlap, so do not sum as unique tests.
+- Test-only fixture commit local `8eabdac3bae9afac5e3694117b13de9bb599d606`, remote `7adace6a7aa12a6e319f49500c35bc5d38b5c75b`. Running source has this commit; unchanged production wheel and native binary.
+- Real X11 startup detection passed (one display); verified no prior test app process or occupied local port before guide launch. Anonymous resource monitor waiting for actual entry. Owner invited to open microphone and choose instructions at 00:21. **No human test yet verified.**
