@@ -167,7 +167,10 @@ class FrameLease:
     def bind_c2_target(self,frame,cmd):
         from .chained_trial import c2_command_allowed,c2_command_key,c3_command_allowed,c3_command_key
         c3=self._c3_factory is not None
-        allowed=c3_command_allowed if c3 else c2_command_allowed
+        # The exact C3 native factory below is the capability authority;
+        # it independently refuses window keyboard without its negotiated
+        # positive native focus proof. C2 retains the old first-action shape.
+        allowed=(lambda c,first=False:c3_command_allowed(c,first=first,window_keyboard=True)) if c3 else c2_command_allowed
         key=c3_command_key if c3 else c2_command_key
         if (not c3 and self._c2_factory is None or self._c2_command is not None or frame is not self._original
                 or not self._allowed(input=True) or not allowed(cmd,first=True)):return False

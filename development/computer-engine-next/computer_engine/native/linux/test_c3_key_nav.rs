@@ -2,7 +2,7 @@
 //! Synthetic OS seams only; never capture a real screen or post user input.
 use std::{cell::Cell,rc::Rc,thread,time::Duration};
 use freefall_client_core::{Client,ClientConfig,backend::{Capture,CaptureGeometry,Frame,Input,NativeCommandClock,
- OwnerC3KeyNavSample,OwnerC3KeyNavReceipt},fakes::{self,FakeHandles},
+ OwnerC3KeyNavSample,OwnerC3KeyNavReceipt,OwnerC3WindowTypeReceipt},fakes::{self,FakeHandles},
  owner::{self,Role},privacy::{CapturePlan,TargetBinding,WindowInfo},
  plan::PlannedEvent,protocol::{DisplayInfo,Mode,NativeC3KeyNav},transport::{mem_pair,Incoming,Transport,MemTransport}};
 use serde_json::{json,Value};
@@ -26,7 +26,7 @@ impl Capture for Screen{
  }
 }
 struct KeyInput{inner:Box<dyn Input>,support:bool,clock:Rc<Cell<u64>>,focus:Rc<Cell<bool>>,global:Rc<Cell<bool>>,
- armed:bool,receipt:Option<OwnerC3KeyNavReceipt>,return_receipt:Rc<Cell<bool>>}
+ armed:bool,receipt:Option<OwnerC3KeyNavReceipt>,type_receipt:Option<OwnerC3WindowTypeReceipt>,window:bool,return_receipt:Rc<Cell<bool>>}
 impl Input for KeyInput{
  fn name(&self)->&'static str{"key-nav-fixture"}
  fn owner_c3_pointer_supported(&self)->bool{true}
@@ -40,12 +40,17 @@ impl Input for KeyInput{
     self.armed=self.owner_c3_key_nav_sample(b).is_some_and(|s|s.token==r.token&&s.global_only==r.global_only&&s.observed_mono_ns>=r.observed_mono_ns);self.armed
  }
  fn take_owner_c3_key_nav_receipt(&mut self)->Option<OwnerC3KeyNavReceipt>{self.receipt.take()}
+ fn owner_c3_window_keyboard_supported(&self,b:[f64;4])->bool{self.window&&self.owner_c3_key_nav_supported(b)}
+ fn take_owner_c3_window_type_receipt(&mut self)->Option<OwnerC3WindowTypeReceipt>{self.type_receipt.take()}
  fn post(&mut self,e:&[PlannedEvent],m:Mode,t:Option<TargetBinding>)->Result<&'static str,String>{
-    self.receipt=None;
+    self.receipt=None;self.type_receipt=None;
     if !std::mem::take(&mut self.armed){return Err("fixture not armed".into())}
     let r=self.inner.post(e,m,t);self.clock.set(self.clock.get()+10);
-    if r.is_ok()&&self.return_receipt.get(){let ks:Vec<String>=e.iter().filter_map(|e|match e{PlannedEvent::KeyDown{key}=>Some(key.clone()),_=>None}).collect();
-        self.receipt=Some(OwnerC3KeyNavReceipt{v:1,key_pairs:ks.len() as u8,keys:ks,release_known:true});}
+    if r.is_ok()&&self.return_receipt.get(){
+        if let [PlannedEvent::Unicode{text}]=e{self.type_receipt=Some(OwnerC3WindowTypeReceipt{v:1,char_count:text.chars().count() as u16,release_known:true});}
+        else {let ks:Vec<String>=e.iter().filter_map(|e|match e{PlannedEvent::KeyDown{key}=>Some(key.clone()),_=>None}).collect();
+            self.receipt=Some(OwnerC3KeyNavReceipt{v:1,key_pairs:ks.len() as u8,keys:ks,release_known:true});}
+    }
     r
  }
  fn held(&self)->Vec<String>{self.inner.held()}
@@ -57,17 +62,19 @@ fn recv(t:&mut MemTransport)->Value{loop{match t.recv(T).unwrap().unwrap(){Incom
 fn send(t:&mut MemTransport,kind:&str,data:Value){t.send_text(json!({"type":kind,"id":"evt","session":"key-nav-fixture","ts":1.0,"data":data}).to_string()).unwrap()}
 struct F{c:Client<MemTransport>,b:MemTransport,h:FakeHandles,single:Rc<Cell<bool>>,focus:Rc<Cell<bool>>,global:Rc<Cell<bool>>,return_receipt:Rc<Cell<bool>>,clock:Rc<Cell<u64>>,meta:Value}
 impl F{
- fn new(reviewed:bool,supported:bool,single_display:bool)->Self{
+ fn new(reviewed:bool,supported:bool,single_display:bool)->Self{Self::new_window(reviewed,supported,single_display,false)}
+ fn new_window(reviewed:bool,supported:bool,single_display:bool,window:bool)->Self{
     let(a,mut b)=mem_pair();let(mut backs,h)=fakes::backends(None);
     let clock=Rc::new(Cell::new(1000));let single=Rc::new(Cell::new(single_display));let focus=Rc::new(Cell::new(true));
     let global=Rc::new(Cell::new(false));let rr=Rc::new(Cell::new(true));
     backs.capture=Box::new(Screen{inner:backs.capture,meta:None,clock:clock.clone(),single:single.clone()});
-    backs.input=Box::new(KeyInput{inner:backs.input,support:supported,clock:clock.clone(),focus:focus.clone(),global:global.clone(),armed:false,receipt:None,return_receipt:rr.clone()});
+    backs.input=Box::new(KeyInput{inner:backs.input,support:supported,clock:clock.clone(),focus:focus.clone(),global:global.clone(),armed:false,receipt:None,type_receipt:None,window,return_receipt:rr.clone()});
     let mut cfg=ClientConfig::new("freefall-linux/fixture");cfg.platform=Some("linux".into());cfg.mode=Mode::Drive;
-    cfg.drive_consent=true;cfg.owner_token=Some(TOKEN.into());cfg.c2_focus=true;cfg.c3_goal=true;cfg.c3_key_nav=reviewed;
+    cfg.drive_consent=true;cfg.owner_token=Some(TOKEN.into());cfg.c2_focus=!window;cfg.c3_goal=true;cfg.c3_key_nav=reviewed;
     let mut c=Client::new(cfg,a,backs);
     let t=thread::spawn(move||{let r=recv(&mut b);let caps=r["data"]["capabilities"].as_array().unwrap();
         assert_eq!(caps.iter().any(|x|x=="kouwen.c3.keyboard-nav.v1"),reviewed&&supported&&single_display);
+        assert_eq!(caps.iter().any(|x|x=="kouwen.c3.window-keyboard.v1"),reviewed&&supported&&single_display&&window);
         let nonce=r["data"]["owner_nonce"].as_str().unwrap();send(&mut b,"session.created",json!({"session":"key-nav-fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce)}));b});
     c.start(T).unwrap();let b=t.join().unwrap();
     let mut f=Self{c,b,h,single,focus,global,return_receipt:rr,clock,meta:Value::Null};
@@ -129,4 +136,19 @@ impl F{
  let mut f=F::new(true,true,true);f.return_receipt.set(false);let p=f.proof();
  let r=f.run(f.item("press tab",Some(p)));assert_eq!(r["ok"],false);assert!(f.h.held.borrow().is_empty());
  f.capture();let p=f.proof();f.c.stop_owner().unwrap();f.deny(f.item("press cmd",Some(p)));
+}
+
+#[test]fn actual_window_type_and_return_receipts_without_c2_focus(){
+ let mut f=F::new_window(true,true,true,true);let p=f.proof();
+ let r=f.run(f.item("type fixture",Some(p.clone())));assert_eq!(r["ok"],true,"{r:?}");
+ assert_eq!(r["observed"]["kouwen_c3_window_type"],json!({"v":1,"char_count":7,"release_known":true}));
+ f.deny(f.item("press return",Some(p))); // consumed source frame cannot replay
+ f.capture();let p=f.proof();let r=f.run(f.item("press return",Some(p)));assert_eq!(r["ok"],true,"{r:?}");
+ assert_eq!(r["observed"]["kouwen_c3_key_nav"],json!({"v":1,"keys":["return"],"key_pairs":1,"release_known":true}));
+ f.capture();let p=f.proof();f.focus.set(false);f.deny(f.item("type fixture",Some(p)));f.focus.set(true);
+ f.global.set(true);f.capture();let p=f.proof();f.deny(f.item("type fixture",Some(p.clone())));f.deny(f.item("press return",Some(p)));
+ f.global.set(false);f.capture();let p=f.proof();f.deny(f.item("press control+v",Some(p.clone())));f.deny(f.item("hold cmd",Some(p.clone())));
+ f.deny(f.item(&format!("type {}","x".repeat(129)),Some(p.clone())));
+ f.return_receipt.set(false);let r=f.run(f.item("type fixture",Some(p)));assert_eq!(r["ok"],false);
+ assert!(f.h.held.borrow().is_empty());
 }

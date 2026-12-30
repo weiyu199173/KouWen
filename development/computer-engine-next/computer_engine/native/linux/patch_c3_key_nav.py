@@ -47,6 +47,16 @@ def backend(s):
 pub struct OwnerC3KeyNavSample{pub token:String,pub global_only:bool,pub observed_mono_ns:u64}
 #[derive(Debug,Clone,PartialEq,Eq,serde::Serialize)]
 pub struct OwnerC3KeyNavReceipt{pub v:u8,pub keys:Vec<String>,pub key_pairs:u8,pub release_known:bool}
+#[derive(Debug,Clone,PartialEq,Eq,serde::Serialize)]
+pub struct OwnerC3WindowTypeReceipt{pub v:u8,pub char_count:u16,pub release_known:bool}
+pub fn c3_window_text_allowed(text:&str)->bool{
+    !text.trim().is_empty()&&text.chars().count()<=128&&text.len()<=512&&text.chars().all(|c|!c.is_control()&&!matches!(c,'\\u{2028}'|'\\u{2029}'))
+}
+impl OwnerC3WindowTypeReceipt{
+    pub fn matches_line(&self,line:&crate::lines::Line)->bool{
+        matches!(line,crate::lines::Line::Type{text} if c3_window_text_allowed(text)&&self.v==1&&self.release_known&&self.char_count as usize==text.chars().count())
+    }
+}
 pub fn c3_nav_keys_allowed(keys:&[String])->bool{
     match keys{
         [k]=>matches!(k.as_str(),"escape"|"tab"|"home"|"end"|"pageup"|"pagedown"|"left"|"right"|"up"|"down"|"cmd"),
@@ -56,7 +66,7 @@ pub fn c3_nav_keys_allowed(keys:&[String])->bool{
 }
 impl OwnerC3KeyNavReceipt{
     pub fn matches_line(&self,line:&crate::lines::Line)->bool{
-        matches!(line,crate::lines::Line::Press{keys} if c3_nav_keys_allowed(keys)&&self.keys==*keys
+        matches!(line,crate::lines::Line::Press{keys} if (c3_nav_keys_allowed(keys)||keys.as_slice()==["return"])&&self.keys==*keys
             &&self.v==1&&self.key_pairs as usize==keys.len()&&self.release_known)
     }
 }
@@ -66,6 +76,8 @@ pub trait Input {
     fn owner_c3_key_nav_sample(&self,_bounds:[f64;4])->Option<OwnerC3KeyNavSample>{None}
     fn owner_c3_arm_key_nav(&mut self,_bounds:[f64;4],_e:&crate::protocol::NativeC3KeyNav)->bool{false}
     fn take_owner_c3_key_nav_receipt(&mut self)->Option<OwnerC3KeyNavReceipt>{None}
+    fn owner_c3_window_keyboard_supported(&self,_bounds:[f64;4])->bool{false}
+    fn take_owner_c3_window_type_receipt(&mut self)->Option<OwnerC3WindowTypeReceipt>{None}
     fn enable_owner_c3_pointer''')
 def owner(s):
     s=once(s,'''  let c3_goal=review.is_some_and(|r|r.action_profile==Some(
@@ -75,6 +87,7 @@ def owner(s):
   cfg.c3_goal=c3_goal;
   cfg.c3_key_nav=review.is_some_and(|r|r.action_profile==Some(
       freefall_client_core::app_wire::ReviewedActionProfile::C3GoalV2Nav));''')
+    s=once(s,'''  cfg.c2_focus=cfg.c3_goal||review.is_some_and(|r|r.c2_focus==Some(true));''','''  cfg.c2_focus=!cfg.c3_key_nav&&(cfg.c3_goal||review.is_some_and(|r|r.c2_focus==Some(true)));''')
     return once(s,'''  let mut client=Client::new(cfg,t,real.backends);''','''  if cfg.c3_key_nav{
     let secret=cfg.owner_token.as_deref().ok_or("C3 navigation owner unavailable")?;
     let _=real.backends.input.enable_owner_c3_key_nav(secret);
@@ -89,10 +102,15 @@ def core(s):
     c3_key_nav_receipts:VecDeque<crate::protocol::NativeC3KeyNav>,''')
     s=once(s,'''c3_document_receipts:VecDeque::new(),''','''c3_document_receipts:VecDeque::new(),c3_key_nav_receipts:VecDeque::new(),''')
     s=once(s,'''            capabilities.push("kouwen.c3.pointer.v1".into());''','''            capabilities.push("kouwen.c3.pointer.v1".into());
-            if self.c3_key_nav_capable(){capabilities.push("kouwen.c3.keyboard-nav.v1".into());}''')
+            if self.c3_key_nav_capable(){capabilities.push("kouwen.c3.keyboard-nav.v1".into());}
+            if self.c3_window_keyboard_capable(){capabilities.push("kouwen.c3.window-keyboard.v1".into());}''')
+    s=once(s,'''        self.cfg.c3_goal&&self.cfg.c2_focus&&self.cfg.mode==Mode::Drive&&self.cfg.drive_consent''','''        self.cfg.c3_goal&&(self.cfg.c2_focus||self.cfg.c3_key_nav)&&self.cfg.mode==Mode::Drive&&self.cfg.drive_consent''')
     s=once(s,'''    fn c3_document_capable(&self)->bool{''','''    fn c3_key_nav_capable(&self)->bool{
         self.cfg.c3_key_nav&&self.c3_pointer_capable()&&self.b.capture.displays().len()==1
             &&self.b.capture.display_bounds(self.cfg.scope.display()).is_some_and(|b|self.b.input.owner_c3_key_nav_supported(b))
+    }
+    fn c3_window_keyboard_capable(&self)->bool{
+        self.c3_key_nav_capable()&&self.b.capture.display_bounds(self.cfg.scope.display()).is_some_and(|b|self.b.input.owner_c3_window_keyboard_supported(b))
     }
     fn c3_arm_key_nav(&mut self,c:&WireCommand,line:&Line)->Result<(),String>{
         let err=||"C3 actual reviewed navigation focus unavailable; no key input posted".to_string();
@@ -112,9 +130,12 @@ def core(s):
         if mapping.region!=bounds||self.frames.back().is_none_or(|(_,m)|*m!=mapping){return Err(err())}
         let now=self.b.capture.owner_command_clock().filter(|n|n.valid()&&n.clock_ref==r.clock_ref).ok_or_else(err)?.mono_ns;
         if now.checked_sub(r.observed_mono_ns).is_none_or(|age|age>3_000_000_000){return Err(err())}
-        let Line::Press{keys}=line else{return Err(err())};
-        if !crate::backend::c3_nav_keys_allowed(keys)||c.line!=format!("press {}",keys.join("+"))
-            ||r.global_only&&keys.as_slice()!=["cmd"]{return Err(err())}
+        match line {
+            Line::Press{keys} if (crate::backend::c3_nav_keys_allowed(keys)||self.c3_window_keyboard_capable()&&keys.as_slice()==["return"])
+                &&c.line==format!("press {}",keys.join("+"))&&(!r.global_only||keys.as_slice()==["cmd"]) => (),
+            Line::Type{text} if self.c3_window_keyboard_capable()&&!r.global_only&&crate::backend::c3_window_text_allowed(text) => (),
+            _=>return Err(err()),
+        }
         if self.poll_user()?!=Decision::Ignore{return Err(err())}
         if !self.b.input.owner_c3_arm_key_nav(bounds,r)||self.poll_user()?!=Decision::Ignore
             ||self.stopped||self.input_blocked()||self.guard.tripped().is_some(){return Err(err())}
@@ -139,10 +160,13 @@ def core(s):
                         }
                     }
                 }''')
-    s=once(s,'''        let c2_key=self.cfg.c2_focus&&matches!(&line,Line::Type{..}|Line::Press{..});''','''        let c3_key_nav=self.cfg.c3_key_nav&&matches!(&line,Line::Press{keys} if crate::backend::c3_nav_keys_allowed(keys));
+    s=once(s,'''        let c2_key=self.cfg.c2_focus&&matches!(&line,Line::Type{..}|Line::Press{..});''','''        let c3_window_type=self.c3_window_keyboard_capable()&&matches!(&line,Line::Type{text} if crate::backend::c3_window_text_allowed(text));
+        let c3_window_return=self.c3_window_keyboard_capable()&&matches!(&line,Line::Press{keys} if keys.as_slice()==["return"]);
+        let c3_key_nav=self.cfg.c3_key_nav&&(c3_window_type||c3_window_return||matches!(&line,Line::Press{keys} if crate::backend::c3_nav_keys_allowed(keys)));
         let c2_key=self.cfg.c2_focus&&!c3_key_nav&&matches!(&line,Line::Type{..}|Line::Press{..});
         if c.kouwen_key_nav.is_some()&&!c3_key_nav{return Err("C3 navigation binding not applicable".into())}
         if c3_key_nav&&(c.kouwen_focus.is_some()||c.kouwen_document_focus.is_some()){return Err("C3 navigation cannot authorize text or submission".into())}''')
+    s=once(s,'''        if self.cfg.c2_focus&&line.posts_input()&&!c2_key{''','''        if (self.cfg.c2_focus||self.cfg.c3_key_nav)&&line.posts_input()&&!c2_key{''')
     s=once(s,'''                if !c3_pointer&&!matches!(&line,Line::Release{..}){''','''                if !c3_pointer&&!c3_key_nav&&!matches!(&line,Line::Release{..}){''')
     s=once(s,'''        if c2_key{
             if c.kouwen_document_focus.is_some()''','''        if c3_key_nav{
@@ -154,12 +178,17 @@ def core(s):
         if c2_key{
             if c.kouwen_document_focus.is_some()''')
     s=once(s,'''        let via = self.post(&c.cmd_id, &events, target)?;''','''        let via = self.post(&c.cmd_id, &events, target)?;
-        let nav_receipt=if c3_key_nav{
+        let type_receipt=if c3_window_type{
+            Some(self.b.input.take_owner_c3_window_type_receipt().filter(|r|r.matches_line(&line))
+                .ok_or("C3 actual checked window typing receipt unavailable after original post")?)
+        }else{None};
+        let nav_receipt=if c3_key_nav&&!c3_window_type{
             Some(self.b.input.take_owner_c3_key_nav_receipt().filter(|r|r.matches_line(&line))
                 .ok_or("C3 actual checked navigation receipt unavailable after original post")?)
         }else{None};''')
     s=once(s,'''        if let Some(r)=c3_receipt{result["kouwen_c3_pointer"]=json!(r);}''','''        if let Some(r)=c3_receipt{result["kouwen_c3_pointer"]=json!(r);}
-        if let Some(r)=nav_receipt{result["kouwen_c3_key_nav"]=json!(r);}''')
+        if let Some(r)=nav_receipt{result["kouwen_c3_key_nav"]=json!(r);}
+        if let Some(r)=type_receipt{result["kouwen_c3_window_type"]=json!(r);}''')
     # A mark/no-input path must not consume arbitrary nav sidecars.
     s=once(s,'''        if self.cfg.c3_goal&&c.line.split_whitespace().next()==Some("circle"){
             return self.run_c3_circle(c);''','''        if self.cfg.c3_goal&&c.line.split_whitespace().next()==Some("circle"){
@@ -246,9 +275,10 @@ fn send_event_checked_focus(x:&X11,event:&PlannedEvent,checked:bool,focus:Option
     s=once(s,'''    c3_reviewed:bool,''','''    c3_reviewed:bool,
     c3_nav_secret:Option<String>,
     c3_nav_armed:Option<([f64;4],freefall_client_core::protocol::NativeC3KeyNav)>,
-    c3_nav_receipt:Option<freefall_client_core::backend::OwnerC3KeyNavReceipt>,''')
+    c3_nav_receipt:Option<freefall_client_core::backend::OwnerC3KeyNavReceipt>,
+    c3_window_type_receipt:Option<freefall_client_core::backend::OwnerC3WindowTypeReceipt>,''')
     s=once(s,'''            c3_reviewed:false,c3_pointer_receipt:None,c3_pointer_failure:None,''','''            c3_reviewed:false,c3_pointer_receipt:None,c3_pointer_failure:None,
-            c3_nav_secret:None,c3_nav_armed:None,c3_nav_receipt:None,''')
+            c3_nav_secret:None,c3_nav_armed:None,c3_nav_receipt:None,c3_window_type_receipt:None,''')
     s=once(s,'''        if let Some(c)=self.c2.as_mut(){c.armed=None;c.armed_document=None;c.armed_ordinary=None;}
         let x = &self.x;''','''        if let Some(c)=self.c2.as_mut(){c.armed=None;c.armed_document=None;c.armed_ordinary=None;}
         self.c3_nav_armed=None;
@@ -297,6 +327,28 @@ fn nav_sample(x:&X11,secret:&str,bounds:[f64;4])->Option<freefall_client_core::b
     Some(OwnerC3KeyNavSample{token:freefall_client_core::owner::sha256_hex(&data),global_only,
         observed_mono_ns:crate::owner_clock::monotonic_ns()?})
 }
+// Ordinary typing/Return must target an actual mapped native application
+// client, not a root/shell override popup or owner. This uses only X11
+// window/process metadata, never app accessibility or content.
+fn keyboard_window_live(x:&X11,bounds:[f64;4])->bool{
+    if !nav_single_root(x,bounds){return false}
+    let Some(focus)=x.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).map(|r|r.focus) else{return false};
+    if focus<=1||focus==x.root{return false}
+    let mut node=focus;let mut client=false;
+    for _ in 0..24{
+        let Some(attrs)=x.conn.get_window_attributes(node).ok().and_then(|c|c.reply().ok()) else{return false};
+        if attrs.map_state!=MapState::VIEWABLE||attrs.override_redirect{return false}
+        if let Some(pid)=x.prop32(node,x.atoms.wm_pid,AtomEnum::CARDINAL,1).first().copied(){
+            if pid==0||pid==std::process::id()||pid==unsafe{libc::getppid()} as u32||ProcProbe.start_time(pid).is_none(){return false}
+            client=true;
+        }
+        let Some(tree)=x.conn.query_tree(node).ok().and_then(|c|c.reply().ok()) else{return false};
+        if tree.root!=x.root{return false}
+        if tree.parent==x.root{return client&&x.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).is_some_and(|r|r.focus==focus)}
+        if tree.parent<=1||tree.parent==node{return false}node=tree.parent;
+    }
+    false
+}
 struct KeyNavProbe<'a>{x:&'a X11,secret:&'a str,bounds:[f64;4],expected:&'a freefall_client_core::protocol::NativeC3KeyNav}
 impl crate::c3_key_nav_native::Probe for KeyNavProbe<'_>{
     fn code(&mut self,key:&str)->Option<u8>{
@@ -333,14 +385,37 @@ impl Input for XTestInput {
         self.c3_nav_armed=Some((bounds,expected.clone()));true
     }
     fn take_owner_c3_key_nav_receipt(&mut self)->Option<freefall_client_core::backend::OwnerC3KeyNavReceipt>{self.c3_nav_receipt.take()}
+    fn owner_c3_window_keyboard_supported(&self,bounds:[f64;4])->bool{self.owner_c3_key_nav_supported(bounds)}
+    fn take_owner_c3_window_type_receipt(&mut self)->Option<freefall_client_core::backend::OwnerC3WindowTypeReceipt>{self.c3_window_type_receipt.take()}
 ''')
     s=once(s,'''        self.c2_scroll_checked=false;self.c3_pointer_receipt=None;self.c3_pointer_failure=None;''','''        self.c2_scroll_checked=false;self.c3_pointer_receipt=None;self.c3_pointer_failure=None;
-        self.c3_nav_receipt=None;let nav=self.c3_nav_armed.take();''')
+        self.c3_nav_receipt=None;self.c3_window_type_receipt=None;let nav=self.c3_nav_armed.take();''')
     s=once(s,'''        let keys=events.iter().any(|e|matches!(e,PlannedEvent::KeyDown{..}|PlannedEvent::Unicode{..}));''','''        if let Some((bounds,expected))=nav{
             let secret=self.c3_nav_secret.as_deref().ok_or("C3 navigation backend unavailable")?;
             // Owner core already checked the exact retained frame and command,
             // and this backend positively rechecks focus + each own key pair.
             let mut p=KeyNavProbe{x:&self.x,secret,bounds,expected:&expected};
+            if (matches!(events,[PlannedEvent::Unicode{..}])||matches!(events,[PlannedEvent::KeyDown{key},PlannedEvent::KeyUp{..}] if key=="return"))
+                &&!keyboard_window_live(&self.x,bounds){return Err("C3 actual application keyboard focus unavailable".into())}
+            if let [PlannedEvent::Unicode{text}]=events{
+                use crate::c3_key_nav_native::Probe;
+                if expected.global_only||!freefall_client_core::backend::c3_window_text_allowed(text)
+                    ||self.release_unknown||!self.held.is_empty()||!p.focus_current()||!p.held_exact(&[]){return Err("C3 actual window typing unavailable".into())}
+                let focus=self.x.conn.get_input_focus().map_err(e)?.reply().map_err(e)?.focus;
+                // Each real character uses the existing checked Unicode pair
+                // and exact original focus. Recheck the full window witness
+                // between characters, no application API or AX field needed.
+                let mut count=0u16;
+                for ch in text.chars(){
+                    if !p.focus_current()||!p.held_exact(&[])||!keyboard_window_live(&self.x,bounds){return Err("C3 actual window focus changed while typing".into())}
+                    let mut buf=[0u8;4];
+                    if let Err(err)=checked_unicode_text(&self.x,ch.encode_utf8(&mut buf),focus){self.release_unknown=true;return Err(err)}
+                    count+=1;
+                }
+                if !p.focus_current()||!p.held_exact(&[]){return Err("C3 window typing release/focus unavailable".into())}
+                self.c3_window_type_receipt=Some(freefall_client_core::backend::OwnerC3WindowTypeReceipt{v:1,char_count:count,release_known:true});
+                return Ok("hid-events")
+            }
             let receipt=crate::c3_key_nav_native::execute(&mut p,events,&mut self.held,&mut self.release_unknown)?;
             self.c3_nav_receipt=Some(receipt);return Ok("hid-events")
         }

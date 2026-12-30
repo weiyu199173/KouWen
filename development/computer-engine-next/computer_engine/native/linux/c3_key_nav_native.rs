@@ -12,7 +12,7 @@ pub(crate) trait Probe {
 fn classify(events:&[Event])->Option<Vec<String>>{
     let n=events.len()/2;if n==0||n>2||events.len()!=2*n{return None}
     let keys:Vec<String>=events[..n].iter().map(|e|match e{Event::KeyDown{key}=>Some(key.clone()),_=>None}).collect::<Option<_>>()?;
-    if !c3_nav_keys_allowed(&keys)||!events[n..].iter().zip(keys.iter().rev()).all(|(e,k)|
+    if !(c3_nav_keys_allowed(&keys)||keys.as_slice()==["return"])||!events[n..].iter().zip(keys.iter().rev()).all(|(e,k)|
         matches!(e,Event::KeyUp{key} if key==k)){return None}
     Some(keys)
 }
@@ -88,8 +88,8 @@ mod tests {
     }
     fn events(s:&str)->Vec<Event>{plan_unmapped(&parse(s).unwrap()).unwrap()}
     #[test]fn only_exact_bounded_navigation_no_submit_or_text(){
-        for s in ["press option+tab","press control+l","press cmd","press tab","press escape","press home","press shift+tab"]{assert!(classify(&events(s)).is_some(),"{s}")}
-        for s in ["press return","press control+a","press cmd+r","press option+f4","press control+v","press delete","press space","hold cmd","type hello","press tab+tab","press tab+option"]{assert!(classify(&events(s)).is_none(),"{s}")}
+        for s in ["press option+tab","press control+l","press cmd","press tab","press escape","press home","press shift+tab","press return"]{assert!(classify(&events(s)).is_some(),"{s}")}
+        for s in ["press control+a","press cmd+r","press option+f4","press control+v","press delete","press space","hold cmd","type hello","press tab+tab","press tab+option"]{assert!(classify(&events(s)).is_none(),"{s}")}
     }
     #[test]fn own_modifier_not_user_held_and_released_even_after_focus_switch(){
         let mut p=Fake{changed_after:Some(2),..Default::default()};let mut h=Held::default();let mut u=false;

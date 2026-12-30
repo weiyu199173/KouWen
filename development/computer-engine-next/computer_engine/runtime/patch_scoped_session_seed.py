@@ -400,6 +400,30 @@ EDITS += [('freefall/safety/gate.py',
   '                targets = [{"role":"AXTextField","kouwen_native_editable_attested":True}]\n'
   '        if (system := self.system_check')]
 
+# Selected C3 current native OS window focus: no synthetic AX role and no
+# requirement for an application interface. Only remove the UNKNOWN target
+# floor after exact scope/current-frame/actual-window proof. Explicit known
+# risk, protected elements, system/permission and text rules still run.
+EDITS += [('freefall/safety/gate.py',
+  '        native_document_return = False\n        if scoped is not None:',
+  '        native_document_return = False\n        window_keyboard = getattr(self, "_kouwen_c3_window_keyboard_target", None)\n'
+  '        window_input = bool(window_keyboard is not None and not held and window_keyboard(cmd,frame) is True)\n'
+  '        if scoped is not None:'),
+ ('freefall/safety/gate.py',
+  '                native_document_return or self._inserts_lines(cmd, targets, app, held)):',
+  '                native_document_return or (window_input and not targets and not focus and not under and cmd.as_written=="press return")\n'
+  '                or self._inserts_lines(cmd, targets, app, held)):'),
+ ('freefall/safety/gate.py',
+  '            unread = self._submits_unseen(cmd, under, targets, held, app, focus)\n        if not unread and self.submits(cmd, held):',
+  '            unread = self._submits_unseen(cmd, under, targets, held, app, focus)\n'
+  '            if window_input and not targets and not focus and not under and unread=="the focused element is unknown":unread=""\n'
+  '        if not unread and self.submits(cmd, held):'),
+ ('freefall/safety/gate.py',
+  '            if not floor and (presses_focus(cmd) or returns) and not command_element(cmd) and not targets and not under:',
+  '            window_keyboard = getattr(self, "_kouwen_c3_window_keyboard_target", None)\n'
+  '            window_input = bool(window_keyboard is not None and not held and window_keyboard(cmd,frame) is True)\n'
+  '            if not floor and (presses_focus(cmd) or returns) and not command_element(cmd) and not targets and not under and not window_input:')]
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name

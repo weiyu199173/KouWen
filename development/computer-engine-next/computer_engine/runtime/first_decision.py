@@ -95,9 +95,10 @@ def _grammar(space, platform, app_client, verbs):
         entries["circle"].append(legacy)
     for verb,grammar in ANNOTATION_GRAMMAR.items():
         if verb in entries:entries[verb]=[grammar]
-    if "press" in entries and "type" not in entries and "open" not in entries:
+    if "press" in entries and "open" not in entries:
         from .native_key_nav import KEY_NAV_KEYS
         entries["press"]=["press "+"+".join(keys) for keys in sorted(KEY_NAV_KEYS)]
+        if "type" in entries:entries["press"].append("press return")
     if any(not group for group in entries.values()):
         raise ValueError("original command grammar incomplete")
     for verb in sorted(entries):
@@ -137,7 +138,7 @@ def _proposal_check(decision, frame, space, verbs, *, c_trial=None):
     if c_trial is not None and not (parsed[0].as_written == line and
             (is_scroll_trial(c_trial) and trial_scroll_command(parsed[0]) or
              is_c2_trial(c_trial) and c2_command_allowed(parsed[0],first=True)
-             or is_c3_trial(c_trial) and c3_command_allowed(parsed[0],first=True))):
+             or is_c3_trial(c_trial) and c3_command_allowed(parsed[0],first=True,window_keyboard="type" in verbs))):
         return "firstVisualActionTrialMismatch",None
     if parsed[0].verb in MARK_VERBS:
         from .c3_display_mark import mark_command
@@ -587,7 +588,8 @@ class FirstDecisionAttempt:
                 from .native_key_nav import focus_prompt
                 nf=native_factory(self.session)
                 proof=nf.key_nav_for(original) if nf is not None else None
-                prompt+=focus_prompt(proof)+"\n首动作只能用正向实际导航证明, 不能 type 或 Return。"
+                prompt+=focus_prompt(proof,window_keyboard="type" in self.verbs)
+                if "type" not in self.verbs:prompt+="\n首动作只能用正向实际导航证明, 不能 type 或 Return。"
             messages = [Message("system",prompt),
                         Message("user",json.dumps(payload,ensure_ascii=False,separators=(",",":"),allow_nan=False))]
             if not self._live():return FirstDecisionResult("not_admitted")

@@ -84,11 +84,12 @@ C3_POINTER_VERBS=frozenset(("move","click","double","drag","scroll"))
 
 def c3_first_verbs(capabilities):
     from .c3_display_mark import available_verbs
-    from .native_key_nav import C3_KEY_NAV_CAPABILITY
+    from .native_key_nav import C3_KEY_NAV_CAPABILITY,C3_WINDOW_KEYBOARD_CAPABILITY
     return (C3_POINTER_VERBS|available_verbs(capabilities)
-            |({"press"} if C3_KEY_NAV_CAPABILITY in capabilities else set()))
+            |({"press"} if C3_KEY_NAV_CAPABILITY in capabilities else set())
+            |({"type"} if {C3_KEY_NAV_CAPABILITY,C3_WINDOW_KEYBOARD_CAPABILITY}<=set(capabilities) else set()))
 
-def c3_command_allowed(cmd,*,first=False):
+def c3_command_allowed(cmd,*,first=False,window_keyboard=False):
     from freefall.commands import Command
     if type(cmd) is not Command:return False
     a=cmd.args
@@ -108,7 +109,7 @@ def c3_command_allowed(cmd,*,first=False):
         return (set(a)=={"x","y","dx","dy"} and all(type(v) is int for v in a.values())
                 and a["dx"]%120==0 and a["dy"]%120==0 and 120<=abs(a["dx"])+abs(a["dy"])<=480)
     from .native_key_nav import key_nav_command
-    return key_nav_command(cmd) or (not first and c2_command_allowed(cmd))
+    return key_nav_command(cmd) or ((not first or window_keyboard) and c2_command_allowed(cmd))
 
 def c3_command_key(cmd):
     import json
@@ -176,8 +177,8 @@ C3_CONTINUE_PROMPT=(
     "drag X1 Y1 X2 Y2 (different endpoints on selected screen; one bounded straight drag), "
     "scroll X Y DX DY (nonzero multiples of 120, combined magnitude at most 480). "
     "Pointer actions use current visible coordinates. No held input, arbitrary hotkeys, open, clipboard, element IDs, scripts, "
-    "or batches. A short printable type line or press return is allowed only with current positively "
-    "attested native same safe editable focus (Return requires native navigation or positive multiline document proof). Every action requires actual "
+    "or batches. A short printable type line or plain press return may be available under the current native keyboard focus proof described below. "
+    "Use the current visible ordinary input location and user goal; do not type secrets or shell commands. Every action requires actual "
     "native acknowledgement, settled input and a fresh actual observation before the next. "
     "Settlement is not semantic effect success. Only the independent whole-goal check establishes completion; "
     "a planning resource slice or one action never establishes it. If the observed mark misses its intended visible item, re-ground on the new image, correcting the mark using existing annotation operations instead of repeating its previous coordinates."

@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 C3_KEY_NAV_CAPABILITY="kouwen.c3.keyboard-nav.v1"
+C3_WINDOW_KEYBOARD_CAPABILITY="kouwen.c3.window-keyboard.v1"
 C3_KEY_NAV_PROFILE="c3-goal-v2-nav"
 KEY_NAV_KEYS=frozenset((("escape",),("tab",),("home",),("end",),("pageup",),("pagedown",),
     ("left",),("right",),("up",),("down",),("cmd",),("shift","tab"),("option","tab"),("control","l")))
@@ -32,7 +33,8 @@ class NativeKeyNav:
         return (type(other) is NativeKeyNav and self.token==other.token and self.global_only==other.global_only
                 and self.target_signature==other.target_signature and self.clock_ref==other.clock_ref
                 and self.capture_epoch==other.capture_epoch and self.layout_revision==other.layout_revision)
-    def permits(self,cmd):
+    def permits(self,cmd,window_keyboard=False):
+        if window_keyboard and window_keyboard_command(cmd):return not self.global_only
         return key_nav_command(cmd) and (not self.global_only or tuple(cmd.args["keys"])==("cmd",))
 
 def key_nav_command(cmd):
@@ -41,6 +43,24 @@ def key_nav_command(cmd):
     keys=cmd.args["keys"]
     return (type(keys) in (list,tuple) and all(type(k) is str for k in keys)
             and tuple(keys) in KEY_NAV_KEYS and cmd.as_written==cmd.raw=="press "+"+".join(keys))
+
+def window_keyboard_command(cmd):
+    from .chained_trial import c2_command_allowed
+    return c2_command_allowed(cmd) and cmd.verb in ("type","press")
+
+def window_keyboard_receipt_matches(cmd,reply):
+    if not window_keyboard_command(cmd) or type(reply) is not dict or reply.get("ok") is not True:return False
+    try:
+        if cmd.verb=="press":
+            p=reply["observed"]["kouwen_c3_key_nav"]
+            return (type(p) is dict and set(p)=={"v","keys","key_pairs","release_known"}
+                    and type(p["v"]) is int and p["v"]==1 and p["keys"]==["return"]
+                    and type(p["key_pairs"]) is int and p["key_pairs"]==1 and p["release_known"] is True)
+        p=reply["observed"]["kouwen_c3_window_type"]
+        return (type(p) is dict and set(p)=={"v","char_count","release_known"}
+                and type(p["v"]) is int and p["v"]==1 and type(p["char_count"]) is int
+                and p["char_count"]==len(cmd.args["text"]) and p["release_known"] is True)
+    except (TypeError,KeyError):return False
 
 def parse_key_nav(owner,d,g,signature,received_ns):
     from .native_frame_factory import exact,hex64,uint
@@ -73,8 +93,12 @@ def key_nav_receipt_matches(cmd,reply):
                 and type(p["keys"]) is list and p["keys"]==list(cmd.args["keys"]))
     except (TypeError,KeyError):return False
 
-def focus_prompt(focus):
+def focus_prompt(focus,window_keyboard=False):
     if type(focus) is not NativeKeyNav:
         return "\nNo positive native navigation focus in THIS observation; keyboard navigation unavailable now. Use actual visible pointer targets or observe."
     if focus.global_only:return "\nActual native root focus: only press cmd (Super overview) keyboard navigation is available on this observation."
+    if window_keyboard:
+        return (NAV_PROMPT.replace("Click the actual editable field before any type/Return; navigation focus is NOT editable/submit permission.",
+            "Use the current screenshot to choose the visible ordinary input location; click or navigate to focus, then type a short printable string or plain press return as the next action. The actual OS window focus is verified, not a claim about a specific field. Never type credentials, secrets, shell commands or submit payments, messages or other external content without the user's explicit intent.")
+            + "\nActual native focused window is available for ordinary model-selected keyboard input; no application interface or editable-field metadata is required.")
     return NAV_PROMPT

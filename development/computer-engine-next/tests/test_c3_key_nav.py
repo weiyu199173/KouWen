@@ -8,7 +8,7 @@ from tests.test_c3_selected_goal import SelectedGoal
 from tests import test_native_frame_factory_regression as F
 from computer_engine.runtime.session import ComputerSession
 from computer_engine.runtime.native_frame_factory import DISPLAY_WITNESS_CAPABILITY
-from computer_engine.runtime.native_key_nav import (C3_KEY_NAV_CAPABILITY,NativeKeyNav,key_nav_command,key_nav_receipt_matches)
+from computer_engine.runtime.native_key_nav import (C3_KEY_NAV_CAPABILITY,C3_WINDOW_KEYBOARD_CAPABILITY,NativeKeyNav,key_nav_command,key_nav_receipt_matches,window_keyboard_command,window_keyboard_receipt_matches)
 from computer_engine.runtime.chained_trial import C3_TRIAL,C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY,c3_command_allowed
 from computer_engine.runtime.verified_readback import COMMAND_CLOCK_CAPABILITY
 
@@ -103,8 +103,12 @@ class KeyNavGoal(SelectedGoal):
                     for row in m["data"]["results"]:
                         wire=next((c for c in self.commands if c["cmd_id"]==row["cmd_id"]),None)
                         if wire and "kouwen_key_nav" in wire and not self.omit_nav_receipt:
-                            keys=cmd(wire["line"]).args["keys"]
-                            row["observed"]={"kouwen_c3_key_nav":dict(v=1,keys=keys,key_pairs=len(keys),release_known=True)}
+                            parsed=cmd(wire["line"])
+                            if parsed.verb=="type":
+                                row["observed"]={"kouwen_c3_window_type":dict(v=1,char_count=len(parsed.args["text"]),release_known=True)}
+                            else:
+                                keys=parsed.args["keys"]
+                                row["observed"]={"kouwen_c3_key_nav":dict(v=1,keys=keys,key_pairs=len(keys),release_known=True)}
                     msg=json.dumps(m)
             return await receive(msg)
         self.s.receive=nav_native
@@ -129,6 +133,45 @@ class KeyNavGoal(SelectedGoal):
         h,tx=self.transaction();_,r=await self.submit(h,tx)
         self.assertNotEqual(r["status"],"completed");self.assertFalse(self.physical())
         self.assertIn("No positive native navigation focus",self.posts[-1]["messages"][0]["content"])
+
+class WindowKeyboardGoal(KeyNavGoal):
+    test_actual_navigation_first_and_continuations_release_current_observation=None
+    test_missing_actual_native_nav_receipt_never_goes_to_next_action=None
+    test_no_positive_nav_proof_first_proposal_not_posted=None
+    async def asyncSetUp(self):
+        create=ComputerSession.create
+        async def actual_create(owner,data):
+            return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),C3_WINDOW_KEYBOARD_CAPABILITY]))
+        with patch.object(ComputerSession,"create",actual_create):await super().asyncSetUp()
+        self.focus_fixture=False;self.focus_live=False
+    async def test_real_selected_c3_click_type_return_without_any_application_metadata(self):
+        self.proposal="click 500 500 left";self.plans=['type "http://127.0.0.1/fixture"',"press return"];self.desired=3
+        await self.start_c();await self.finish()
+        self.assertEqual([c["line"].split()[0] for c in self.physical()],["click","type","press"])
+        self.assertEqual(self.states,["running","verified"])
+        for c in self.physical()[1:]:
+            self.assertIn(c["kouwen_key_nav"],self.nav_rows)
+            self.assertNotIn("kouwen_focus",c);self.assertNotIn("kouwen_document_focus",c)
+        self.assertTrue(self.seed().action_ledger.ready)
+    async def test_first_type_can_use_existing_actual_window_focus_without_click(self):
+        self.proposal='type "fixture"';self.plans=["press return"];self.desired=2
+        await self.start_c();await self.finish()
+        self.assertEqual([c["line"].split()[0] for c in self.physical()],["type","press"])
+        self.assertEqual(self.states,["running","verified"])
+        self.assertTrue(all("kouwen_key_nav" in c and "kouwen_focus" not in c for c in self.physical()))
+    async def test_missing_actual_type_receipt_prevents_following_return(self):
+        self.proposal="click 500 500 left";self.plans=['type "fixture"',"press return"];self.desired=3
+        original=self.s.receive
+        async def drop_type(msg):
+            if not isinstance(msg,bytes):
+                m=json.loads(msg)
+                if m.get("type")=="computer.command.results" and any(c["line"].startswith("type") for c in self.commands):
+                    self.omit_nav_receipt=True
+            return await original(msg)
+        self.s.receive=drop_type
+        await self.start_c();await self.finish()
+        self.assertEqual([c["line"].split()[0] for c in self.physical()],["click","type"])
+        self.assertNotIn("verified",self.states)
 
 class LateOrdinaryFocus(SelectedGoal):
     test_real_selected_c3_goal_exceeds_dormant_ceiling_without_extra_first_request=None

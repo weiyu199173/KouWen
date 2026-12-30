@@ -171,6 +171,7 @@ class SessionSeed:
         if self._c3_goal is not None and self._c3_goal.selection is not None:
             brain.gate._kouwen_c3_document_target=self.c3_document_target
             brain.gate._kouwen_c3_editable_target=self.c3_editable_target
+            brain.gate._kouwen_c3_window_keyboard_target=self.c3_window_keyboard_target
 
     def plan_request(self, owner, task):
         """Only the original Session.plan may use the verified Host final.
@@ -311,6 +312,7 @@ class SessionSeed:
         except Exception:return None
 
     def scoped_focus_for(self,frame,cmd=None):
+        if self.c3_window_keyboard_profile():return None
         document=self._c3_document_for(frame,cmd)
         return document if document is not None else self._c2_focus_for(frame,cmd)
 
@@ -344,6 +346,15 @@ class SessionSeed:
         if type(focus) is not NativeFocusReceipt or focus.navigation is not True:return None
         return {"role":"AXSearchField"} # normalized search/address navigation semantic only
 
+    def c3_window_keyboard_profile(self):
+        from .native_key_nav import C3_WINDOW_KEYBOARD_CAPABILITY
+        return self.c3_pointer_profile() and C3_WINDOW_KEYBOARD_CAPABILITY in self._owner.capabilities
+
+    def c3_window_keyboard_target(self,cmd,frame):
+        from .native_key_nav import window_keyboard_command
+        return (self.c3_window_keyboard_profile() and window_keyboard_command(cmd)
+                and self.c2_target_current(frame,cmd) and self._c3_key_nav_for(frame,cmd) is not None)
+
     def _c3_key_nav_for(self,frame,cmd=None):
         from .native_key_nav import NativeKeyNav
         from .native_frame_factory import native_factory
@@ -354,14 +365,17 @@ class SessionSeed:
                     or held_issue(o) is not None or not self.action_ledger.ready):return None
             p=f.key_nav_for(frame);current=f.latest_fresh(self.lease._age)
             if (current is None or type(p) is not NativeKeyNav or not p.same_focus(f.key_nav_for(f.latest_frame))
-                    or cmd is not None and not p.permits(cmd)):return None
+                    or cmd is not None and not p.permits(cmd,self.c3_window_keyboard_profile())):return None
             return p
         except Exception:return None
 
     def c2_continuation_context(self,frame):
         from .native_document_focus import NativeDocumentFocus
-        focus=self.scoped_focus_for(frame)
         goal=self._c3_goal.prompt_context() if self._c3_goal is not None else ""
+        if self.c3_window_keyboard_profile():
+            from .native_key_nav import focus_prompt
+            return goal+focus_prompt(self._c3_key_nav_for(frame),window_keyboard=True)
+        focus=self.scoped_focus_for(frame)
         if self.c3_pointer_profile():
             from .native_key_nav import C3_KEY_NAV_CAPABILITY,focus_prompt
             if C3_KEY_NAV_CAPABILITY in self._owner.capabilities:goal+=focus_prompt(self._c3_key_nav_for(frame))
@@ -508,8 +522,8 @@ class SessionSeed:
             if cmd is None:return recover(frame,i,"c2LineRejected") if c3 else reject("c2LineRejected")
             if cmd.verb in MARK_VERBS and (not self.c3_mark_profile() or cmd.verb not in available_verbs(self._owner.capabilities) or not self._c3_goal.permits_mark()):
                 return reject("c2PlanContextRejected")
-            from .native_key_nav import key_nav_command
-            if cmd.verb in (C3_POINTER_VERBS|MARK_VERBS if c3 else ("click","scroll")) or c3 and key_nav_command(cmd):
+            from .native_key_nav import key_nav_command,window_keyboard_command
+            if cmd.verb in (C3_POINTER_VERBS|MARK_VERBS if c3 else ("click","scroll")) or c3 and (key_nav_command(cmd) or self.c3_window_keyboard_profile() and window_keyboard_command(cmd)):
                 witness=(f.create_c3_target_witness(self.binding,frame,cmd,identity=i,max_age_ns=self.lease._age)
                     if c3 else f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
                                                    identity=i,max_age_ns=self.lease._age))
@@ -548,7 +562,7 @@ class SessionSeed:
             c3=self.c3_pointer_profile()
             if self._c3_goal is not None and self._c3_goal.selection is not None and not c3:return False
             if (not self._c2 or not self._task_current()
-                    or not (c3_command_allowed if c3 else c2_command_allowed)(cmd,first=self._first_active)
+                    or not (c3_command_allowed(cmd,first=self._first_active,window_keyboard=self.c3_window_keyboard_profile()) if c3 else c2_command_allowed(cmd,first=self._first_active))
                     or not self.action_ledger.ready or self._effect_pin is not None
                     or not (self.c3_mark_profile() and cmd.verb in available_verbs(self._owner.capabilities) and self._c3_goal.permits_mark() if cmd.verb in MARK_VERBS
                             else self.scoped_action_credit())):return False
@@ -567,8 +581,8 @@ class SessionSeed:
         if not self._c2:return True
         if not self.c2_target_current(frame,cmd):return False
         from .chained_trial import C3_POINTER_VERBS
-        from .native_key_nav import key_nav_command
-        if self.c3_pointer_profile() and key_nav_command(cmd):
+        from .native_key_nav import key_nav_command,window_keyboard_command
+        if self.c3_pointer_profile() and (key_nav_command(cmd) or self.c3_window_keyboard_profile() and window_keyboard_command(cmd)):
             p=self._c3_key_nav_for(frame,cmd)
             if (p is None or any(k in item for k in ("kouwen_focus","kouwen_document_focus","kouwen_key_nav"))
                     or item.get("target") is not None):return False
@@ -692,7 +706,10 @@ class SessionSeed:
                         and not c3_pointer_receipt_matches(self._c2_action_cmd,reply)):
                     self._c2_count("native","c3PointerReceiptRejected")
                     return
-                from .native_key_nav import key_nav_command,key_nav_receipt_matches
+                from .native_key_nav import key_nav_command,key_nav_receipt_matches,window_keyboard_command,window_keyboard_receipt_matches
+                if (ok and self.c3_window_keyboard_profile() and window_keyboard_command(self._c2_action_cmd)
+                        and not window_keyboard_receipt_matches(self._c2_action_cmd,reply)):
+                    self._c2_count("native","c3WindowKeyboardReceiptRejected");return
                 if (ok and key_nav_command(self._c2_action_cmd)
                         and not key_nav_receipt_matches(self._c2_action_cmd,reply)):
                     self._c2_count("native","c3KeyNavReceiptRejected")

@@ -528,19 +528,20 @@ class NativeFrameFactory:
         """Exact actual original keyboard focus and signed same-display frames.
         No synthetic point/window role, arbitrary text permission or OS action.
         """
-        from .native_key_nav import key_nav_command,NativeKeyNav
+        from .native_key_nav import key_nav_command,NativeKeyNav,window_keyboard_command,C3_WINDOW_KEYBOARD_CAPABILITY
         from .verified_readback import native_clock_required
         try:
             base=binding.frame_identity;original=base if identity is None else identity
             o=self.owner;mailbox=self.mailbox
-            if (not key_nav_command(cmd) or not self._c3_source_allowed(binding)
+            window_keyboard=C3_WINDOW_KEYBOARD_CAPABILITY in o.capabilities
+            if (not (key_nav_command(cmd) or window_keyboard and window_keyboard_command(cmd)) or not self._c3_source_allowed(binding)
                     or binding.dsh_session_ref is not None or binding.owner_generation!=self.generation
                     or type(original) is not FrameIdentity or original.epoch!=base.epoch
                     or original.mapping!=base.mapping or original.frame_seq<base.frame_seq
                     or mailbox is None or original.epoch!=mailbox.epoch or self.identity_for(frame)!=original
                     or not uint(max_age_ns,1,3_000_000_000)):return None
             focus=self.key_nav_for(frame)
-            if type(focus) is not NativeKeyNav or not focus.permits(cmd):return None
+            if type(focus) is not NativeKeyNav or not focus.permits(cmd,window_keyboard):return None
             def live():
                 return (self._c3_source_allowed(binding) and self.live() and self.mailbox is mailbox
                     and o.platform=="linux" and o.mode=="drive" and o.consent is True and "drive" in o.modes
@@ -621,7 +622,8 @@ class NativeFrameFactory:
     def create_c3_target_witness(self,binding,frame,cmd,*,identity=None,max_age_ns=3_000_000_000):
         from .chained_trial import c3_command_allowed,C3_POINTER_VERBS
         try:
-            if not self._c3_source_allowed(binding) or not c3_command_allowed(cmd,first=True):return None
+            from .native_key_nav import C3_WINDOW_KEYBOARD_CAPABILITY
+            if not self._c3_source_allowed(binding) or not c3_command_allowed(cmd,first=identity is None,window_keyboard=C3_WINDOW_KEYBOARD_CAPABILITY in self.owner.capabilities):return None
             from .c3_display_mark import MARK_VERBS,available_verbs,mark_bounds
             if cmd.verb in MARK_VERBS:
                 b=mark_bounds(cmd,frame)
@@ -629,8 +631,8 @@ class NativeFrameFactory:
                 a,z=b[:2],b[2:]
                 return self._create_point_witness(binding,frame,a,c2=True,
                     source_identity=identity,max_age_ns=max_age_ns,extra_point=z if z!=a else None,clip_c3=True)
-            from .native_key_nav import key_nav_command
-            if key_nav_command(cmd):
+            from .native_key_nav import key_nav_command,window_keyboard_command,C3_WINDOW_KEYBOARD_CAPABILITY
+            if key_nav_command(cmd) or C3_WINDOW_KEYBOARD_CAPABILITY in self.owner.capabilities and window_keyboard_command(cmd):
                 return self.create_c3_key_nav_witness(binding,frame,cmd,identity=identity,max_age_ns=max_age_ns)
             if cmd.verb not in C3_POINTER_VERBS:return None
             if cmd.verb!="drag":
