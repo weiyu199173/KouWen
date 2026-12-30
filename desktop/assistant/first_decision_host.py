@@ -158,6 +158,16 @@ class _IntentPlan:
     deadline:int
     goal:str
     latest_ordinal:int
+    paused:bool=False
+    rejected_plans:int=0
+    next_probe_ns:int=0
+    reattached:bool=False
+    @property
+    def physical_relation(self):return "new" if self.reattached else self.decision.relation
+    @property
+    def physical_alias(self):return "new" if self.reattached else self.decision.alias
+    @property
+    def logical_task_id(self):return self.decision.envelope.target(self.decision.alias).task_id
 
 
 @dataclass(slots=True,repr=False)
@@ -278,6 +288,7 @@ class HostFirstIngress:
         self._provider_relay=None
         self._intent_provider,self._intent_current,self._intent_control=intent_provider,intent_current,intent_control
         self._intent_wait=None
+        self._intent_choice_seq=0 # latest verified model C / explicit goal-control choice; not A
         self._offline_scope=offline_scope
         self._physical_detached=False
         self._intent_frame_cue=False
@@ -488,7 +499,7 @@ class HostFirstIngress:
                 target_signature=getattr(scope,"target_signature",None),
                 **({"c3_voice_generation":a.source_generation} if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and a.source=="voice" else {}),
                 **({"c3_new_goal":True} if transition and resume_new is None else {}),
-                **({"c3_intent_plan":a.intent_plan.decision.relation} if a.intent_plan is not None else {}),
+                **({"c3_intent_plan":a.intent_plan.physical_relation} if a.intent_plan is not None else {}),
                 **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}),
                 **({"c3_resume_suspended":sel.target.suspended_resume.token}
                    if getattr(sel.target,"suspended_resume",None) is not None else {}))
@@ -631,13 +642,52 @@ class HostFirstIngress:
                     and self.host._native_direct_only is True and self._intent_current(ticket) is True)
         except Exception:return False
 
+    def _choice_seq(self,t):
+        # A fresh visual plan is not a newer user goal. Late retirement
+        # of an old side-lane claim may never resurrect superseded intent.
+        plan=t.ticket.input.intent_plan
+        return plan.original.input.request_seq if plan is not None else t.ticket.input.request_seq
+
+    def _select_intent_locked(self,t,*,control=None):
+        seq=self._choice_seq(t)
+        if seq<self._intent_choice_seq:return False
+        self._intent_choice_seq=seq
+        if control=="pause" and self._intent_wait is not None:
+            self._intent_wait.paused=True
+        else:self._intent_wait=None
+        return True
+
+    def _keep_declined_intent_locked(self,t,receipt):
+        from computer_engine.runtime.c3_intent_only import IntentOnlyDecision
+        if (self._choice_seq(t)!=self._intent_choice_seq or not self._intent_live(t.ticket)
+                or not t.accepted or not t.c3_declined or t.veto.is_set()
+                or receipt.get("target_alias") in t.target_veto):return None
+        old=t.ticket.input.intent_plan
+        if old is None:
+            env=t.target_tx.envelope;alias=receipt.get("target_alias");relation=receipt.get("relation")
+            target=env.target(alias)
+            if (target is None or ("C",relation) not in target.allowed or type(receipt.get("goal")) is not str):return None
+            # Exact already completed/accepted visual model terminal, not
+            # a fabricated native claim. Discard action/coords entirely.
+            decision=IntentOnlyDecision(env,"C",alias=alias,relation=relation,goal=receipt["goal"])
+            old=_IntentPlan(t.ticket,decision,self._now()+t.ticket.scope.c3_max_seconds*1_000_000_000,decision.goal,t.ticket.input.ordinal)
+        if t.ticket.input.intent_plan is not None:
+            old.rejected_plans+=1
+            # Physical readiness is proved locally before every model POST;
+            # this additionally avoids a fast loop if a fresh visual proposal
+            # is repeatedly rejected for a different technical reason.
+            old.next_probe_ns=self._now()+int(min(8,2**min(3,old.rejected_plans-1))*1e9)
+        self._intent_wait=old;t.intent_consumed=True
+        self._intent_frame_cue=True  # only a LOCAL probe; cannot POST without native current proof
+        return old.decision
+
     async def _prepost_intent(self,t):
         t.proven_unsent=True
         if t.ticket.input.intent_plan is not None:
             # An authenticated exact not_admitted proves no provider POST.
             # A future real frame rebind can retry visual planning only.
             with self.host.lock:
-                if self._intent_wait is None:self._intent_wait=t.ticket.input.intent_plan
+                if self._intent_wait is None and self._choice_seq(t)==self._intent_choice_seq:self._intent_wait=t.ticket.input.intent_plan
             return True
         return await self._drive_intent_only(t)
 
@@ -671,7 +721,7 @@ class HostFirstIngress:
             if await self._intent_control(t.ticket,decision) is not True or not current():return False
             with self.host.lock:
                 if not current():return False
-                self._intent_wait=None
+                if not self._select_intent_locked(t,control=decision.disposition if decision.route=="A" else None):return False
                 if decision.route=="C":
                     goal=decision.goal
                     if decision.relation=="continue":
@@ -689,11 +739,17 @@ class HostFirstIngress:
         # Only a fresh native reserve can make this sealed intent executable.
         # Frame event is a wakeup hint, not visual or physical authority.
         k=self._intent_wait
-        if self._physical_detached or k is None or self._active_turn is not None or any(not self._claim_lane(t) for t in self._turns.values()) or not self._intent_frame_cue:return
+        if self._physical_detached or k is None or k.paused or self._active_turn is not None or any(not self._claim_lane(t) for t in self._turns.values()) or not self._intent_frame_cue:return
+        if self._now()<k.next_probe_ns:return
         self._intent_frame_cue=False
         if self._now()>=k.deadline or not self._intent_live(k.original):
             self._intent_wait=None;return
         old=k.original.input;scope=k.original.scope
+        # Only the trusted, positively released reattach changes this native
+        # incarnation. A retained logical continue/revise becomes fresh
+        # physical planning on that owner, with the same logical TaskID,
+        # never an invented old native ref or stale frame.
+        if self.generation!=k.original.binding.owner_generation:k.reattached=True
         if not self.ready(scope) or self._seq>=2**63-2:return
         self._seq+=1
         a=AdmittedFirstInput(k.goal,old.source,old.source_generation,old.source_epoch,old.ordinal,None,
@@ -705,10 +761,10 @@ class HostFirstIngress:
             if (type(sel) is not HostTaskSelection or any(getattr(sel,q)!=getattr(k.original.selection,q) for q in
                     ("profile_ref","project_ref","authority_epoch","provider_name"))):return
             wanted=k.decision.envelope.target(k.decision.alias)
-            target=next((x for x in sel.targets or () if x.alias==wanted.alias and ("C",k.decision.relation) in x.allowed),None)
+            target=next((x for x in sel.targets or () if x.alias==k.physical_alias and ("C",k.physical_relation) in x.allowed),None)
             if target is None:return
-            if wanted.alias=="t1" and (target.task_id,target.prior_revision,target.native_task_id)!=(wanted.task_id,wanted.prior_revision,wanted.native_task_id):
-                self._intent_wait=None;return
+            if k.physical_alias=="t1" and (target.task_id,target.prior_revision,target.native_task_id)!=(wanted.task_id,wanted.prior_revision,wanted.native_task_id):
+                return # retained logical goal stays; wrong old physical ref never resumes
             made=self._build_unsent_ticket(a,scope,sel)
             if not made:return
             ticket,header,tx=made
@@ -1312,8 +1368,8 @@ class HostFirstIngress:
                     # physical pending receipt memory, not model admission.
                     self._status(t,"blocked_owner_input");return False
                 plan=tkt.input.intent_plan
-                if plan is not None and (route!="C" or rel!=plan.decision.relation or receipt.get("goal")!=plan.goal
-                        or receipt.get("target_alias")!=plan.decision.alias
+                if plan is not None and (route!="C" or rel!=plan.physical_relation or receipt.get("goal")!=plan.goal
+                        or receipt.get("target_alias")!=plan.physical_alias
                         or receipt.get("transition") not in ((None,"replace") if rel=="new" else (None,))):return False
                 if (not self._live(t) or (route,rel) not in tkt.selection.allowed
                         or route=="D" and self._dsh_target is None):return False
@@ -1340,12 +1396,13 @@ class HostFirstIngress:
                     self._status(t,status);return False
                 t.accepted=True;t.accepted_alias=receipt.get("target_alias")
                 if route=="C" or route=="A" and receipt.get("disposition") in ("pause","end"):
-                    self._intent_wait=None
+                    if not self._select_intent_locked(t,control=receipt.get("disposition") if route=="A" else None):return False
             await self._send(t,message)
             if route=="C" and tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
                 with self.host.lock:self._begin_claim_lane_locked(t)
             reply=await self._next(t)
             if route=="C":self._mark(t,"claimReceipt")
+            declined=False;retained_decision=None
             with self.host.lock:
                 from .native_c_trial import native_focus_trial
                 if (route=="C" and (tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
@@ -1354,12 +1411,22 @@ class HostFirstIngress:
                         and reply.get("request_id")==tkt.binding.request_id and reply.get("nonce")==reserved["nonce"]
                         and reply.get("header_hash")==reserved["header_hash"]
                         and reply.get("target_set_hash")==reserved["target_set_hash"]):
-                    # Original native quiescence gate declined before any
-                    # new task allocation/physical input. No fake claim,
-                    # no authorization prompt, no automatic replay.
-                    if tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:t.c3_declined=True
-                    self._mark(t,"nonterminal");self._status(t,"blocked_owner_input")
-                    tx.retire();return True
+                    declined=True
+                    if tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+                        t.c3_declined=True
+                        retained_decision=self._keep_declined_intent_locked(t,receipt)
+                    self._mark(t,"nonterminal")
+                    self._status(t,"computer_deferred" if retained_decision is not None else "blocked_owner_input")
+                    tx.retire()
+            if declined:
+                # Exact old goal control, where a genuine old ref exists.
+                # This does not assert old release or effect. Keep the
+                # semantic decision even if the physical cancel fails.
+                if retained_decision is not None and self._intent_control is not None:
+                    try:await self._intent_control(tkt,retained_decision)
+                    except Exception:pass
+                return True
+            with self.host.lock:
                 fact=tx.claim(reply,now_ns=self._now(),current=target_admissible)
                 if type(fact) is not VerifiedTargetReceipt or fact.route!=route:
                     raise RuntimeError("unconfirmed exact v2 claim")

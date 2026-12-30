@@ -436,7 +436,10 @@ class NativeFirstApplication:
                 t=self.ingress._turns.get(ticket.binding.request_id)
                 if (type(decision) is not IntentOnlyDecision or t is None or t.ticket is not ticket
                         or t.target_tx is None or decision.envelope is not t.target_tx.envelope
-                        or t.request_sent and not t.proven_unsent or not t.intent_started or not self._intent_current(ticket)):return False
+                        or not (t.intent_started and (not t.request_sent or t.proven_unsent)
+                                or t.c3_declined and t.accepted and t.intent_consumed)
+                        or self.ingress._choice_seq(t)<self.ingress._intent_choice_seq
+                        or not self._intent_current(ticket)):return False
                 old=self._model_control_target(ticket)
                 if old is None:
                     # A new goal is still valid when there is no exact old
@@ -571,7 +574,7 @@ class NativeFirstApplication:
     def _bind_multi(self,admission,scope,cap,consent,grant_revision,profile_ref,c_prior):
         from computer_engine.runtime.multi_target_route import ExecutionTarget,MAX_TARGETS
         h=self.host;fresh=set();targets=[];priors=[]
-        candidate_id=(admission.intent_plan.decision.envelope.request.task_id if admission.intent_plan is not None and admission.intent_plan.decision.relation=="new" else admission.request_id);allow_new_transition=False;allow_suspend=False
+        candidate_id=(admission.intent_plan.logical_task_id if admission.intent_plan is not None and admission.intent_plan.physical_relation=="new" else admission.request_id);allow_new_transition=False;allow_suspend=False
         suspended_resume=None;resume_foreground=None
         if cap.c_trial==C_TRIAL_GOAL_CONTINUOUS:
             # Every complete utterance goes through the model: the manifest
@@ -583,7 +586,16 @@ class NativeFirstApplication:
                     and (self._standalone_c3(scope) or h._dsh_task is None)):
                 resume=admission.retained_new
                 selectable=self._c3_prior_selectable(c_prior,scope)
-                if resume is not None:
+                plan=admission.intent_plan
+                if plan is not None and plan.physical_relation=="new":
+                    # Model already selected a distinct logical goal. A fresh
+                    # tagged planning reserve proves actual prior release;
+                    # do not offer old semantic routing again.
+                    fresh.add(("C","new"))
+                elif plan is not None:
+                    if selectable:
+                        fresh.clear()
+                elif resume is not None:
                     if self._c3_resume_new_current(admission,scope,c_prior,starting=True):
                         candidate_id=resume.execution_ref.task_id;fresh.add(("C","new"))
                 elif selectable:
@@ -591,7 +603,7 @@ class NativeFirstApplication:
                     if allow_new_transition:fresh.add(("C","new"))
                 elif self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial):
                     fresh.add(("C","new"))
-                if resume is None and selectable:
+                if resume is None and selectable and (plan is None or plan.physical_relation!="new"):
                     entry=self._c_observed
                     raw=entry[11] if len(entry)>11 else ""
                     if entry[9]=="goal_paused":raw="旧目标已实际暂停。旧目标："+raw
@@ -599,7 +611,7 @@ class NativeFirstApplication:
                     elif entry[9]=="interrupted":raw="旧目标已被替换，结果可能未知，不得恢复旧动作；新的用户目标用 new。旧目标："+raw
                     context=raw.encode()[:256].decode("utf-8","ignore") if cap.context_allowed else ""
                     targets.append(ExecutionTarget("t1",c_prior.task_id,c_prior.revision+1,
-                        frozenset({("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
+                        frozenset({("C",plan.physical_relation)}) if plan is not None else frozenset({("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
                         native_task_id=c_prior.native_task_id,context=context,context_allowed=cap.context_allowed))
         elif cap.c_trial is not None:
             # Exact reviewed C1 input sources only; no continuation,

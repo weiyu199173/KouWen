@@ -49,13 +49,16 @@ def _released_unknown_revision(runtime,permit,result,prior):
                 or permit.accepted is None or permit.accepted.get("relation") not in ("continue","revise")
                 or handoffs(o) or runtime._c3_new_goal is not None):return None
         old_permit,ref,job,seed=old;goal=seed._c3_goal
+        from .c3_intent_readiness import intent_release_current
+        i=permit.binding.frame_identity;frame=result.lease.original_for_owner()
+        fixed=intent_release_current(runtime,permit,frame,i)
         if (goal is None or goal.selection is not runtime.selection or goal.state in ("completed","interrupted")
                 or getattr(seed,"_c3_terminal_status",None)!="unknown"
                 or seed.binding.authority_epoch!=permit.binding.authority_epoch
                 or runtime.key(old_permit.header,old_permit.grant)!=runtime.key(permit.header,permit.grant)
-                or not seed.action_ledger.ready or o.last_planned!=(ref.native_task_id,seed._brain)
+                or not fixed and not seed.action_ledger.ready or o.last_planned!=(ref.native_task_id,seed._brain)
                 or o.tasks.get(ref.native_task_id) is None or o.tasks.get(ref.native_task_id).status!="done"
-                or new_c_issue(runtime,permit) is not None):return None
+                or not fixed and new_c_issue(runtime,permit) is not None):return None
         # Read-only view of the same checked native recovery frame criteria.
         from types import SimpleNamespace
         view=SimpleNamespace(runtime=runtime,old_permit=old_permit,prior=ref,job=job,seed=seed,header=permit.header)
@@ -205,7 +208,9 @@ class DirectCScheduler:
             if c3 and d.relation=="new" and slot is None:
                 old=permit.runtime._c2_last_transfer
                 from .c3_orphan_release import orphan_new_decision
-                orphan,orphan_ready=orphan_new_decision(permit.runtime,permit,result)
+                from .c3_intent_readiness import tagged_new_ready
+                if tagged_new_ready(permit.runtime,permit,result):orphan,orphan_ready=True,True
+                else:orphan,orphan_ready=orphan_new_decision(permit.runtime,permit,result)
                 if orphan and not orphan_ready:
                     return reject("exact old voice-generation release recovery pending; no input","owner_input_unavailable")
                 if (not orphan_ready and (permit.runtime._c3_new_goal is not None or old is not None and (
@@ -645,8 +650,9 @@ class DirectCScheduler:
                     or receipt.job is not o.job or not barrier.pending or not barrier.bound):
                 barrier.cancel();return reject("exact original native C scheduling receipt unavailable")
             permit.native_ref=receipt.native_ref
-            if orphan_ready:
+            if orphan_ready or permit._c3_unknown_revision is not None and permit._c3_intent_release is not None:
                 permit.runtime._c3_physical_recovery=None
+                permit.runtime._c3_intent_probe=None
             def done(job):
                 # Retire only this execution's short-lived provider object;
                 # neither persistent authorization nor actual task history.

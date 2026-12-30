@@ -47,7 +47,7 @@ C2_NATIVE_COUNTS=("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnInten
     "c3CooperativeParkAccepted","c3CooperativeParkConfirmed","c3CooperativeParkUnknown",
     "c3CooperativeCandidateCancelled","c3VoiceGenerationAdvanced","c3VoiceGenerationRejected",
     "c3ReserveMalformed","c3ReserveBusy","c3ReserveCapability","c3ReserveVoiceScope","c3ReserveRetainedMismatch",
-    "c3ReservePriorObservationStale","c3ReservePriorObservationTerminal","c3ReserveScope","c3ReserveFrame","c3ReserveProvider",
+    "c3ReservePriorObservationStale","c3ReservePriorObservationTerminal","c3ReserveIntentPhysicalPending","c3ReserveScope","c3ReserveFrame","c3ReserveProvider",
     "c3PendingMetadataWait","c3PendingMetadataReady","c3PendingMetadataMiss","c3SupersededUnsent",
     "c3ReplaceUnknownReleased","c3ReplaceUnknownBlocked","c3ReplaceSuperseded","c3PhysicalPriorMismatch","c3PhysicalNewNeedsReplacement","c3PhysicalStaleContinuation","c3UnknownRevisionReady","c3UnknownRevisionReleaseUnconfirmed",
     "c3RecoveryUnavailable","c3RecoveryFrameMissing","c3RecoveryReleaseAttempt","c3RecoveryReleaseUnconfirmed",

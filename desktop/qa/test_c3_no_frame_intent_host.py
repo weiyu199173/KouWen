@@ -19,14 +19,24 @@ from desktop.qa.test_direct_native_launcher import Writer
 class BlindPeer(GoalPeer):
     blind=False
     refuse_after_reserve=False
+    block_plan=False
+    def __init__(self,reader):
+        super().__init__(reader);self.hold_retire_text=set();self.delayed_retired={}
     def write(self,raw):
         ctl=json.loads(raw)
         if ctl["kind"]=="input" and ctl["event"]["type"]=="first_decision":
             d=ctl["event"]["request"]
-            if d["op"]=="reserve" and self.blind:
+            if d["op"]=="reserve" and (self.blind or self.block_plan and "c3_intent_plan" in d["direct_grant"]):
                 Writer.write(self,raw);self.headers[d["request_id"]]=d
                 self._reply(dict(v=2,op="unavailable",request_id=d["request_id"],header_hash=digest(d),target_set_hash=d["target_set_hash"]))
                 return
+            if d["op"]=="accept" and self.app is not None:
+                t=self.app.ingress._turns.get(d["request_id"])
+                if t is not None and t.ticket.input.text in self.hold_retire_text:
+                    from computer_engine.runtime import multi_target_wire as wire
+                    Writer.write(self,raw);self.accepted.append(d)
+                    self.delayed_retired[d["request_id"]]=wire.owner_reply(self.headers[d["request_id"]],self.reservations[d["request_id"]],"retired",local_only=True)
+                    return
             if d["op"]=="request" and self.refuse_after_reserve:
                 from computer_engine.runtime import multi_target_wire as wire
                 Writer.write(self,raw);h=self.headers[d["request_id"]];r=self.reservations[d["request_id"]]
@@ -154,3 +164,47 @@ class NoFrameHost(unittest.TestCase):
             self.frame(1);time.sleep(.15)
             self.assertEqual(self.calls,[final]);self.assertEqual(len(self.writer.model_requests),self.initial)
             self.assertIsNone(self.app.native_c_prior())
+
+    def test_visual_local_retired_retains_goal_until_actual_native_ready(self):
+        final="original user final";goal="strict retained model goal"
+        self.writer.plans[final]=("C","new",goal)
+        self.writer.technical_c=True;self.writer.block_plan=True
+        self.native_send(final)
+        k=self.eventually(lambda:self.app.ingress._intent_wait)
+        self.assertEqual(k.goal,goal);task_id=k.decision.envelope.request.task_id
+        self.assertEqual(len(self.writer.model_requests),self.initial+1)
+        self.assertIsNone(self.app.native_c_prior());self.assertFalse(self.calls)
+        for n in range(1,4):self.frame(n);time.sleep(.06)
+        self.assertIs(self.app.ingress._intent_wait,k)
+        self.assertEqual(len(self.writer.model_requests),self.initial+1) # local probes only
+        # Normal A is not blocked by physical release, and does not cancel goal.
+        self.native_send("ordinary question while retained")
+        self.eventually(lambda:self.answered("ordinary question while retained"))
+        self.assertIs(self.app.ingress._intent_wait,k)
+        self.writer.technical_c=False;self.writer.block_plan=False
+        self.writer.plans[goal]=("C","new",goal);self.frame(5)
+        ref=self.eventually(lambda:self.app.native_c_prior())
+        self.assertEqual(ref.task_id,task_id)
+        self.assertEqual(self.writer.model_requests[-1]["text"],goal)
+        self.assertEqual(self.writer.headers[ref.request_id]["direct_grant"]["c3_intent_plan"],"new")
+        self.assertEqual([v["text"] for v in self.writer.model_requests].count(final),1)
+        self.assertEqual([v["text"] for v in self.writer.model_requests].count(goal),1)
+        self.assertIsNone(self.app.ingress._intent_wait)
+
+    def test_late_exact_retired_old_visual_cannot_overwrite_new_model_choice(self):
+        old="old command delayed receipt";new="new command exact decline"
+        self.writer.plans[old]=("C","new","old selected goal")
+        self.writer.hold_retire_text.add(old);self.writer.block_plan=True
+        self.native_send(old)
+        rid=self.eventually(lambda:next(iter(self.writer.delayed_retired),None))
+        self.eventually(lambda:self.app.ingress._claim_lane(self.app.ingress._turns[rid]))
+        self.writer.plans[new]=("C","new","new selected goal");self.writer.technical_c=True
+        self.native_send(new)
+        k=self.eventually(lambda:self.app.ingress._intent_wait if self.app.ingress._intent_wait is not None and self.app.ingress._intent_wait.goal=="new selected goal" else None)
+        self.launcher.loop.call_soon_threadsafe(self.writer._reply,self.writer.delayed_retired[rid])
+        self.eventually(lambda:rid not in self.app.ingress._turns)
+        self.assertIs(self.app.ingress._intent_wait,k)
+        self.writer.technical_c=False;self.writer.block_plan=False;self.writer.plans[k.goal]=("C","new",k.goal);self.frame(3)
+        ref=self.eventually(lambda:self.app.native_c_prior())
+        self.assertEqual(ref.task_id,k.decision.envelope.request.task_id)
+        self.assertFalse(any(r["text"]=="old selected goal" for r in self.writer.model_requests))

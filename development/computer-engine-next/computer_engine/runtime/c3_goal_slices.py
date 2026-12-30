@@ -237,9 +237,15 @@ def configure_selected_goal(seed,brain,permit,*,prior_context=""):
                 and old_goal is not None and old_goal.state not in ("completed","interrupted"))
             if (old_goal is None or old_goal.selection is not sel or old_goal.state not in ("paused","handoff") and not recovered_unknown
                     or old[1].revision!=seed.execution.prior_revision or old[1].native_task_id!=ref.native_task_id
-                    or not old_seed.action_ledger.ready):return False
+                    or not old_seed.action_ledger.ready and not (recovered_unknown and permit._c3_intent_release is not None)):return False
             earlier_verified=old_goal.earlier_verified+old_seed.action_ledger.verified_effect_count
-            earlier_observed=old_goal.earlier_observed+old_seed.action_ledger.input_count+old_seed.action_ledger.display_count
+            if recovered_unknown and not old_seed.action_ledger.ready:
+                # The fixed RELEASE is not a missing old action ACK or
+                # semantic success. Only positively settled historical rows
+                # are counted as observations; unknown effect remains old.
+                earlier_observed=old_goal.earlier_observed+sum(old_seed.action_ledger.settled_native_result(a) for a in old_seed.action_ledger.actions if not a.cleanup)
+                prior_context=(prior_context+"\n旧动作有未确认回执，当前画面必须重新检查，不重播旧输入。")[:4096]
+            else:earlier_observed=old_goal.earlier_observed+old_seed.action_ledger.input_count+old_seed.action_ledger.display_count
             parked=getattr(old_seed,"_c3_user_pause",None)
             if (parked is not None and parked.state=="paused" and parked.seed is old_seed and old_goal.goal_text==seed.decision_goal and parked.progress):
                 prior_context=(prior_context+"\nEarlier same-goal cursor observations (untrusted, must revalidate): "+parked.progress)[:4096]

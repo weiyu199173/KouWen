@@ -90,6 +90,7 @@ class DirectPermit:
         self._normal_job_retired=False
         self._c3_resume_suspended=None
         self._c3_unknown_revision=None  # exact mechanically released unknown prior; not semantic completion
+        self._c3_intent_release=None  # actual fixed native release proof, only for retained planning
         self._effect_provider=None;self._effect_decider=None
     def request_current(self):
         try:
@@ -514,7 +515,12 @@ class DirectOwnerBootstrap:
                 if retired is not None:asyncio.create_task(retired)
             self._c3_suspended.clear()
         self.scope_epoch,self.scope_key=epoch,key
-        p=DirectPermit(self,header,frame);p._c3_resume_suspended=suspended_resume;self.pending=p
+        intent_release=None
+        if "c3_intent_plan" in g:
+            from .c3_intent_readiness import retained_plan_ready
+            ready,intent_release=retained_plan_ready(self,header,frame)
+            if not ready:return unavailable("c3ReserveIntentPhysicalPending")
+        p=DirectPermit(self,header,frame);p._c3_resume_suspended=suspended_resume;p._c3_intent_release=intent_release;self.pending=p
         try:
             if not p.request_current():raise ValueError("direct scope not current")
             p.provider=reserve_direct_first(self.owner.cfg,self.receiver,owner_current=p.provider_current)
