@@ -58,7 +58,7 @@ class FrameLease:
         self.last_issue = reason
         return False
 
-    def _current(self, frame, *, input=False, initial=False):
+    def _current(self, frame, *, input=False, initial=False, presentation=False):
         self.last_issue = None
         try:
             ident = self.binding.frame_identity
@@ -80,9 +80,15 @@ class FrameLease:
             now = self._now()
             if type(now) is not int or now < 0 or now >= self.binding.deadline_ns:
                 return self._reject("deadline")
+            # Only the separately negotiated display-only A renderer may
+            # retain an observed source up to 8s. Latest signed observation,
+            # original ring identity, target mapping and all physical/model
+            # paths keep their existing freshness limits.
+            age=8_000_000_000 if presentation and not input and not initial else self._age
+            extra={"max_proposal_age_ns":age} if presentation else {}
             check = self._mailbox.validate_for_proposal(
                 ident, now_ns=now, now_clock_ref=self._clock,
-                max_age_ns=self._age, target_current=self._target)
+                max_age_ns=self._age, target_current=self._target,**extra)
             if not check.ok:
                 if check.reason == "target_unverified" and ident.content_sha256 != latest.content_sha256:
                     return self._reject("content_changed")
@@ -92,7 +98,7 @@ class FrameLease:
             end = self._now()
             if type(end) is not int or not now <= end < self.binding.deadline_ns:
                 return self._reject("deadline")
-            if not 0 <= end - ident.captured_ns <= self._age:
+            if not 0 <= end - ident.captured_ns <= age:
                 return self._reject("proposal_expired")
             if not 0 <= end - latest.captured_ns <= self._age:
                 return self._reject("latest_expired")
@@ -184,6 +190,16 @@ class FrameLease:
         """Current exact image for authorized model recipient, not input grant."""
         frame = self._original
         return frame if frame is not None and self._current(frame) else None
+
+    def original_for_presentation(self):
+        """Same retained model image for C3 display-only native annotations.
+
+        No input grant, no C target witness binding, and no permitted use of
+        this accessor by a physical executor. The native batch independently
+        checks the same current selected mapping and actual ink raster.
+        """
+        frame=self._original
+        return frame if frame is not None and self._readback is None and self._current(frame,presentation=True) else None
 
     def original_for_owner(self):
         """Recheck after model latency and again at final input boundary."""

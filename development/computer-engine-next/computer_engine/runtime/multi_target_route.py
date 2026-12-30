@@ -140,6 +140,7 @@ class TargetProposal:
     decision:Decision=field(repr=False)
     alias:str|None
     transition:str|None=None
+    answer_overlay:tuple[str,...]=field(default=(),repr=False)
     @property
     def route(self):return self.decision.route
     @property
@@ -208,7 +209,7 @@ class MultiTargetDecisionTurn:
     content to the original strict parser. No additional model call, no
     post-output Binding substitution, no fallback to an unbound target.
     """
-    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None,allow_new_transition=False):
+    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None,allow_new_transition=False,allow_answer_overlay=False):
         from .chained_trial import is_direct_trial,direct_trial_source_allowed,is_c3_trial
         if (type(envelope) is not TargetSet or type(allow_c_object_end) is not bool
                 or scroll_trial is not None and (not allow_c_object_end or not is_direct_trial(scroll_trial))):
@@ -237,6 +238,8 @@ class MultiTargetDecisionTurn:
         self._allow_control=(is_c3_trial(scroll_trial) and envelope.request.source in ("voice","text")
                              and t1 is not None and t1.native_task_id is not None)
         self._goal_control=None
+        self._allow_answer_overlay=allow_answer_overlay is True and envelope.request.frame_identity is not None
+        self._answer_overlay=()
         self._allow_c_object_end=allow_c_object_end
         self.c_object_without_newline=False
         self.envelope=envelope;self._legacy=DecisionTurn(envelope.request)
@@ -274,6 +277,13 @@ class MultiTargetDecisionTurn:
         route=obj.get("route")
         self.diagnostic="firstHeaderFields"
         if route=="A":
+            extra="overlay" in obj
+            if extra:
+                if not self._allow_answer_overlay or obj.get("disposition")!="ready":
+                    raise ValueError("answer overlay not negotiated")
+                from .answer_overlay import plan_lines
+                # A valid answer remains usable if presentation proposal is malformed.
+                self._answer_overlay=plan_lines(obj.pop("overlay"))
             if set(obj)!={"v","route","disposition"}:raise ValueError("A has no execution target")
             if obj["disposition"] in ("pause","end"):
                 if not self._allow_control:raise ValueError("no exact C3 voice goal control target")
@@ -337,7 +347,7 @@ class MultiTargetDecisionTurn:
                 body=self._legacy.feed(provider,delta)
                 if self._legacy.failure:self._failure=self._legacy.failure;return ""
                 self.diagnostic=None
-                return body if self._goal_control is None else ""
+                return body if self._goal_control is None and not self._answer_overlay else ""
             except (ValueError,TypeError,RecursionError,UnicodeError):
                 self._failure="invalid_v2_stream";self._header="";return ""
 
@@ -359,7 +369,7 @@ class MultiTargetDecisionTurn:
                 # The model's acknowledgement is not an execution receipt.
                 # It must never be rendered as a completed pause/stop.
                 result=replace(result,disposition=self._goal_control)
-            self._proposal=TargetProposal(self.envelope,result,self._alias,self._transition)
+            self._proposal=TargetProposal(self.envelope,result,self._alias,self._transition,self._answer_overlay)
             return self._proposal
 
     def claim(self,authority:TargetAuthority,*,now_ns:int,target_current=None,frame_current=None):

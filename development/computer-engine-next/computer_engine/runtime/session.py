@@ -271,6 +271,8 @@ class ComputerSession(TargetedStopMixin,Session):
         if kind=="computer.command.results" and self.owner is True:
             from .action_ledger import receive_owner_action_results
             receive_owner_action_results(self,msg,event)
+            from .answer_overlay import receive_result
+            receive_result(self,event,msg)
         if kind=="computer.input.nack" and self.owner is True:
             # The original native owner already stopped its local input.
             # A user-input nack for the sole current prepared C should stop

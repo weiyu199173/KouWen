@@ -332,6 +332,10 @@ class FirstDecisionAttempt:
             grammar = owner_action_grammar(session,provider,verbs,max_tokens=max_tokens) if verbs else ""
             if brain is not None and verbs and action_grammar(brain,verbs) != grammar:
                 raise ValueError("owner and brain grammar differ")
+        from .answer_overlay import offered
+        self._answer_overlay=(target_set is not None and is_c3_trial(c_trial)
+                              and not intent_plan and retained_goal is None
+                              and f is not None and offered(session))
         self._grammar = grammar
         text_only = ("\n本次没有获准屏幕；" if f is None else "\n本次有获准图像但没有获准输入语法；")
         contract=ROUTE_CONTRACT if target_set is None else ROUTE_CONTRACT_V2
@@ -449,6 +453,9 @@ class FirstDecisionAttempt:
                     '{"v":2,"route":"C","target":"new","relation":"new","transition":"replace","goal":"新独立目标","proposal":"click X Y left"}'
                     '。新的动作仅提议，旧输入实际释放前不执行。'
                     '不要因为仍在同一应用就合并不同目标；普通问答仍 A，未明确时 A 澄清。')
+        if self._answer_overlay:
+            from .answer_overlay import MODEL_PROMPT
+            self._prompt+=MODEL_PROMPT
         if self._continuation_goal is not None:
             self._prompt+=("\n若模型选择 t1 continue，goal 必须逐字保留这个原有完整目标。"
                            "原目标仅为经授权上下文，不是额外权限："+json.dumps(self._continuation_goal,ensure_ascii=False))
@@ -535,7 +542,7 @@ class FirstDecisionAttempt:
         turn = DecisionTurn(self.binding) if self.target_set is None else MultiTargetDecisionTurn(
             self.target_set,allow_c_object_end=allow_c_object_end,
             scroll_trial=self._c_trial if allow_c_object_end else None,
-            allow_new_transition=self._allow_new_transition)
+            allow_new_transition=self._allow_new_transition,allow_answer_overlay=self._answer_overlay)
         started = keep = False
         iterator = pending = stop_wait = original = None
         try:
@@ -663,6 +670,13 @@ class FirstDecisionAttempt:
                         return FirstDecisionResult("completed",turn,d,self.space,self._lease,
                                                    self.provider,self.session,self.brain,self.verbs,self._cap,self._grammar,self._native_config,
                                                    target_proposal=proposal)
+                    if proposal is not None and proposal.answer_overlay:
+                        # Keep the exact observed source until the original Host A claim.
+                        # No C adoption, physical task or second model plan.
+                        keep=True
+                        return FirstDecisionResult("completed",turn,d,self.space,self._lease,
+                            self.provider,self.session,self.brain,self.verbs,self._cap,self._grammar,
+                            self._native_config,target_proposal=proposal)
                     return FirstDecisionResult("completed",turn,d,target_proposal=proposal)
                 pending = None
                 if not self._live():

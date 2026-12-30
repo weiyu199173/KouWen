@@ -39,6 +39,24 @@ class Source:
         return True
 
 class ConversationProjectionBounds(unittest.TestCase):
+    def test_overlay_success_only_suppresses_notification_but_keeps_full_details(self):
+        host=SimpleNamespace(lock=threading.RLock(),assistant=object(),dsh_project=None,_closing=False,
+            task=None,_local_reply=None,_dsh_task=None,_task_matches=lambda _:False,phase="done",detail="old")
+        projection=HostFirstProjection(host)
+        def ticket(i):
+            rid=f"{i:032x}"
+            return SimpleNamespace(profile=host.assistant,project=None,
+                binding=SimpleNamespace(task_id=rid,request_id=rid,revision=1),input=SimpleNamespace(text="合成问题"))
+        t=ticket(1)
+        projection.report(t,"route_hint","A")
+        self.assertTrue(projection.publish_answer(t,"完整答案","ready",overlay_presented=True))
+        self.assertEqual(projection.view(),())
+        self.assertEqual(projection.conversation()[0]["text"],"完整答案")
+        self.assertEqual(host.detail,"old") # no conventional local-chat bubble
+        q=ticket(2)
+        self.assertTrue(projection.publish_answer(q,"未成功展示，完整答案","ready"))
+        self.assertEqual(projection.view()[0]["text"],"未成功展示，完整答案")
+        self.assertEqual(len(projection.conversation()),2)
     def test_whole_answer_history_bounded_by_count_and_utf8_without_truncation(self):
         from desktop.assistant.first_decision_host import CONVERSATION_LIMIT,CONVERSATION_BYTES
         host=SimpleNamespace(lock=threading.RLock(),assistant=object(),dsh_project=None,_closing=False,

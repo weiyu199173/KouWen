@@ -84,6 +84,7 @@ impl Fixture{
         assert_eq!(caps.iter().any(|x|x=="kouwen.c3.mark.v1"),c3&&available);
         assert_eq!(caps.iter().any(|x|x=="kouwen.c3.annotation.v1"),c3&&available);
         assert_eq!(caps.iter().any(|x|x=="kouwen.c3.annotation-text.v1"),c3&&available);
+        assert_eq!(caps.iter().any(|x|x=="kouwen.c3.answer-overlay.v1"),c3&&available);
         assert!(!caps.iter().any(|x|x=="draw"));
         let nonce=m["data"]["owner_nonce"].as_str().unwrap();
         send(&mut b,"session.created",json!({"session":"mark-fixture","brain":"fixture",
@@ -93,8 +94,9 @@ impl Fixture{
     send(&mut b,"task.updated",json!({"task_id":1,"state":"active","title":"fixture"}));c.pump(T).unwrap();
     Self{c,b,h,calls,screen,clears,bad,annotations}
  }
- fn run(&mut self,line:&str)->Value{
-    send(&mut self.b,"computer.commands",json!({"cmds":[{"cmd_id":"mark","line":line,"seq":1,"frame_seq":1,"mode":"drive"}]}));
+ fn run(&mut self,line:&str)->Value{self.run_id("mark",line)}
+ fn run_id(&mut self,id:&str,line:&str)->Value{
+    send(&mut self.b,"computer.commands",json!({"cmds":[{"cmd_id":id,"line":line,"seq":1,"frame_seq":1,"mode":"drive"}]}));
     self.c.pump(T).unwrap();loop{let m=recv(&mut self.b);if m["type"]=="computer.command.results"{return m["data"]["results"][0].clone()}}
  }
  fn denied(&mut self,line:&str){let n=self.calls.borrow().len();let r=self.run(line);assert_eq!(r["ok"],false,"{r:?}");assert_eq!(self.calls.borrow().len(),n);assert!(self.h.posted.borrow().is_empty());}
@@ -148,4 +150,34 @@ impl Fixture{
     assert!(f.clears.get()>0);assert!(f.h.posted.borrow().is_empty());
     let mut unavailable=Fixture::new(true,false);unavailable.denied("arrow 10 10 80 90");
     assert!(unavailable.annotations.borrow().is_empty());
+}
+
+#[test]fn direct_answer_overlay_without_c_task_is_actual_renderer_only(){
+    let mut f=Fixture::new(true,true);
+    send(&mut f.b,"task.updated",json!({"task_id":1,"state":"done","title":"fixture"}));f.c.pump(T).unwrap();
+    f.denied("circle 100 100 15");
+    let id=format!("answer_{}","1".repeat(32));
+    let line=format!("answer_overlay {}",json!(["clear","text 100 100 \"解：x² = 4\"","text 100 130 \"x = ±2\""]));
+    let r=f.run_id(&id,&line);
+    assert_eq!(r["ok"],true,"{r:?}");
+    let rows=r["observed"]["kouwen_c3_answer_overlay"].as_array().unwrap();
+    assert_eq!(rows.len(),3);assert_eq!(rows[2]["kind"],"text");
+    assert!(rows.iter().all(|r|r["mapped"]==true&&r["input_passthrough"]==true&&r["frame_seq"]==1));
+    assert_eq!(f.annotations.borrow().len(),3);assert!(f.h.posted.borrow().is_empty());
+    assert!(f.c.take_owner_visual_mutation());
+    f.c.stop_owner().unwrap();assert_eq!(f.run_id(&id,&line)["ok"],false);
+}
+#[test]fn direct_answer_rejects_physical_and_forged_ack_scope(){
+    let id=format!("answer_{}","2".repeat(32));
+    for lines in [json!(["click 40 40","text 100 100 \"x\""]),json!(["text 100 40000 \"x\""]),json!(["clear"])]{
+        let mut f=Fixture::new(true,true);let line=format!("answer_overlay {lines}");
+        assert_eq!(f.run_id(&id,&line)["ok"],false);
+        assert!(f.annotations.borrow().is_empty());assert!(f.h.posted.borrow().is_empty())
+    }
+    let line=format!("answer_overlay {}",json!(["text 100 100 \"x\""]));
+    let mut f=Fixture::new(true,true);assert_eq!(f.run_id("mark",&line)["ok"],false);
+    f.bad.set(1);assert_eq!(f.run_id(&id,&line)["ok"],false);
+    assert!(f.h.posted.borrow().is_empty());
+    let mut f=Fixture::new(true,true);f.screen.set(false);
+    assert_eq!(f.run_id(&id,&line)["ok"],false);assert!(f.annotations.borrow().is_empty());
 }

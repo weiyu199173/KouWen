@@ -310,12 +310,14 @@ pub enum FirstReply{
         #[serde(skip_serializing_if="Option::is_none")]route:Option<String>,
         #[serde(skip_serializing_if="Option::is_none")]disposition:Option<String>,
         #[serde(skip_serializing_if="Option::is_none")]answer:Option<String>,
+        #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]overlay_count:Option<u8>,
         #[serde(skip_serializing_if="Option::is_none")]goal:Option<String>,
         #[serde(skip_serializing_if="Option::is_none")]relation:Option<String>,
         #[serde(skip_serializing_if="Option::is_none")]proposal_hash:Option<String>,
         #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_set_hash:Option<String>,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_alias:Option<String>,},
     Claimed{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool,route:String,
         #[serde(deserialize_with="required_option")]dsh_session_ref:Option<String>,
+        #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]overlay_presented:Option<bool>,
         #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]native_ref:Option<NativeCRef>,
         #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_set_hash:Option<String>,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_alias:Option<String>,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]execution_ref:Option<ExecutionReference>,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]receipt_hash:Option<String>,},
 }
@@ -527,8 +529,9 @@ impl FirstReply{
                     _=>false,
                 }
             },
-            Self::Receipt{v,request_id,nonce,header_hash,status,model_terminal,route:r,disposition,answer,goal,relation:rel,proposal_hash,transition:t,target_set_hash,target_alias}=>{
+            Self::Receipt{v,request_id,nonce,header_hash,status,model_terminal,route:r,disposition,answer,goal,relation:rel,proposal_hash,transition:t,target_set_hash,target_alias,overlay_count}=>{
                 if !common_version(*v,request_id,nonce,header_hash,target_set_hash)
+                    ||overlay_count.is_some_and(|n|*v!=2||!(1..=8).contains(&n)||status!="completed"||!*model_terminal||r.as_deref()!=Some("A")||disposition.as_deref()!=Some("ready"))
                     ||*v==1&&target_alias.is_some()
                     ||t.as_ref().is_some_and(|t|*v!=2||!transition(t)||status!="completed"||!*model_terminal
                         ||r.as_deref()!=Some("C")||rel.as_deref()!=Some("new")||target_alias.as_deref()!=Some("new")){false}
@@ -551,8 +554,9 @@ impl FirstReply{
                     &&answer.is_none()&&goal.is_none()&&rel.is_none()&&proposal_hash.is_none()&&target_alias.is_none()
                 }
             },
-            Self::Claimed{v,request_id,nonce,header_hash,local_only,route:r,dsh_session_ref,native_ref,target_set_hash,target_alias,execution_ref,receipt_hash}=>
+            Self::Claimed{v,request_id,nonce,header_hash,local_only,route:r,dsh_session_ref,native_ref,target_set_hash,target_alias,execution_ref,receipt_hash,overlay_presented}=>
                 common_version(*v,request_id,nonce,header_hash,target_set_hash)&&*local_only&&route(r)
+                &&overlay_presented.is_none_or(|_|*v==2&&r=="A")
                 &&optional_ref(dsh_session_ref)&&(r=="D"||dsh_session_ref.is_none())
                 &&native_ref.as_ref().is_none_or(|v|r=="C"&&v.valid())
                 &&claim_target(*v,r,request_id,target_alias,execution_ref,receipt_hash)
@@ -716,6 +720,22 @@ mod tests{
         assert!(!serde_json::from_value::<FirstReply>(bad).unwrap().valid());
         let mut bad=v;bad["local_only"]=json!(false);
         assert!(!serde_json::from_value::<FirstReply>(bad).unwrap().valid());
+    }
+    #[test]fn optional_answer_overlay_fields_are_v2_only_and_checked(){
+        let old=json!({"v":2,"op":"receipt","request_id":"a".repeat(32),"nonce":"b".repeat(64),
+            "header_hash":"c".repeat(64),"target_set_hash":"d".repeat(64),"status":"completed",
+            "model_terminal":true,"route":"A","disposition":"ready","answer":"real answer"});
+        let valid=|v:Value|serde_json::from_value::<FirstReply>(v).is_ok_and(|m|m.valid());
+        assert!(valid(old.clone()));
+        let mut present=old.clone();present["overlay_count"]=json!(2);assert!(valid(present.clone()));
+        for n in [json!(0),json!(9),json!(true),Value::Null]{let mut v=present.clone();v["overlay_count"]=n;assert!(!valid(v));}
+        let mut v=present.clone();v["disposition"]=json!("clarify");assert!(!valid(v));
+        let mut v=present;v["v"]=json!(1);v.as_object_mut().unwrap().remove("target_set_hash");assert!(!valid(v));
+        let mut claim=json!({"v":2,"op":"claimed","request_id":"a".repeat(32),"nonce":"b".repeat(64),
+            "header_hash":"c".repeat(64),"target_set_hash":"d".repeat(64),"local_only":true,
+            "route":"A","receipt_hash":"e".repeat(64),"dsh_session_ref":null,"overlay_presented":true});
+        assert!(valid(claim.clone()));claim["overlay_presented"]=json!(false);assert!(valid(claim.clone()));
+        claim["overlay_presented"]=json!(1);assert!(!valid(claim));
     }
     #[test]fn no_raw_model_C_action_or_media_in_receipt(){
         let v=json!({"v":1,"op":"receipt","request_id":"a".repeat(32),"nonce":"b".repeat(64),

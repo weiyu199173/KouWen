@@ -14,15 +14,15 @@ def core(s):
         self.native_c3_annotation_text_capable=self.native_c3_annotation_capable&&effects.c3_annotation_text_available();''')
     s=once(s,'            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}', '''            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}
             if self.native_c3_annotation_capable{capabilities.push("kouwen.c3.annotation.v1".into());}
-            if self.native_c3_annotation_text_capable{capabilities.push("kouwen.c3.annotation-text.v1".into());}''')
-    s=once(s,'    fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{','''    fn run_c3_annotation(&mut self,c:&WireCommand)->Result<Value,String>{
+            if self.native_c3_annotation_text_capable{capabilities.push("kouwen.c3.annotation-text.v1".into());capabilities.push("kouwen.c3.answer-overlay.v1".into());}''')
+    s=once(s,'    fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{','''    fn run_c3_annotation(&mut self,c:&WireCommand,answer_overlay:bool)->Result<Value,String>{
         use crate::c3_annotation::{self,Annotation};
         let err=||"actual reviewed C3 annotation unavailable".to_string();
         if !self.owner_verified||!self.c3_pointer_capable()||!self.native_c3_annotation_capable||self.stopped
            ||self.input_blocked()||self.guard.tripped().is_some()||self.frames_held.is_some()
            ||c.mode!=Some(self.cfg.mode)||c.confirmed.is_some()||c.activate.is_some()||c.target.is_some()
            ||c.element.is_some()||c.kouwen_focus.is_some()||c.kouwen_document_focus.is_some()
-           ||c.kouwen_key_nav.is_some()||c.kouwen_detail.is_some()||self.handoff_active_tasks.len()!=1
+           ||c.kouwen_key_nav.is_some()||c.kouwen_detail.is_some()||(!answer_overlay&&self.handoff_active_tasks.len()!=1)
            ||self.native_detail_main_geometry_seq.is_none()||self.native_detail_main_geometry_seq!=self.native_frame_seq()
            ||self.selected_display_witness_current()!=self.native_display_signature{return Err(err())}
         let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
@@ -57,9 +57,31 @@ def core(s):
         self.mark_owner_visual_mutation();
         Ok(json!({"kouwen_c3_mark":receipt}))
     }
+    fn run_c3_answer_overlay(&mut self,c:&WireCommand)->Result<Value,String>{
+        let err=||"actual reviewed answer overlay unavailable".to_string();
+        if !self.native_c3_annotation_text_capable||!c.cmd_id.strip_prefix("answer_").is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))||c.line.len()>8192{return Err(err())}
+        let body=c.line.strip_prefix("answer_overlay ").ok_or_else(err)?;
+        let lines:Vec<String>=serde_json::from_str(body).map_err(|_|err())?;
+        if lines.is_empty()||lines.len()>8||!lines.iter().any(|l|l.starts_with("text ")){return Err(err())}
+        let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
+        let m=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m).ok_or_else(err)?;
+        // Parse every primitive before clearing/drawing anything. The original
+        // display mapper and renderer independently recheck each primitive.
+        if lines.iter().any(|l|crate::c3_annotation::parse(l,m.frame).is_none()){return Err(err())}
+        let mut receipts=Vec::new();
+        for line in lines{
+            let mut item=c.clone();item.line=line;
+            let observed=self.run_c3_annotation(&item,true)?;
+            receipts.push(observed.get("kouwen_c3_mark").cloned().ok_or_else(err)?);
+        }
+        Ok(json!({"kouwen_c3_answer_overlay":receipts}))
+    }
     fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{''')
-    s=once(s,'        // Legacy drawings post no OS input: Guide mode may draw.', '''        if self.cfg.c3_goal&&crate::c3_annotation::is_annotation(&c.line){
-            return self.run_c3_annotation(c);
+    s=once(s,'        // Legacy drawings post no OS input: Guide mode may draw.', '''        if self.cfg.c3_goal&&c.line.starts_with("answer_overlay "){
+            return self.run_c3_answer_overlay(c);
+        }
+        if self.cfg.c3_goal&&crate::c3_annotation::is_annotation(&c.line){
+            return self.run_c3_annotation(c,false);
         }
         // Legacy drawings post no OS input: Guide mode may draw.''')
     return s
