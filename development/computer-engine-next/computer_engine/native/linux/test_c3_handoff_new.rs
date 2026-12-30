@@ -2,9 +2,10 @@
 use std::{cell::Cell,rc::Rc,thread,time::Duration};
 use freefall_client_core::{Client,ClientConfig,backend::{Capture,CaptureGeometry,Frame,Input,NativeCommandClock,
     OwnerC3PointerKind,OwnerC3PointerReceipt},fakes::{self,FakeHandles},media,owner::{self,Role},
-    plan::PlannedEvent,privacy::{CapturePlan,TargetBinding,WindowInfo},protocol::{DisplayInfo,Mode},
+    plan::PlannedEvent,privacy::{CapturePlan,TargetBinding,WindowInfo},protocol::{DisplayInfo,Mode,WireCommand},
     handoff_wire::{HandoffEnvelope,KIND,C3_NEW_CAPABILITY},transport::{mem_pair,Incoming,Transport,MemTransport}};
 use serde_json::{json,Value};
+use freefall_client_core::{session::{NativeEffects,C3MarkReceipt},c3_annotation::Annotation};
 const T:Duration=Duration::from_secs(2);
 const TOKEN:&str="synthetic-checked-c3-handoff-owner-token";
 const S:&str="c3-goal-fixture";
@@ -47,6 +48,23 @@ impl Input for Native{
     let r=self.inner.let_go();if self.release_fail.replace(false){Err("fixture release failed".into())}else{r}
  }
 }
+struct Ink{calls:Rc<Cell<u32>>,active:bool}
+impl NativeEffects for Ink{
+ fn c3_mark_available(&self)->bool{self.active}
+ fn c3_annotation_available(&self)->bool{self.active}
+ fn c3_annotation_text_available(&self)->bool{self.active}
+ fn c3_annotation(&mut self,seq:u32,a:&Annotation)->Result<C3MarkReceipt,String>{
+    self.calls.set(self.calls.get()+1);
+    Ok(C3MarkReceipt{v:2,kind:a.kind(),mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:a.ttl_ms(),geometry:None})
+ }
+ fn frame(&mut self,_:u32,_:&CapturePlan,_:[u32;2]){}
+ fn frame_lost(&mut self){}
+ fn open(&mut self,_:&str,_:Option<TargetBinding>,_:bool)->Result<Value,String>{panic!("ink never opens")}
+ fn supports_draw(&self,_:&WireCommand)->bool{false}
+ fn draw(&mut self,_:&WireCommand)->Option<Result<Value,String>>{panic!("no generic adapter")}
+ fn clear(&mut self){}
+ fn stop(&mut self){self.active=false;}
+}
 fn send_to(t:&mut MemTransport,session:&str,kind:&str,data:Value){
  t.send_text(json!({"type":kind,"id":"evt_fixture","session":session,"ts":1.0,"data":data}).to_string()).unwrap()
 }
@@ -58,7 +76,7 @@ fn digest(v:&Value)->String{owner::sha256_hex(v.to_string().as_bytes())}
 struct Witness{seq:u32,image_sha:String,scope_sha:String}
 struct Fixture{
  c:Client<MemTransport>,b:MemTransport,h:FakeHandles,release_fail:Rc<Cell<bool>>,target:Rc<Cell<bool>>,
- stamp:Rc<Cell<u64>>,first:Witness,
+ stamp:Rc<Cell<u64>>,first:Witness,ink:Rc<Cell<u32>>,
 }
 impl Fixture{
  fn new(c3:bool)->Self{
@@ -70,13 +88,15 @@ impl Fixture{
     let mut cfg=ClientConfig::new("freefall-linux/fixture");cfg.platform=Some("linux".into());
     cfg.mode=Mode::Drive;cfg.drive_consent=true;cfg.owner_token=Some(TOKEN.into());
     cfg.c2_focus=true;cfg.c3_goal=c3;let mut c=Client::new(cfg,a,back);
+    let ink=Rc::new(Cell::new(0));let effects=Ink{calls:ink.clone(),active:true};
+    c.set_native_draw_capability(&effects);
     let th=thread::spawn(move||{
         let m=recv(&mut b);let caps=m["data"]["capabilities"].as_array().unwrap();
         assert!(caps.iter().any(|v|v==KIND));assert_eq!(caps.iter().any(|v|v==C3_NEW_CAPABILITY),c3);
         let n=m["data"]["owner_nonce"].as_str().unwrap();
         send_to(&mut b,S,"session.created",json!({"session":S,"brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,n)}));b
-    });c.start(T).unwrap();let b=th.join().unwrap();
-    let mut f=Self{c,b,h,release_fail,target,stamp,first:Witness{seq:0,image_sha:String::new(),scope_sha:String::new()}};
+    });c.start(T).unwrap();let b=th.join().unwrap();c.set_native_effects(Box::new(effects));
+    let mut f=Self{c,b,h,release_fail,target,stamp,first:Witness{seq:0,image_sha:String::new(),scope_sha:String::new()},ink};
     f.first=f.capture();f.task(9,"active");f.task(9,"stopped");f
  }
  fn capture(&mut self)->Witness{
@@ -114,6 +134,13 @@ impl Fixture{
  fn click(&mut self,seq:u32)->Value{
     send_to(&mut self.b,S,"computer.commands",json!({"cmds":[{"cmd_id":"click","line":"click 100 100 left",
         "mode":"drive","frame_seq":seq,"seq":seq}]}));self.c.pump(T).unwrap();
+    recv_kind(&mut self.b,"computer.command.results")["results"][0].clone()
+ }
+ fn answer(&mut self,seq:u32)->Value{
+    let line=format!("answer_overlay {}",json!(["text18 100 100 \"7 × 8 = 56\""]));
+    send_to(&mut self.b,S,"computer.commands",json!({"cmds":[{
+       "cmd_id":format!("answer_{}","1".repeat(32)),"line":line,"mode":"drive","frame_seq":seq,"seq":seq}]}));
+    self.c.pump(T).unwrap();
     recv_kind(&mut self.b,"computer.command.results")["results"][0].clone()
  }
  fn blocked(&mut self,seq:u32){let n=self.h.posted.borrow().len();let r=self.click(seq);assert_eq!(r["ok"],false,"{r:?}");assert_eq!(self.h.posted.borrow().len(),n);}
@@ -187,4 +214,45 @@ impl Fixture{
     assert_eq!(recv_kind(&mut f.b,KIND)["op"],"rejected");
     f.blocked(2);
  }
+}
+
+#[test]fn released_park_allows_a_ink_but_never_releases_c_lane(){
+    let mut f=Fixture::new(true);
+    assert_eq!(f.release()["status"],"released");
+    let w=f.capture();let r=f.answer(w.seq);
+    assert_eq!(r["ok"],true,"{r:?}");
+    assert_eq!(r["observed"]["kouwen_c3_answer_overlay"],json!([{
+      "v":2,"kind":"text","mapped":true,"input_passthrough":true,"frame_seq":w.seq,"ttl_ms":60000}]));
+    assert_eq!(f.ink.get(),1);assert!(f.h.posted.borrow().is_empty());
+    f.blocked(w.seq);assert!(f.h.posted.borrow().is_empty());
+    // The original checked wire, not the display, still owns the pause.
+    let fresh=f.capture();let request=f.request(&fresh);
+    f.emit(request.clone());f.require_reply(&request,"resume_new_prepared");
+    f.task(10,"active");f.require_reply(&request,"resume_new_activated");
+    assert_eq!(f.click(fresh.seq)["ok"],true);
+}
+#[test]fn unproved_or_stopped_or_held_or_revoked_park_never_draws(){
+    for invalid in ["unknown","stop","held","revoked","display"]{
+        let mut f=Fixture::new(true);
+        if invalid=="unknown"{f.release_fail.set(true);assert_eq!(f.release()["status"],"unknown");}
+        else{assert_eq!(f.release()["status"],"released");}
+        let w=f.capture();
+        match invalid{
+            "stop"=>{f.c.stop_owner().unwrap();},
+            "held"=>{f.h.held.borrow_mut().apply(&PlannedEvent::KeyDown{key:"a".into()});},
+            "revoked"=>{f.c.cfg.drive_consent=false;},
+            "display"=>{f.target.set(false);},
+            _=>{}
+        }
+        let r=f.answer(w.seq);assert_eq!(r["ok"],false,"{invalid}: {r:?}");
+        assert_eq!(f.ink.get(),0);assert!(f.h.posted.borrow().is_empty());
+    }
+}
+#[test]fn a_batch_during_prepared_c_replacement_is_denied_without_cancelling_it(){
+    let mut f=Fixture::new(true);let request=f.prepare();
+    let seq=request["frame_seq"].as_u64().unwrap() as u32;
+    assert_eq!(f.answer(seq)["ok"],false);assert_eq!(f.ink.get(),0);
+    assert!(f.h.posted.borrow().is_empty());
+    f.task(10,"active");f.require_reply(&request,"resume_new_activated");
+    assert_eq!(f.click(seq)["ok"],true);
 }

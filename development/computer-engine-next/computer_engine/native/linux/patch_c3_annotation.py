@@ -15,11 +15,31 @@ def core(s):
     s=once(s,'            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}', '''            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}
             if self.native_c3_annotation_capable{capabilities.push("kouwen.c3.annotation.v1".into());}
             if self.native_c3_annotation_text_capable{capabilities.push("kouwen.c3.annotation-text.v1".into());capabilities.push("kouwen.c3.answer-overlay.v1".into());}''')
-    s=once(s,'    fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{','''    fn run_c3_annotation(&mut self,c:&WireCommand,answer_overlay:bool)->Result<Value,String>{
+    s=once(s,'    fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{','''    // A is presentation only. A released, still parked C handoff remains
+    // an input barrier; it does not have to become an annotation barrier.
+    fn c3_answer_overlay_wire(c:&WireCommand)->bool{
+        c.mode==Some(Mode::Drive)&&c.line.starts_with("answer_overlay ")
+          &&c.cmd_id.strip_prefix("answer_").is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))
+    }
+    fn c3_annotation_lane_current(&self,answer_overlay:bool)->bool{
+        if !self.input_blocked(){return true}
+        if !answer_overlay||!self.cfg.c3_goal||!self.owner_verified||self.stopped||self.release_is_unknown()
+            ||!self.b.input.held().is_empty()||self.guard.tripped().is_some()||self.frames_held.is_some()
+            ||self.c3_handoff_new_pending.is_some(){return false}
+        let Some(p)=self.handoff_pause.as_ref()else{return false};
+        // The positive native release must belong to the same authentic
+        // wire handoff, and must still match actual current scope and mode.
+        // Neither this check nor drawing consumes or resumes the pause.
+        p.proved&&p.c3_released&&self.cfg.mode==p.mode&&self.cfg.scope==p.scope
+          &&self.cfg.drive_consent&&self.cfg.drive_consent==p.drive_consent
+          &&self.handoff_wire_binding.as_ref().is_some_and(|b|
+            b.handoff_seq==p.seq&&b.handoff_id==p.id&&self.handoff_wire_generation==Some(b.owner_generation))
+    }
+    fn run_c3_annotation(&mut self,c:&WireCommand,answer_overlay:bool)->Result<Value,String>{
         use crate::c3_annotation::{self,Annotation};
         let err=||"actual reviewed C3 annotation unavailable".to_string();
         if !self.owner_verified||!self.c3_pointer_capable()||!self.native_c3_annotation_capable||self.stopped
-           ||self.input_blocked()||self.guard.tripped().is_some()||self.frames_held.is_some()
+           ||!self.c3_annotation_lane_current(answer_overlay)||self.guard.tripped().is_some()||self.frames_held.is_some()
            ||c.mode!=Some(self.cfg.mode)||c.confirmed.is_some()||c.activate.is_some()||c.target.is_some()
            ||c.element.is_some()||c.kouwen_focus.is_some()||c.kouwen_document_focus.is_some()
            ||c.kouwen_key_nav.is_some()||c.kouwen_detail.is_some()||(!answer_overlay&&self.handoff_active_tasks.len()!=1)
@@ -46,7 +66,7 @@ def core(s):
                 if hidden.iter().any(|r|gx-pad<r[0]+r[2]&&r[0]<gr+pad&&gy-pad<r[1]+r[3]&&r[1]<gb+pad){return Err(err())}
             }
         }
-        if self.poll_user()?!=Decision::Ignore||self.stopped||self.input_blocked(){return Err(err())}
+        if self.poll_user()?!=Decision::Ignore||self.stopped||!self.c3_annotation_lane_current(answer_overlay){return Err(err())}
         let kind=shape.kind();let ttl=shape.ttl_ms();
         let receipt=self.native_effects.as_mut().filter(|e|e.c3_annotation_available()).ok_or_else(err)?.c3_annotation(seq,&shape)?;
         if receipt.v!=2||receipt.kind!=kind||!receipt.mapped||!receipt.input_passthrough
@@ -77,6 +97,21 @@ def core(s):
         Ok(json!({"kouwen_c3_answer_overlay":receipts}))
     }
     fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{''')
+    s=once(s,'        if self.handoff_pause.is_some() { return Err("input_handoff_pending".into()); }','''        if self.handoff_pause.is_some()
+            && !(self.cfg.c3_goal&&Self::c3_answer_overlay_wire(c)&&self.c3_annotation_lane_current(true)) {
+            return Err("input_handoff_pending".into());
+        }''')
+    # A malformed or merely presentation-only batch must not cancel an
+    # already prepared replacement C handoff. It is denied by the pause
+    # gate while that native transaction is pending; physical/mixed batches
+    # retain the old exact cancellation behavior.
+    s=once(s,'''                if self.c3_handoff_new_pending.is_some(){self.c3_cancel_new("resume_new_activate")?;}
+                self.queue.extend(c.cmds.iter().cloned());''',
+        '''                if self.c3_handoff_new_pending.is_some()
+                    &&!(self.cfg.c3_goal&&!c.cmds.is_empty()&&c.cmds.iter().all(Self::c3_answer_overlay_wire)){
+                    self.c3_cancel_new("resume_new_activate")?;
+                }
+                self.queue.extend(c.cmds.iter().cloned());''')
     s=once(s,'        // Legacy drawings post no OS input: Guide mode may draw.', '''        if self.cfg.c3_goal&&c.line.starts_with("answer_overlay "){
             return self.run_c3_answer_overlay(c);
         }
