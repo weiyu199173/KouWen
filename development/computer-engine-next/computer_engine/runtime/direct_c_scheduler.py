@@ -155,16 +155,21 @@ class DirectCScheduler:
                 if (slot is None or d.relation!="new" or d.goal!=slot.goal
                         or not slot.fresh_current(h,result.lease.original_for_owner(),i)):
                     return reject("exact retained new goal observation unavailable","owner_input_unavailable")
+            orphan_ready=False
             if c3 and d.relation=="new" and slot is None:
                 old=permit.runtime._c2_last_transfer
-                if (permit.runtime._c3_new_goal is not None or old is not None and (
+                from .c3_orphan_release import orphan_new_decision
+                orphan,orphan_ready=orphan_new_decision(permit.runtime,permit,result)
+                if orphan and not orphan_ready:
+                    return reject("exact old voice-generation release recovery pending; no input","owner_input_unavailable")
+                if (not orphan_ready and (permit.runtime._c3_new_goal is not None or old is not None and (
                         getattr(old[3]._c3_goal,"state",None) not in ("completed","stopped","interrupted")
-                        or getattr(old[3],"_c3_terminal_status",None) not in ("verified","stopped","interrupted"))):
+                        or getattr(old[3],"_c3_terminal_status",None) not in ("verified","stopped","interrupted")))):
                     if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalPriorMismatch")
                     return reject("exact replacement transition required for prior goal","owner_input_unavailable")
             if c2 and (not c3 or d.relation=="new") and not (slot is not None and slot.handoff is not None):
                 from .c2_quiescence import new_c_issue
-                issue=new_c_issue(permit.runtime,permit)
+                issue=None if orphan_ready else new_c_issue(permit.runtime,permit)
                 if issue is not None:
                     if permit.runtime.metrics is not None:permit.runtime.metrics.count("native",issue)
                     return reject("actual prior input settlement or current owner readiness unavailable","owner_input_unavailable")
@@ -582,6 +587,8 @@ class DirectCScheduler:
                     or receipt.job is not o.job or not barrier.pending or not barrier.bound):
                 barrier.cancel();return reject("exact original native C scheduling receipt unavailable")
             permit.native_ref=receipt.native_ref
+            if orphan_ready:
+                permit.runtime._c3_physical_recovery=None
             def done(job):
                 # Retire only this execution's short-lived provider object;
                 # neither persistent authorization nor actual task history.

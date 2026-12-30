@@ -50,7 +50,8 @@ C2_NATIVE_COUNTS=("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnInten
     "c3ReservePriorObservationStale","c3ReservePriorObservationTerminal","c3ReserveScope","c3ReserveFrame","c3ReserveProvider",
     "c3ReplaceUnknownReleased","c3ReplaceUnknownBlocked","c3ReplaceSuperseded","c3PhysicalPriorMismatch",
     "c3RecoveryUnavailable","c3RecoveryFrameMissing","c3RecoveryReleaseAttempt","c3RecoveryReleaseUnconfirmed",
-    "c3RecoveryReleaseAcknowledged","c3RecoveryReleaseConfirmed","c3RecoveryObservationUnconfirmed")
+    "c3RecoveryReleaseAcknowledged","c3RecoveryReleaseConfirmed","c3RecoveryObservationUnconfirmed",
+    "c3OrphanPriorSettled","c3OrphanReleasePending","c3OrphanReleaseUnconfirmed","c3OrphanRecovered")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
 EFFECT_COUNTS=("effectPreRejected","effectPostRejected","effectActionMissing","effectScopeLost",
