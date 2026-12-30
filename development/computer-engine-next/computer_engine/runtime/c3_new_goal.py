@@ -107,6 +107,7 @@ def retain_new_goal(rt,permit,result,claim):
         if not result._adoption.acquire(blocking=False):return None
         result.lease.cancel() # the old-view proposed new input is NEVER adopted
         rt._c3_new_goal=slot
+        if old[3]._c3_goal.state=="paused" and rt.metrics is not None:rt.metrics.count("native","c3ParkedNewRetained")
         return slot
     except Exception:return None
 
@@ -130,6 +131,40 @@ def _released_settled(slot):
             return False
     return bool(l.actions) or (not s._sent and s._action is None and not l._observed_input)
 
+async def supersede_parked_goal(slot):
+    """Only an already confirmed, actually settled parked old goal can be
+    logically closed for an independent new goal. No old command is replayed
+    and no completion is inferred. A user's own pause followed by a new
+    independent goal supersedes the park even when the model chose queue;
+    a resource pause still requires explicit replace."""
+    try:
+        rt=slot.runtime;o=rt.owner;old=slot.seed;goal=old._c3_goal;ref=slot.prior
+        park=getattr(old,"_c3_user_pause",None)
+        user_park=(park is not None and park.seed is old and park.ref==ref
+                   and park.job is slot.job and park.state=="paused" and park.current())
+        task=o.tasks.get(ref.native_task_id)
+        if (not slot.live() or goal.selection is not rt.selection or goal.state!="paused"
+                or getattr(old,"_c3_terminal_status",None)!="goal_paused"
+                or slot.transition!="replace" and not user_park
+                or task is None or task.status!="queued" or not slot.job.done()
+                or o.job is not slot.job or rt.executing is not None or slot.old_permit.phase!="retired"
+                or handoffs(o) or not old.action_ledger.ready or idle_issue(o) is not None
+                or ledger_issue(old) is not None):return None
+        # The existing exact parked Stop seam, not a synthetic task.done or
+        # a fabricated native release. This closes a logical goal only.
+        stopped=rt.stop_paused_goal(ref.native_task_id)
+        if stopped is None:return None
+        await stopped
+        task=o.tasks.get(ref.native_task_id)
+        if (not slot.live() or task is None or task.status!="done"
+                or goal.state!="stopped" or getattr(old,"_c3_terminal_status",None)!="stopped"
+                or rt.executing is not None or idle_issue(o) is not None
+                or not old.action_ledger.ready or ledger_issue(old) is not None):return None
+        if rt.metrics is not None:rt.metrics.count("native","c3ParkedGoalStopped")
+        return time.monotonic_ns()
+    except asyncio.CancelledError:raise
+    except Exception:return None
+
 async def observe_new_goal(o,header,receipt,emit):
     """Called after the exact private deferred reply is constructed."""
     rt=o._direct_owner_runtime;slot=rt._c3_new_goal
@@ -142,7 +177,7 @@ async def observe_new_goal(o,header,receipt,emit):
         slot.worker=asyncio.current_task()
         left=(slot.deadline-time.monotonic_ns())/1e9
         async with asyncio.timeout(left):
-            old=slot.seed;goal=old._c3_goal;ref=slot.prior
+            old=slot.seed;goal=old._c3_goal;ref=slot.prior;closed_ns=None
             if slot.transition=="replace" and not slot.job.done():
                 if (o.current!=ref.native_task_id or o.job is not slot.job
                         or o._kouwen_active_c_seed is not old or goal.state!="running"
@@ -168,11 +203,11 @@ async def observe_new_goal(o,header,receipt,emit):
                 await asyncio.sleep(0) # original terminal/retire callbacks
                 if not slot.live() or idle_issue(o) is not None or slot.old_permit.phase!="retired":return
                 if ledger_issue(old) is not None:return
-                if getattr(old,"_c3_terminal_status",None) not in ("verified","stopped"):
-                    # Unfinished paused goal must never be treated as completed.
-                    # Explicit replace can truthfully close a queued retired
-                    # goal, but requires the separate exact paused-stop UI seam.
-                    return
+                if getattr(old,"_c3_terminal_status",None)=="goal_paused":
+                    closed_ns=await supersede_parked_goal(slot)
+                    if closed_ns is None:return
+                elif getattr(old,"_c3_terminal_status",None) not in ("verified","stopped"):
+                    return # unknown is never an executable release
             from .native_frame_factory import native_factory
             f=native_factory(o);base=old.binding.frame_identity
             last=getattr(old._proof,"identity",None)
@@ -184,10 +219,13 @@ async def observe_new_goal(o,header,receipt,emit):
                 i=f.latest_fresh(3_000_000_000);frame=f.latest_frame
                 if (i is not None and i.epoch==base.epoch and i.mapping==base.mapping
                         and i.captured_ns>=base.captured_ns and i.frame_seq>=base.frame_seq
+                        and (closed_ns is None or i.captured_ns>=closed_ns and i.frame_seq>base.frame_seq
+                             and old.action_ledger.ready and idle_issue(o) is None and ledger_issue(old) is None)
                         and 0<=f.now_ns()-i.captured_ns<=3_000_000_000
                         and (slot.handoff is None or native_channel(o).release_current(slot.handoff,frame,i))):
                     slot.frame_floor=i;slot.state="ready"
                     if slot.handoff is not None:slot.handoff.phase="ready"
+                    if closed_ns is not None and rt.metrics is not None:rt.metrics.count("native","c3ParkedNewReady")
                     status="ready";frame_hash=digest(asdict(i));break
                 await event.wait()
     except asyncio.CancelledError:raise

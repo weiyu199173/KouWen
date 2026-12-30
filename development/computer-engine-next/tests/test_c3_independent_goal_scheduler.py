@@ -122,3 +122,72 @@ class IndependentGoal(SelectedGoal):
         self.assertEqual(len(self.physical()),2)
         self.assertEqual(len(prepares),1);self.assertEqual(len(activations),1)
         self.assertEqual(self.states,["running","verified"])
+
+    async def _pause_long_then_new(self,transition):
+        # Actual original Scheduler, provider MockTransport and native
+        # fixture, no physical device. Long single goal crosses two slices.
+        before=asyncio.Event();block=asyncio.Event()
+        self.desired=14
+        async def stop_here():
+            if len(self.physical())==9:
+                before.set();await block.wait()
+        self.before_continuation=stop_here
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(before.wait(),4)
+        seed=self.s._kouwen_active_c_seed
+        self.assertEqual(len(self.physical()),9)
+        self.assertGreater(seed.action_ledger.checkpointed_count,0)
+        await self.send(dict(seed._kouwen_exact_cancel[0],op="pause"))
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08)
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertEqual(seed._c3_goal.state,"paused")
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        self.assertEqual(seed.action_ledger.input_count,9)
+        self.assertTrue(seed.action_ledger.ready)
+        # New independent explicit goal, not a same-goal continuation.
+        h=await self.retain(prior,transition)
+        async with asyncio.timeout(2):
+            while self.states[-1]!="stopped":await asyncio.sleep(.01)
+        self.assertEqual(self.states,["running","goal_paused","stopped"])
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"done")
+        self.assertEqual(seed._c3_goal.state,"stopped")
+        self.assertNotEqual(seed._c3_terminal_status,"verified")
+        self.assertEqual(len(self.physical()),9) # no replay or premature new input
+        self.assertEqual(self.s._direct_owner_runtime._c3_new_goal.state,"retained")
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        ready=await self.event("reobserve")
+        self.before_continuation=None;self.desired=10
+        new=await self.fresh(prior,h,ready)
+        self.assertEqual(len(self.physical()),10)
+        self.assertNotEqual(new["native_ref"]["task_id"],prior["task_id"])
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual(self.lanes.count("first"),3)
+        self.assertEqual(self.lanes.count("goal_check"),1)
+
+    async def test_explicit_replace_after_long_user_pause(self):
+        await self._pause_long_then_new("replace")
+
+    async def test_model_queue_after_long_user_pause_starts_independent_goal(self):
+        await self._pause_long_then_new("queue")
+
+    async def test_paused_new_with_incomplete_ledger_never_supersedes_or_inputs(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed
+        await self.send(dict(seed._kouwen_exact_cancel[0],op="pause"))
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08);await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        seed.action_ledger.incomplete=True # explicit injected adverse receipt conflict
+        await self.retain(prior,"replace")
+        ready=await self.event("reobserve")
+        self.assertEqual(ready["status"],"unverified")
+        self.assertEqual(self.states,["running","goal_paused"])
+        self.assertEqual(seed._c3_goal.state,"paused")
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        self.assertEqual(len(self.physical()),1)

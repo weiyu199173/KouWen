@@ -11,8 +11,8 @@ C3_PAUSE_CAPABILITY="kouwen.c3.pause.v2"
 def voice_control_phrase(text):
     if type(text) is not str:return None
     line=text.strip().rstrip("。？！?!，,").strip()
-    if line in ("停","停止","等一下","暂停"):return "pause"
-    if line in ("继续","继续任务","继续当前任务"):return "continue"
+    if line in ("停","停止","等一下","暂停","停一下","先停一下","先等一下","先暂停","暂停一下","稍等一下","让它先停一下","请先停一下"):return "pause"
+    if line in ("继续","继续任务","继续当前任务","继续吧","接着做"):return "continue"
     if line in ("结束任务","结束当前任务"):return "end"
     return None
 
@@ -93,6 +93,7 @@ def begin_pause(runtime,value):
         pause=UserGoalPause(runtime,p,ref,job,s,time.monotonic_ns(),text,terminal=getattr(s,"_kouwen_c_state_emit",None))
         if not callable(pause.terminal):return None
         s._c3_user_pause=pause;s._c3_paused_stop=pause.end;s._c3_goal.state="pause_pending";s._c3_goal.reason="explicit_user_pause"
+        if runtime.metrics is not None:runtime.metrics.count("native","c3UserPauseAccepted")
         s.cancel();p.retire("exact user voice pause")
         job.cancel()
         return finish_pause(pause)
@@ -141,12 +142,17 @@ async def finish_pause(p):
                 if l.ready and ledger_issue(s) is None:
                     p.state="paused";s._c3_goal.state="paused";s._c3_goal.reason="user_pause_released"
                     s._c3_paused_stop=p.end
+                    if p.runtime.metrics is not None:p.runtime.metrics.count("native","c3UserPauseConfirmed")
                     p.finish("goal_paused");return
             # Actual captured frame or positive native idle report, no busy loop.
             await asyncio.sleep(.05)
     except asyncio.CancelledError:raise
     except Exception:pass
     if p.current() and p.state=="pending":
+        if p.runtime.metrics is not None:
+            p.runtime.metrics.count("native","c3UserPauseUnknown")
+            issue=idle_issue(o) or ledger_issue(s)
+            p.runtime.metrics.count("native",issue or "c3UserPauseObservationMissing")
         p.state="unknown";s._c3_goal.state="pause_unknown";s._c3_goal.reason="pause_release_unconfirmed"
         s._c3_paused_stop=p.end
         p.finish("unknown")

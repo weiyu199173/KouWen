@@ -157,14 +157,17 @@ class GoalHost(unittest.TestCase):
         from desktop.voice.test_continuous import Driver
         from computer_engine.runtime.c3_voice_control import voice_control_phrase
         for text,expected in (("停。","pause"),("等一下！","pause"),("停止","pause"),("暂停","pause"),
-                              ("继续","continue"),("结束任务","end"),
-                              ("请介绍一下停止的含义",None),("等一下帮我打开网页",None)):
+                              ("先停一下","pause"),("停一下","pause"),("先等一下","pause"),("先暂停","pause"),
+                              ("暂停一下","pause"),("稍等一下","pause"),("让它先停一下","pause"),
+                              ("继续","continue"),("继续吧","continue"),("接着做","continue"),("结束任务","end"),
+                              ("请介绍一下停止的含义",None),("等一下帮我打开网页",None),
+                              ("不停",None),("停一下然后帮我查论文",None)):
             self.assertEqual(voice_control_phrase(text),expected)
         self.warm();driver=Driver(self,ordered=True)
         goal="synthetic long paper goal";start="合成任务目标"
         self.writer.plans[start]=("C","new",goal);self.writer.plans["继续"]=("C","continue",goal)
         with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,
-                          side_effect=[start,"停。","继续","结束任务"]):
+                          side_effect=[start,"让它先停一下","继续","结束任务"]):
             src=self.open_voice(driver);activation=self.consent._active
             driver.utterance(3700,voiced=10,quiet=33)
             old=self.eventually(lambda:self.app.native_c_prior())
@@ -174,7 +177,7 @@ class GoalHost(unittest.TestCase):
             driver.utterance(3700,voiced=10,quiet=33)
             self.eventually(lambda:self.writer.pauses)
             self.assertEqual(self.writer.pauses[0],dict(self.app.native_c_cancel(old.task_id,old.revision),op="pause"))
-            self.assertFalse(any(m["text"]=="停。" for m in self.writer.model_requests))
+            self.assertFalse(any(m["text"]=="让它先停一下" for m in self.writer.model_requests))
             self.assertEqual(self.app._c_observed[9],"running")
             # Fast continue is retained, not prematurely routed on old inputs.
             driver.utterance(3700,voiced=10,quiet=33)

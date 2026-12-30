@@ -33,11 +33,22 @@ def ledger_issue(seed):
     """
     try:
         o=seed._owner;b=seed.binding;ledger=seed.action_ledger;actions=ledger.actions
-        if (not seed._c2 or ledger.incomplete or not native_clock_required(o)
-                or sum(not a.cleanup for a in actions)>C2_MAX_ACTIONS+(1 if seed._c3_goal is not None else 0)):
+        if not seed._c2 or ledger.incomplete or not native_clock_required(o):
             return "c2QuietLedgerIncomplete"
-        if seed._c3_goal is not None:
-            if ledger.input_count>seed._c3_goal.max_actions:return "c2QuietLedgerIncomplete"
+        goal=seed._c3_goal
+        if goal is not None and goal.selection is not None and is_c3_trial(getattr(goal.selection,"c_trial",None)):
+            # A selected C3 goal's full reviewed resources are not the old
+            # four-action C2 slice. Every retained command still needs its
+            # exact ACK below; earlier rows were compacted only after actual
+            # settlement. Display marks have their own separate limit.
+            from .c3_display_mark import MAX_GOAL_MARKS
+            if (not 0<=ledger.input_count<=goal.max_actions or not 0<=ledger.display_count<=MAX_GOAL_MARKS
+                    or sum(not a.cleanup for a in actions)>ledger.input_count+ledger.display_count):
+                return "c2QuietLedgerIncomplete"
+        else:
+            if sum(not a.cleanup for a in actions)>C2_MAX_ACTIONS+(1 if goal is not None else 0):
+                return "c2QuietLedgerIncomplete"
+            if goal is not None and ledger.input_count>goal.max_actions:return "c2QuietLedgerIncomplete"
         if not actions:
             if seed._sent or seed._action is not None or ledger._observed_input:return "c2QuietLedgerIncomplete"
             return held_issue(o)
