@@ -354,7 +354,7 @@ class SessionSeed:
 
     def c3_window_keyboard_target(self,cmd,frame):
         from .native_key_nav import window_keyboard_command
-        return (self.c3_window_keyboard_profile() and window_keyboard_command(cmd)
+        return (self.c3_window_keyboard_profile() and window_keyboard_command(cmd,scope=True)
                 and self.c2_target_current(frame,cmd))
 
     def _c3_key_nav_for(self,frame,cmd=None):
@@ -491,12 +491,14 @@ class SessionSeed:
                 return reject("c2PlanContextRejected")
             if c3:
                 from .c3_goal_progress import parse_c3_envelope,C3Continuation
-                proposal=parse_c3_envelope(raw,frame,self.space,action_parser=parse_c3_line)
+                def parse_action(line,source,space):
+                    return parse_c3_line(line,source,space,window_keyboard=self.c3_window_keyboard_profile())
+                proposal=parse_c3_envelope(raw,frame,self.space,action_parser=parse_action)
                 if proposal is None:
                     # The underlying original Drive grammar also describes a
                     # single line: accept only exact same constrained original
                     # command (not prose, fences, multiple lines or tools).
-                    try:plain=parse_c3_line(raw,frame,self.space)
+                    try:plain=parse_action(raw,frame,self.space)
                     except (UnicodeError,ValueError,TypeError):plain=None
                     if plain is not None:
                         proposal=C3Continuation("action",plain.as_written)
@@ -523,7 +525,7 @@ class SessionSeed:
                 if self._c3_goal.final_read_only:
                     self._c3_goal.pause("resource_action_budget")
                     return reject("c2PlanContextRejected")
-                cmd=parse_c3_line(proposal.action_line,frame,self.space)
+                cmd=parse_action(proposal.action_line,frame,self.space)
             else:cmd=parse_c2_line(raw,frame,self.space)
             if cmd is None:return recover(frame,i,"c2LineRejected") if c3 else reject("c2LineRejected")
             if c3:
@@ -534,17 +536,17 @@ class SessionSeed:
                 if cmd.verb in ("type","press"):self._c2_count("continuation","c3KeyProposalParsed")
             if cmd.verb in MARK_VERBS and (not self.c3_mark_profile() or cmd.verb not in available_verbs(self._owner.capabilities) or not self._c3_goal.permits_mark()):
                 return reject("c2PlanContextRejected")
-            from .native_key_nav import key_nav_command,window_keyboard_command
-            if cmd.verb in (C3_POINTER_VERBS|MARK_VERBS if c3 else ("click","scroll")) or c3 and (key_nav_command(cmd) or self.c3_window_keyboard_profile() and window_keyboard_command(cmd)):
+            from .native_key_nav import key_nav_command,scope_keyboard_command
+            if cmd.verb in (C3_POINTER_VERBS|MARK_VERBS if c3 else ("click","scroll")) or c3 and (key_nav_command(cmd) or self.c3_window_keyboard_profile() and scope_keyboard_command(cmd)):
                 witness=(f.create_c3_target_witness(self.binding,frame,cmd,identity=i,max_age_ns=self.lease._age)
                     if c3 else f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
                                                    identity=i,max_age_ns=self.lease._age))
                 if not callable(witness):
-                    if self.c3_window_keyboard_profile() and (key_nav_command(cmd) or window_keyboard_command(cmd)):
+                    if self.c3_window_keyboard_profile() and scope_keyboard_command(cmd):
                         self._c2_count("continuation","c3DesktopKeyboardScopeUnavailable")
                         self._c2_count("continuation","c3KeyProposalScopeRejected")
                     return recover(frame,i,"c2TargetRejected") if c3 else reject("c2TargetRejected")
-                if self.c3_window_keyboard_profile() and (key_nav_command(cmd) or window_keyboard_command(cmd)):
+                if self.c3_window_keyboard_profile() and scope_keyboard_command(cmd):
                     self._c2_count("continuation","c3DesktopKeyboardScopeCurrent")
                 focus=None
             else:
@@ -730,11 +732,11 @@ class SessionSeed:
                     self._c2_count("native","c3PointerReceiptRejected")
                     return
                 from .native_key_nav import key_nav_command,key_nav_receipt_matches,window_keyboard_command,window_keyboard_receipt_matches
-                if (ok and self.c3_window_keyboard_profile() and window_keyboard_command(self._c2_action_cmd)
+                if (ok and self.c3_window_keyboard_profile() and window_keyboard_command(self._c2_action_cmd,scope=True)
                         and not window_keyboard_receipt_matches(self._c2_action_cmd,reply)):
                     self._c2_count("native","c3DesktopKeyboardReceiptRejected");return
-                if (ok and key_nav_command(self._c2_action_cmd)
-                        and not key_nav_receipt_matches(self._c2_action_cmd,reply)):
+                if (ok and key_nav_command(self._c2_action_cmd,scope=self.c3_window_keyboard_profile())
+                        and not key_nav_receipt_matches(self._c2_action_cmd,reply,scope=self.c3_window_keyboard_profile())):
                     self._c2_count("native","c3KeyNavReceiptRejected")
                     return
             if ok and self.c3_pointer_profile():

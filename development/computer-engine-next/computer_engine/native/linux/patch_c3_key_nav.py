@@ -57,6 +57,18 @@ impl OwnerC3WindowTypeReceipt{
         matches!(line,crate::lines::Line::Type{text} if c3_window_text_allowed(text)&&self.v==1&&self.release_known&&self.char_count as usize==text.chars().count())
     }
 }
+/// Complete original reviewed press syntax. The existing Line parser
+/// resolves key aliases; reject anything it might have ignored as trailing
+/// tokens, commas or interior whitespace. Never expand the reviewed set.
+pub fn c3_scope_press_line(raw:&str,keys:&[String])->bool{
+    if raw.trim()!=raw{return false}
+    let Some(rest)=raw.strip_prefix("press ")else{return false};
+    let words:Vec<_>=rest.split('+').collect();
+    if words.len()!=keys.len()||words.is_empty()||words.len()>2
+        ||words.iter().any(|w|{let s=w.trim_matches(' ');s.is_empty()
+            ||s.chars().any(|c|c.is_whitespace()||c.is_control()||c==',')}){return false}
+    matches!(crate::lines::parse(raw),Ok(crate::lines::Line::Press{keys:actual}) if actual.as_slice()==keys)
+}
 pub fn c3_nav_keys_allowed(keys:&[String])->bool{
     match keys{
         [k]=>matches!(k.as_str(),"escape"|"tab"|"home"|"end"|"pageup"|"pagedown"|"left"|"right"|"up"|"down"|"cmd"),
@@ -138,7 +150,8 @@ def core(s):
         let now=self.b.capture.owner_command_clock().filter(|n|n.valid()&&n.clock_ref==r.4).ok_or_else(err)?.mono_ns;
         if now.checked_sub(r.5).is_none_or(|age|age>3_000_000_000){return Err(err())}
         match line{
-            Line::Press{keys} if (crate::backend::c3_nav_keys_allowed(keys)||keys.as_slice()==["return"])&&c.line==format!("press {}",keys.join("+"))=>(),
+            Line::Press{keys} if (crate::backend::c3_nav_keys_allowed(keys)||keys.as_slice()==["return"])
+                &&crate::backend::c3_scope_press_line(&c.line,keys)=>(),
             Line::Type{text} if crate::backend::c3_window_text_allowed(text)=>(),
             _=>return Err(err()),
         }

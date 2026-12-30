@@ -169,3 +169,16 @@ impl F{
  f.capture();f.clock.set(f.clock.get()+3_000_000_001);f.deny(f.item("press return",None));
  f.capture();f.c.stop_owner().unwrap();f.deny(f.item("type fixture",None));
 }
+
+#[test]fn scope_keyboard_accepts_only_exact_equivalent_key_spellings(){
+ let mut f=F::new_window(true,true,true,true);f.focus.set(false);
+ for line in ["press Ctrl+V","press Enter now","press c t r l+l","press Alt+F4","press Enter,","press Super then Tab"]{
+   f.deny(f.item(line,None));
+ }
+ for (line,expected) in [("press Ctrl+L",vec!["control","l"]),("press Enter",vec!["return"]),
+                         ("press Super",vec!["cmd"]),("press Alt+Tab",vec!["option","tab"])]{
+   f.capture();let r=f.run(f.item(line,None));assert_eq!(r["ok"],true,"{line}: {r:?}");
+   assert_eq!(r["observed"]["kouwen_c3_key_nav"]["keys"],json!(expected));
+ }
+ assert!(f.h.ax_reads.borrow().is_empty());assert!(f.h.held.borrow().is_empty());
+}

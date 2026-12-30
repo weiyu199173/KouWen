@@ -37,7 +37,32 @@ class NativeKeyNav:
         if window_keyboard and window_keyboard_command(cmd):return not self.global_only
         return key_nav_command(cmd) and (not self.global_only or tuple(cmd.args["keys"])==("cmd",))
 
-def key_nav_command(cmd):
+def _scope_press_keys(cmd):
+    """Same complete source line and original parser semantic keys.
+    Only spelling aliases of reviewed keys, never a new key/chord or extra
+    trailing input. Native independently parses the same complete line.
+    """
+    from freefall.commands import Command
+    from freefall.act.keys import normalize_key
+    if (type(cmd) is not Command or cmd.verb!="press" or set(cmd.args)!={"keys"}
+            or type(cmd.raw) is not str or cmd.as_written!=cmd.raw
+            or cmd.raw.strip()!=cmd.raw or not cmd.raw.startswith("press ")):return None
+    source=cmd.raw[len("press "):]
+    chunks=source.split("+")
+    if not 1<=len(chunks)<=2:return None
+    keys=[]
+    for part in chunks:
+        word=part.strip(" ")
+        if not word or any(c.isspace() or c=="," or ord(c)<32 for c in word):return None
+        key=normalize_key(word)
+        if key is None:return None
+        keys.append(key)
+    actual=cmd.args["keys"]
+    if type(actual) not in (list,tuple) or list(actual)!=keys:return None
+    return tuple(keys)
+
+def key_nav_command(cmd,*,scope=False):
+    if scope:return _scope_press_keys(cmd) in KEY_NAV_KEYS
     from freefall.commands import Command
     if type(cmd) is not Command or cmd.verb!="press" or set(cmd.args)!={"keys"}:return False
     keys=cmd.args["keys"]
@@ -45,22 +70,25 @@ def key_nav_command(cmd):
             and tuple(keys) in KEY_NAV_KEYS and cmd.as_written==cmd.raw=="press "+"+".join(keys))
 
 def scope_keyboard_command(cmd):
-    return key_nav_command(cmd) or window_keyboard_command(cmd)
+    return key_nav_command(cmd,scope=True) or window_keyboard_command(cmd,scope=True)
 
 def scope_keyboard_prompt():
     return ("\nCurrent authorized selected desktop has checked native keyboard input. Use the actual current screen and user goal to choose one "
-            "ordinary keyboard action: exact command type TEXT (short printable), press return, or one listed reviewed navigation key/chord. "
-            "Write only the exact command in the requested JSON action/proposal field, without an extra command, quotes around type content or Markdown. "
+            "ordinary keyboard action: exact command type TEXT (short printable, at most 128 Unicode characters and 512 UTF-8 bytes), "
+            "press return (Enter), or one listed reviewed navigation key/chord. The equivalent key spellings Super=cmd, Alt=option, "
+            "Ctrl=control, Enter=return, Esc=escape and original listed arrow/page aliases are accepted; arbitrary keys or chords are not. "
+            "Write only one complete command in the requested JSON action/proposal field, no trailing extra keys/actions or Markdown. "
             "The operating system delivers keys normally; there is no local focus/interface confirmation. "
             "Use the visual evidence to decide where input will go. Never enter secrets, credentials or shell commands, "
             "or send, purchase, submit sensitive information, or perform another external consequential action without explicit user intent.")
 
-def window_keyboard_command(cmd):
+def window_keyboard_command(cmd,*,scope=False):
     from .chained_trial import c2_command_allowed
+    if scope and _scope_press_keys(cmd)==("return",):return True
     return c2_command_allowed(cmd) and cmd.verb in ("type","press")
 
 def window_keyboard_receipt_matches(cmd,reply):
-    if not window_keyboard_command(cmd) or type(reply) is not dict or reply.get("ok") is not True:return False
+    if not window_keyboard_command(cmd,scope=True) or type(reply) is not dict or reply.get("ok") is not True:return False
     try:
         if cmd.verb=="press":
             p=reply["observed"]["kouwen_c3_key_nav"]
@@ -94,8 +122,8 @@ def parse_key_nav(owner,d,g,signature,received_ns):
     return NativeKeyNav(w["frame_seq"],w["capture_epoch"],w["layout_revision"],signature,
         w["clock_ref"],w["observed_mono_ns"],w["token"],w["global_only"])
 
-def key_nav_receipt_matches(cmd,reply):
-    if not key_nav_command(cmd) or type(reply) is not dict or reply.get("ok") is not True:return False
+def key_nav_receipt_matches(cmd,reply,*,scope=False):
+    if not key_nav_command(cmd,scope=scope) or type(reply) is not dict or reply.get("ok") is not True:return False
     try:
         p=reply["observed"]["kouwen_c3_key_nav"]
         return (type(p) is dict and set(p)=={"v","keys","key_pairs","release_known"}

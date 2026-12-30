@@ -411,7 +411,7 @@ EDITS += [('freefall/safety/gate.py',
   '        if scoped is not None:'),
  ('freefall/safety/gate.py',
   '                native_document_return or self._inserts_lines(cmd, targets, app, held)):',
-  '                native_document_return or (window_input and not targets and not focus and not under and cmd.as_written=="press return")\n'
+  '                native_document_return or (window_input and not targets and not focus and not under and cmd.verb=="press" and list(cmd.args.get("keys") or ())==["return"])\n'
   '                or self._inserts_lines(cmd, targets, app, held)):'),
  ('freefall/safety/gate.py',
   '            unread = self._submits_unseen(cmd, under, targets, held, app, focus)\n        if not unread and self.submits(cmd, held):',

@@ -108,15 +108,17 @@ def c3_command_allowed(cmd,*,first=False,window_keyboard=False):
     if cmd.verb=="scroll":
         return (set(a)=={"x","y","dx","dy"} and all(type(v) is int for v in a.values())
                 and a["dx"]%120==0 and a["dy"]%120==0 and 120<=abs(a["dx"])+abs(a["dy"])<=480)
-    from .native_key_nav import key_nav_command
-    return key_nav_command(cmd) or ((not first or window_keyboard) and c2_command_allowed(cmd))
+    from .native_key_nav import key_nav_command,scope_keyboard_command
+    if window_keyboard:return scope_keyboard_command(cmd)
+    return key_nav_command(cmd) or (not first and c2_command_allowed(cmd))
 
 def c3_command_key(cmd):
     import json
-    if not c3_command_allowed(cmd):return None
+    # Identity only; each actual admission checks its negotiated profile.
+    if not c3_command_allowed(cmd,window_keyboard=True):return None
     return (cmd.verb,cmd.as_written,cmd.raw,json.dumps(cmd.args,sort_keys=True,ensure_ascii=False,allow_nan=False))
 
-def parse_c3_line(raw,frame,space,*,first=False):
+def parse_c3_line(raw,frame,space,*,first=False,window_keyboard=False):
     from freefall.commands import LineParser,Command
     if type(raw) is not str or not 0<len(raw.encode("utf-8"))<=2048:return None
     line=raw[:-1] if raw.endswith("\n") else raw
@@ -126,7 +128,7 @@ def parse_c3_line(raw,frame,space,*,first=False):
     p=LineParser(width=frame.width,height=frame.height,space=space,elements=None)
     parsed=p.feed(line+"\n")
     if (len(parsed)!=1 or type(parsed[0]) is not Command or parsed[0].as_written!=line
-            or p.prose or p.buffer or not c3_command_allowed(parsed[0],first=first)):return None
+            or p.prose or p.buffer or not c3_command_allowed(parsed[0],first=first,window_keyboard=window_keyboard)):return None
     if parsed[0].verb in MARK_VERBS:
         if not mark_command(parsed[0],frame):return None
     return parsed[0]

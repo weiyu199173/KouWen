@@ -163,6 +163,23 @@ class WindowKeyboardGoal(KeyNavGoal):
         self.assertEqual(self.states,["running","verified"])
         self.assertFalse(self.nav_rows)
         self.assertTrue(all("kouwen_key_nav" not in c and "kouwen_focus" not in c for c in self.physical()))
+    async def test_scope_native_alias_first_and_continuation_keep_exact_source(self):
+        self.proposal="press Ctrl+L";self.plans=["type fixture","press Enter","press Super","press Alt+Tab"];self.desired=5
+        await self.start_c();await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual([c["line"] for c in self.physical()],["press Ctrl+L","type fixture","press Enter","press Super","press Alt+Tab"])
+        self.assertTrue(self.seed().action_ledger.ready);self.assertFalse(self.nav_rows)
+        self.assertTrue(all("kouwen_key_nav" not in c and "kouwen_focus" not in c for c in self.physical()))
+    def test_scope_alias_only_exact_reviewed_key_semantics(self):
+        from types import SimpleNamespace
+        from computer_engine.runtime.chained_trial import parse_c3_line
+        frame=SimpleNamespace(width=320,height=180)
+        for line in ("press Ctrl+L","press Enter","press Super","press Alt+Tab","press PgDn","press ArrowLeft"):
+            self.assertIsNotNone(parse_c3_line(line,frame,"pixels",first=True,window_keyboard=True),line)
+        for line in ("press Ctrl+V","press Enter now","press c t r l+l","press Alt+F4","press Shift+Tab+Down","press Enter,",
+                     "press Super then press tab","press Ctrl+L\npress Enter"):
+            self.assertIsNone(parse_c3_line(line,frame,"pixels",first=True,window_keyboard=True),line)
+        self.assertIsNone(parse_c3_line("press Ctrl+L",frame,"pixels",first=True))
     async def test_missing_actual_type_receipt_prevents_following_return(self):
         self.proposal="click 500 500 left";self.plans=['type "fixture"',"press return"];self.desired=3
         original=self.s.receive
