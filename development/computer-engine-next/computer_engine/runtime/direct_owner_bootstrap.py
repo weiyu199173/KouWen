@@ -271,8 +271,9 @@ class DirectOwnerBootstrap:
             # stale physical input. The authenticated matching inactive
             # cue, new activation or owner shutdown releases this hold;
             # the existing task budget still limits the original job.
+            gen=p.grant.get("c3_voice_generation") if p is not None else None
             return (is_c3_trial(self.selection.c_trial) and p is not None and p.binding is seed.binding
-                    and p.grant.get("c3_voice_generation")==h[0]==self._c3_voice_generation)
+                    and (seed.binding.source=="text" or type(gen) is int and h[0]>=gen))
         except Exception:return False
     async def wait_speech_release(self,seed):
         while self.speech_hold_active(seed):
@@ -294,7 +295,8 @@ class DirectOwnerBootstrap:
         old=self._warm_highwater
         if old is not None and (key<old or key==old and d["active"]):return False
         self._warm_highwater=key
-        if is_c3_trial(self.selection.c_trial) and d["generation"]==self._c3_voice_generation:
+        if is_c3_trial(self.selection.c_trial) and (
+                self._c3_voice_generation is None or d["generation"]>=self._c3_voice_generation):
             if d["active"]:
                 self._speech_hold=(d["generation"],d["ordinal"],time.monotonic_ns()+30_000_000_000)
                 self._speech_changed.set()

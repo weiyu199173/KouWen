@@ -338,16 +338,14 @@ class NativeFirstApplication:
         except (AttributeError,TypeError):return False
 
     def _model_control_target(self,ticket):
-        # Only a current, claimed, reviewed voice ticket for the exact
-        # existing prior may control that prior. Model text/IDs never
-        # authorize a different task, microphone activation or scope.
+        # Only a current reviewed user input ticket for the exact existing
+        # prior may control that prior. Keyboard is the same conversation;
+        # pausing an exact old task does not widen any input authority.
         p=ticket.selection.target
         ref=self.native_c_prior();entry=self._c_observed
-        if (p.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or ticket.input.source!="voice"
+        if (p.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or ticket.input.source not in ("voice","text")
                 or not self._voice_c_live(ticket.input,p.scope,p.consent)
                 or ref is None or ref!=p.c_prior or entry is None or entry[4]!=p.scope
-                or self._c_observed_voice_activation is not ticket.input.voice_activation
-                or self._c_observed_voice_generation!=ticket.input.source_generation
                 or entry[9] not in ("scheduled","running","goal_paused","unknown","handoff")
                 or not any(t.alias=="t1" and (t.task_id,t.prior_revision,t.native_task_id)==
                    (ref.task_id,ref.revision,ref.native_task_id) for t in p.targets or ())):
@@ -368,7 +366,8 @@ class NativeFirstApplication:
                 ref,entry=current;activation=ticket.input.voice_activation
                 grant=header.get("direct_grant",{})
                 if (grant.get("prior_c")!=asdict(ref)
-                        or grant.get("c3_voice_generation")!=ticket.input.source_generation):return False
+                        or ticket.input.source=="voice" and grant.get("c3_voice_generation")!=ticket.input.source_generation
+                        or ticket.input.source=="text" and grant.get("c3_new_goal") is not True):return False
                 if fact.disposition=="pause" and entry[9]=="goal_paused":
                     self._c3_user_paused=ref
                     self.projection._items.pop(ticket.binding.request_id,None)
@@ -469,6 +468,7 @@ class NativeFirstApplication:
                     raw=entry[11] if len(entry)>11 else ""
                     if entry[9]=="goal_paused":raw="旧目标已实际暂停。旧目标："+raw
                     elif entry[9]=="unknown":raw="旧目标效果未知，未确认完成。旧目标："+raw
+                    elif entry[9]=="interrupted":raw="旧目标已被替换，结果可能未知，不得恢复旧动作；新的用户目标用 new。旧目标："+raw
                     context=raw.encode()[:256].decode("utf-8","ignore") if cap.context_allowed else ""
                     targets.append(ExecutionTarget("t1",c_prior.task_id,c_prior.revision+1,
                         frozenset({("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
@@ -559,7 +559,7 @@ class NativeFirstApplication:
         return (type(prior) is NativeCTaskRef and prior==self.native_c_prior()
                 and prior.phase=="scheduled" and e is not None and e[4]==scope
                 and scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and e[6]==prior
-                and e[9] in ("scheduled","running","goal_paused","unknown","handoff"))
+                and e[9] in ("scheduled","running","goal_paused","unknown","handoff","interrupted"))
 
     def _c3_new_transition_permitted(self,prior,request_id):
         # A candidate is not a task or input grant. This only reserves one
@@ -760,7 +760,8 @@ class NativeFirstApplication:
                         or not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id,c_trial=trial)):return False
             elif (trial!=C_TRIAL_GOAL_CONTINUOUS or rel not in ("continue","revise")
                     or proposal.get("transition") is not None
-                    or proposal.get("target_alias")!="t1" or not self._c3_prior_selectable(p.c_prior,p.scope)):
+                    or proposal.get("target_alias")!="t1" or not self._c3_prior_selectable(p.c_prior,p.scope)
+                    or self._c_observed[9]=="interrupted"):
                 return False
         if r!="C" and proposal.get("transition") is not None:return False
         selected=None;d_prior=p.d_prior

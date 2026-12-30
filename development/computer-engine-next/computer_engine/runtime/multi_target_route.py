@@ -231,10 +231,10 @@ class MultiTargetDecisionTurn:
                  {t.alias for t in envelope.targets}!={"new","t1"})):
             raise ValueError("C3 exact old plus distinct new goal required")
         self._allow_new_transition=allow_new_transition;self._transition=None
-        # Typed semantic control is a C3-voice-only model result. Reuse the
+        # Typed semantic control is a selected C3 model result. Reuse the
         # old strict A stream validator without widening the V1 grammar.
         t1=envelope.target("t1")
-        self._allow_control=(is_c3_trial(scroll_trial) and envelope.request.source=="voice"
+        self._allow_control=(is_c3_trial(scroll_trial) and envelope.request.source in ("voice","text")
                              and t1 is not None and t1.native_task_id is not None)
         self._goal_control=None
         self._allow_c_object_end=allow_c_object_end

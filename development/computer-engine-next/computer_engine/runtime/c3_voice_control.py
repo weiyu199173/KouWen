@@ -71,7 +71,6 @@ def begin_pause(runtime,value,*,suspending=None,revision_handoff=None):
     try:
         if (not is_c3_trial(runtime.selection.c_trial) or C3_PAUSE_CAPABILITY not in o.capabilities
                 or p is None or old is None or old[0] is not p or p.phase!="transferred"
-                or (p.binding.source!="voice" and suspending is None and revision_handoff is None)
                 or p._transfer_stop is None or not runtime.live()):return None
         expected,ref,job,s=p._transfer_stop
         if (dict(value,op="cancel")!=expected or value.get("v")!=2 or

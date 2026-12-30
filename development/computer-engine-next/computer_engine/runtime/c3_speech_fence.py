@@ -16,8 +16,7 @@ class SpeechVeto:
 def runtime_for(seed):
     try:
         g=seed._c3_goal
-        if (g is None or g.selection is None or seed.binding.source!="voice"
-                or not seed._task_current()):return None
+        if (g is None or g.selection is None or not seed._task_current()):return None
         rt=seed._owner._direct_owner_runtime
         if not callable(getattr(rt,"speech_hold_active",None)) or not callable(getattr(rt,"wait_speech_release",None)):
             return None

@@ -71,8 +71,11 @@ class MultiTargetRouteTests(unittest.TestCase):
         self.assertEqual(proposal.decision.disposition,"pause")
         claim=t.claim(TargetAuthority(env,True,True),now_ns=50)
         self.assertIsNone(claim.execution)
+        typed=TargetSet(replace(b,source="text"),(new,old))
+        t=MultiTargetDecisionTurn(typed,allow_c_object_end=True,scroll_trial=C3_TRIAL,allow_new_transition=True)
+        p=Provider();self.assertEqual(t.feed(p,raw),"");p.complete()
+        self.assertEqual(t.finish(p,exhausted=True).decision.disposition,"pause")
         for badenv,kw in ((env,{}),
-                          (TargetSet(replace(b,source="text"),(new,old)),dict(allow_c_object_end=True,scroll_trial=C3_TRIAL,allow_new_transition=True)),
                           (TargetSet(b,(new,)),dict(allow_c_object_end=True,scroll_trial=C3_TRIAL))):
             t=MultiTargetDecisionTurn(badenv,**kw);p=Provider()
             t.feed(p,raw);p.complete()

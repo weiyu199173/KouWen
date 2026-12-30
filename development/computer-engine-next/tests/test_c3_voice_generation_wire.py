@@ -38,4 +38,3 @@ class VoiceGenerationWire(unittest.TestCase):
         self.assertFalse(v1.valid_header(w._legacy_header(r)|{"direct_grant":g}))
         e,_,_,_,_=fixture(); b=replace(e.request,source="text",request_id="2"*32)
         with self.assertRaises(ValueError):w.reserve_message(TargetSet(b,(e.target("new"),)),request_seq=7,clock_ref="local",direct=g)
-

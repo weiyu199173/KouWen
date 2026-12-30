@@ -87,3 +87,26 @@ class CloudWaitHost(goal.GoalHost):
             self.wait_voice(lambda:self.hints()[-1].get("ordinal")==3 and self.hints()[-1].get("active") is False,driver,src)
             self.assertEqual(self.app.native_c_prior(),old)
             self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+
+    def test_keyboard_model_pause_and_voice_control_same_keyboard_goal(self):
+        self.warm();old=self.start_goal()
+        self.send_peer(self.writer.state(old.request_id,"running"))
+        self.eventually(lambda:self.app._c_observed[9]=="running")
+        command="先不要继续这一项"
+        self.writer.plans[command]=("A","pause",None)
+        self.native_send(command)
+        self.eventually(lambda:self.writer.pauses)
+        self.assertTrue(any(m["text"]==command for m in self.writer.model_requests))
+        self.assertEqual(self.writer.pauses[-1],dict(self.app.native_c_cancel(old.task_id,old.revision),op="pause"))
+        self.send_peer(self.writer.state(old.request_id,"goal_paused"))
+        self.eventually(lambda:self.app._c_observed[9]=="goal_paused")
+        # Voice can end an exact keyboard-origin task through the same
+        # reviewed display and semantic model route, not a local phrase.
+        driver=Driver(self,ordered=True);end="这件事算了吧"
+        self.writer.plans[end]=("A","end",None)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=end):
+            src=self.open_voice(driver)
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.wait_voice(lambda:self.writer.cancelled,driver,src)
+            self.assertTrue(any(m["text"]==end for m in self.writer.model_requests))
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))

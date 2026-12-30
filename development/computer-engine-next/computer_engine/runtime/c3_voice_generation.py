@@ -56,7 +56,11 @@ def advance_voice_generation(rt,generation):
                         seed.cancel()
         rt._c3_voice_generation=generation
         if rt.metrics is not None:rt.metrics.count("native","c3VoiceGenerationAdvanced")
-        rt._clear_speech_hold()
+        # This activation may already have produced an authenticated onset
+        # before its first complete final reserved the model. Preserve
+        # that exact newer hold; it owns no physical input authority.
+        if rt._speech_hold is None or rt._speech_hold[0]!=generation:
+            rt._clear_speech_hold()
         return True
     except Exception:
         return False

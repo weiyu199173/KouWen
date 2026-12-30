@@ -373,8 +373,9 @@ def accept_message(header,reserved,receipt,*,retained_final=None,retained_goal_d
         # Bind semantic control to the authenticated exact prior manifest,
         # never to model-supplied native IDs or a generic A grant.
         prior=next((t for t in header["targets"] if t["alias"]=="t1"),None)
-        if (header["source"]!="voice" or "c3_voice_generation" not in g
-                or not valid_native_c_ref(g.get("prior_c")) or prior is None
+        c3_control=(header["source"]=="voice" and "c3_voice_generation" in g
+                    or header["source"]=="text" and g.get("c3_new_goal") is True)
+        if (not c3_control or not valid_native_c_ref(g.get("prior_c")) or prior is None
                 or prior["native_task_id"]!=g["prior_c"]["native_task_id"]
                 or reserved["frame_hash"] is None or g["input"]!="selected-display"):
             raise ValueError("exact C3 voice goal control authority required")

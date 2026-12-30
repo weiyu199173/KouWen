@@ -86,3 +86,24 @@ class SpeechFence(SelectedGoal):
         self.assertEqual(self.states,["running","verified"])
         self.assertEqual(len(self.physical()),2)
         self.assertEqual(self.physical()[1]["line"],"click 240 90 left")
+
+    async def test_voice_onset_and_explicit_pause_can_fence_keyboard_origin_goal(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c(source="text")
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed;rt=self.s._direct_owner_runtime
+        hint=dict(owner_generation=rt.selection.generation,scope_revision=rt.scope_epoch,
+                  generation=1,ordinal=504,active=True)
+        self.assertTrue(rt.connection_hint(hint))
+        self.assertTrue(rt.speech_hold_active(seed))
+        self.release_continuation.set()
+        async with asyncio.timeout(2):
+            while getattr(seed,"_kouwen_c3_speech_veto",None) is None:await asyncio.sleep(.01)
+        self.assertEqual(len(self.physical()),1)
+        await self.send(dict(seed._kouwen_exact_cancel[0],op="pause"))
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08);await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.s.tasks.get(old["native_ref"]["native_task_id"]).status,"queued")
