@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from .native_owner_process import verify_native_executable
 
 LIMIT=65536
+WHOLE_DESKTOP_ID=2147483647
+WHOLE_DESKTOP_LABEL="Whole X11 desktop"
 SIG=re.compile(r"[0-9a-f]{64}\Z")
 _ENV=frozenset(("HOME","USER","LOGNAME","PATH","LANG","LC_ALL","LC_CTYPE","TZ",
     "DISPLAY","WAYLAND_DISPLAY","XDG_RUNTIME_DIR","XDG_SESSION_TYPE","XAUTHORITY"))
@@ -38,10 +40,12 @@ def parse_owner_displays(raw):
             or type(e["v"]) is not int or e["v"]!=1 or e["source"]!="x11"
             or type(e["displays"]) is not list or not 1<=len(e["displays"])<=32):
         raise ValueError("invalid actual X11 display metadata")
-    out=[];seen=set()
+    out=[];seen=set();root=None;ordinal=0
     for j,d in enumerate(e["displays"],1):
+        is_root=type(d) is dict and d.get("id")==WHOLE_DESKTOP_ID
+        if not is_root:ordinal+=1
         if (type(d) is not dict or set(d)!={"id","width_pt","height_pt","scale","origin","label","target_signature"}
-                or type(d["id"]) is not int or d["id"]!=j
+                or type(d["id"]) is not int or (is_root and j!=1 or not is_root and d["id"]!=ordinal)
                 or not _int_numeric(d["width_pt"],1,65535) or not _int_numeric(d["height_pt"],1,65535)
                 or type(d["scale"]) not in (int,float) or d["scale"]!=1
                 or type(d["origin"]) is not list or len(d["origin"])!=2
@@ -51,9 +55,20 @@ def parse_owner_displays(raw):
                 or type(d["target_signature"]) is not str or SIG.fullmatch(d["target_signature"]) is None
                 or d["target_signature"] in seen):
             raise ValueError("invalid or ambiguous actual display choice")
+        if is_root:
+            if (d["label"]!=WHOLE_DESKTOP_LABEL or d["origin"]!=[0,0]
+                    or d["width_pt"]>32768 or d["height_pt"]>32768):raise ValueError("invalid whole desktop geometry")
+            root=(d["width_pt"],d["height_pt"])
+        elif d["label"]==WHOLE_DESKTOP_LABEL:
+            raise ValueError("physical monitor cannot masquerade as desktop")
+        if root is not None and not is_root:
+            x,y=d["origin"]
+            if x<0 or y<0 or x+d["width_pt"]>root[0] or y+d["height_pt"]>root[1]:
+                raise ValueError("monitor outside actual root geometry")
         seen.add(d["target_signature"])
         out.append(X11DisplayChoice(d["id"],int(d["width_pt"]),int(d["height_pt"]),1.,
                    tuple(map(int,d["origin"])),d["label"],d["target_signature"]))
+    if root is not None and ordinal==0:raise ValueError("desktop lacks actual monitor topology")
     return tuple(out)
 
 async def preflight_x11_displays(*,executable,expected_sha256,desktop_env,timeout=5.0):
