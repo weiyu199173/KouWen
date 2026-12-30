@@ -184,7 +184,7 @@ class Contract(unittest.TestCase):
         for multi,response,chosen,expected in ((True,1,False,None),(True,0,True,None),
                                                (True,1,True,SYNTHETIC_KEY),(False,1,False,SYNTHETIC_KEY)):
             with self.subTest(multi=multi,response=response,chosen=chosen):
-                gtk=Mock();gtk.DialogFlags.MODAL=1;gtk.ResponseType=SimpleNamespace(OK=1,CANCEL=0)
+                gtk=Mock();gtk.STYLE_PROVIDER_PRIORITY_USER=800;gtk.DialogFlags.MODAL=1;gtk.ResponseType=SimpleNamespace(OK=1,CANCEL=0)
                 gtk.Dialog.return_value.run.return_value=response
                 gtk.CheckButton.return_value.get_active.return_value=chosen
                 gtk.Entry.return_value.get_text.return_value=SYNTHETIC_KEY

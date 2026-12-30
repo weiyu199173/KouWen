@@ -19,7 +19,7 @@ class SelectedTargetScope(TestCase):
         self.receipt={"source":"x11","target_signature":"a"*64,"review":{"target_signature":"a"*64}}
         self.app=object.__new__(NativeFirstApplication)
         self.app.generation=4;self.app._capability=lambda:self.cap;self.app._cap_current=lambda c:c is self.cap
-        self.app._closing=False;self.app.gateway=object();self.app.host=SimpleNamespace(_closing=False,dsh=self.app.gateway)
+        self.app._closing=False;self.app.gateway=object();self.app.host=SimpleNamespace(_closing=False,dsh=self.app.gateway,_visual_selection=None)
         self.app.pipe=SimpleNamespace(direct_evidence=self.receipt)
         self.enterContext(patch.object(OfficialListeningAsrAccess,"native_recipient",return_value=self.audio))
     def test_actual_scope_propagates_exact_selected_display_and_display_only_label(self):
