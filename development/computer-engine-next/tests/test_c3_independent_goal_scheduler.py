@@ -367,3 +367,36 @@ class IndependentGoal(SelectedGoal):
         self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
         self.assertEqual(seed._c3_goal.state,"paused")
         self.assertEqual(len(self.physical()),1)
+
+    async def test_already_explicitly_paused_can_park_for_temporary_result(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed
+        await self.send(dict(seed._kouwen_exact_cancel[0],op="pause"))
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08);await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        h=await self.retain(prior,"suspend")
+        await asyncio.sleep(.08);await self.frame("cyan",self.at+.15);await self.native_state()
+        ready=await self.event("reobserve")
+        self.release_continuation.set();self.desired=2
+        new=await self.fresh(prior,h,ready)
+        self.assertEqual(len(self.physical()),2)
+        rt=self.s._direct_owner_runtime;self.assertEqual(len(rt._c3_suspended),1)
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        # The latest physical goal's actual ledger must remain sound to
+        # restore older logical work, even if its display had said verified.
+        rt._c2_last_transfer[3].action_ledger.incomplete=True
+        await self.frame("red",self.at+.15);await self.native_state()
+        count=len(self.posts)
+        h,_=self.suspended_continue(prior,seed._c3_goal.goal_text,"a"*64,seq=4)
+        await self.send(h);await self.event("unavailable")
+        self.assertEqual(len(self.posts),count);self.assertEqual(len(self.physical()),2)
+        self.assertEqual(len(rt._c3_suspended),1)
+        # Actual owner teardown closes exact queued old identities only.
+        rt.stop()
+        self.assertFalse(rt._c3_suspended)
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"done")
+        self.assertEqual(rt._c2_last_transfer[1].task_id,new["native_ref"]["task_id"])

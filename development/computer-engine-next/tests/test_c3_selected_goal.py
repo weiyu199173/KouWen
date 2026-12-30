@@ -425,6 +425,18 @@ class MissingWireCapability(MissingPointerCapability):
         await self.send(h);await self.event("unavailable")
         self.assertFalse(self.physical());self.assertEqual(self.lanes,[])
 
+class MissingSuspendCapability(MissingPointerCapability):
+    fixture_pointer_capability=True
+    fixture_suspend_capability=False
+    test_c3_without_pointer_capability_never_enters_C_route=None
+
+    async def test_old_native_without_suspend_capability_fails_before_model_and_input(self):
+        h,_=self.transaction()
+        await self.send(h);await self.event("unavailable")
+        self.assertFalse(self.posts)
+        self.assertFalse(self.physical())
+        self.assertFalse(self.s.tasks.list())
+
 class PointerContract(unittest.TestCase):
     def test_parser_exact_bounds_and_receipt_not_old_profile(self):
         from freefall.types import Frame
