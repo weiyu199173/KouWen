@@ -78,6 +78,7 @@ C2_CONTINUE_PROMPT=(
 # Distinct actual native C3 reviewed action profile. Never infer support from
 # the parser, model, platform name, or the existence of C2 focus.
 C3_POINTER_CAPABILITY="kouwen.c3.pointer.v1"
+C3_WIRE_CAPABILITY="kouwen.c3.first-wire.v2"
 C3_POINTER_PROFILE="c3-goal-v1"
 C3_POINTER_VERBS=frozenset(("move","click","double","drag","scroll"))
 

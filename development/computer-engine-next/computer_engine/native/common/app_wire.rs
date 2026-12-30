@@ -128,3 +128,55 @@ pub fn spawn_reader<R:BufRead+Send+'static>(mut reader:R,stop:Arc<AtomicBool>)->
  #[test]fn real_event_shape_is_framed(){let mut b=Vec::new();write_event(&mut b,&UiEvent::Ready{session:"s1".into()}).unwrap();assert_eq!(b,b"{\"type\":\"ready\",\"session\":\"s1\"}\n");}
 }
 
+
+#[cfg(test)]
+mod c3_python_pipe_parity{
+    use super::*;
+    use std::io::Cursor;
+    use serde_json::{json,Value};
+    fn cases()->std::collections::BTreeMap<String,Value>{
+        serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_cases.json")).unwrap()
+    }
+    fn inputs()->Vec<Vec<u8>>{
+        cases().into_values().filter(|v|matches!(v["op"].as_str(),Some("reserve"|"accept"|"request"|"cancel"))).map(|v|{
+            let mut line=serde_json::to_vec(&json!({"kind":"input","event":{"type":"first_decision","request":v}})).unwrap();
+            line.push(b'\n');line
+        }).collect()
+    }
+    #[test]fn actual_read_control_and_brain_reply_projection_keep_exact_python_v2(){
+        for raw in inputs(){
+            let expected:Value=serde_json::from_slice(&raw).unwrap();
+            let got=read_control(&mut Cursor::new(raw)).unwrap().unwrap();
+            let Control::Input{event:UiInput::FirstDecision{request}}=got else{panic!("wrong native control")};
+            assert_eq!(serde_json::to_value(request).unwrap(),expected["event"]["request"]);
+        }
+        for (name,v) in cases(){
+            if matches!(v["op"].as_str(),Some("reserve"|"accept"|"request"|"cancel")){continue}
+            let raw=json!({"type":crate::protocol::first_wire::KIND,"id":"synthetic","session":"fixture","ts":1.0,"data":v}).to_string();
+            let event=crate::protocol::BrainEvent::parse(&raw).unwrap_or_else(|e|panic!("{name}: {e}"));
+            let crate::protocol::BrainEvent::FirstDecision(data)=event else{panic!("wrong Brain receipt")};
+            let mut out=vec![];write_event(&mut out,&UiEvent::FirstDecision{data}).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(),json!({"type":"first_decision","data":v}),"{name}");
+        }
+    }
+    #[cfg(unix)]
+    #[test]fn genuine_live_app_pipe_c3_active_reserves_never_signal_stop(){
+        use std::os::unix::net::UnixStream;
+        use std::io::{BufReader,Write};
+        use std::time::Duration;
+        let (rx_stream,mut tx_stream)=UnixStream::pair().unwrap();
+        let stop=Arc::new(AtomicBool::new(false));
+        let rx=spawn_reader(BufReader::new(rx_stream),stop.clone()).unwrap();
+        let lines=inputs();for line in &lines{tx_stream.write_all(line).unwrap()}
+        for line in &lines{
+            let expected:Value=serde_json::from_slice(line).unwrap();
+            let Control::Input{event:UiInput::FirstDecision{request}}=rx.recv_timeout(Duration::from_secs(2)).unwrap() else{panic!("wrong live control")};
+            assert_eq!(serde_json::to_value(request).unwrap(),expected["event"]["request"]);
+        }
+        // Writer stays open. If the real native reader rejected any C3
+        // message it would have retired/raised global Stop instead.
+        assert!(!stop.load(Ordering::Acquire));
+        tx_stream.write_all(b"{\"kind\":\"stop\"}\n").unwrap();
+        assert!(rx.recv_timeout(Duration::from_secs(2)).is_err());assert!(stop.load(Ordering::Acquire));
+    }
+}

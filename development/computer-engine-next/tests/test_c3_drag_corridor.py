@@ -9,7 +9,7 @@ from freefall.commands import LineParser
 from tests import test_native_frame_factory_regression as fixtures
 from computer_engine.runtime.native_frame_factory import DISPLAY_WITNESS_CAPABILITY
 from computer_engine.runtime.verified_readback import COMMAND_CLOCK_CAPABILITY
-from computer_engine.runtime.chained_trial import C3_TRIAL,C3_POINTER_CAPABILITY
+from computer_engine.runtime.chained_trial import C3_TRIAL,C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY
 from tests.test_native_scroll_target_witness import scene_jpeg
 
 def image(scene,w=960,h=540):
@@ -23,7 +23,7 @@ class DragCorridor(unittest.IsolatedAsyncioTestCase):
     bind=fixtures.NativeFrameTests.bind
     async def asyncSetUp(self):
         await fixtures.NativeFrameTests.asyncSetUp(self)
-        self.s.capabilities.update((DISPLAY_WITNESS_CAPABILITY,COMMAND_CLOCK_CAPABILITY,C3_POINTER_CAPABILITY))
+        self.s.capabilities.update((DISPLAY_WITNESS_CAPABILITY,COMMAND_CLOCK_CAPABILITY,C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY))
         self.s._direct_owner_runtime=SimpleNamespace(selection=SimpleNamespace(c_trial=C3_TRIAL),live=lambda:True,close=lambda:None)
         self.enterContext(patch.object(fixtures,"jpeg",side_effect=image))
     async def frame(self,seq,scene="origin"):

@@ -4,7 +4,7 @@ from dataclasses import replace
 from unittest.mock import patch
 from tests import test_direct_c_multiaction_c2_trial as fixture
 from computer_engine.runtime.session import ComputerSession
-from computer_engine.runtime.chained_trial import C3_TRIAL,C2_TRIAL,C3_POINTER_CAPABILITY,C3_POINTER_VERBS
+from computer_engine.runtime.chained_trial import C3_TRIAL,C2_TRIAL,C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY,C3_POINTER_VERBS
 from computer_engine.runtime.direct_owner_bootstrap import (DirectOwnerSelection,C3_ACTION_SLOT,C3_SECONDS_SLOT)
 
 class SelectedGoal(unittest.IsolatedAsyncioTestCase):
@@ -22,8 +22,10 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
         create=ComputerSession.create
         async def selected_create(owner,data):
             with patch.dict(os.environ,{C3_ACTION_SLOT:str(self.fixture_budget),C3_SECONDS_SLOT:"30"}):
-                return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),C3_POINTER_CAPABILITY]
-                    if getattr(self,"fixture_pointer_capability",True) else data.get("capabilities",[])))
+                caps=list(data.get("capabilities",[]))
+                if getattr(self,"fixture_pointer_capability",True):caps.append(C3_POINTER_CAPABILITY)
+                if getattr(self,"fixture_wire_capability",True):caps.append(C3_WIRE_CAPABILITY)
+                return await create(owner,dict(data,capabilities=caps))
         with patch.object(ComputerSession,"create",selected_create):
             await fixture.C2Trial.asyncSetUp(self)
         # Synthetic original native peer: explicitly attach checked pointer
@@ -319,6 +321,18 @@ class MissingPointerCapability(SelectedGoal):
     test_c3_observe_wait_real_fresh_frame_then_action_progress=None
     test_c3_observe_no_fresh_frame_pauses_not_success=None
     async def test_c3_without_pointer_capability_never_enters_C_route(self):
+        h,_=self.transaction()
+        await self.send(h);await self.event("unavailable")
+        self.assertFalse(self.physical());self.assertEqual(self.lanes,[])
+
+class MissingWireCapability(MissingPointerCapability):
+    fixture_pointer_capability=True
+    fixture_wire_capability=False
+    test_c3_without_pointer_capability_never_enters_C_route=None
+    async def test_old_native_wire_is_rejected_before_any_first_model_or_input(self):
+        self.assertIn(C3_POINTER_CAPABILITY,self.s.capabilities)
+        self.assertNotIn(C3_WIRE_CAPABILITY,self.s.capabilities)
+        self.assertTrue(self.s._direct_owner_runtime.live())
         h,_=self.transaction()
         await self.send(h);await self.event("unavailable")
         self.assertFalse(self.physical());self.assertEqual(self.lanes,[])

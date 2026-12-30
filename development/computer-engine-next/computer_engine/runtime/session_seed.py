@@ -369,9 +369,9 @@ class SessionSeed:
             self._c3_progress_memory.discard(turn)
 
     def c3_pointer_profile(self):
-        from .chained_trial import C3_POINTER_CAPABILITY
+        from .chained_trial import C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY
         return (self._c3_goal is not None and self._c3_goal.selection is not None
-                and self._owner is not None and C3_POINTER_CAPABILITY in self._owner.capabilities
+                and self._owner is not None and {C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY}<=self._owner.capabilities
                 and getattr(self.lease,"_c3_factory",None) is not None)
 
     def c3_mark_profile(self):

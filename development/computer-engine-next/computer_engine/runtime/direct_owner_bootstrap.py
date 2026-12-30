@@ -12,7 +12,7 @@ from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
     describe_direct_first,reserve_direct_first)
 from .first_decision import FIRST_VERBS,FirstDecisionAttempt
 from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,is_scroll_trial,scroll_trial_source_allowed)
-from .chained_trial import C2_FOCUS_CAPABILITY,C3_POINTER_CAPABILITY,is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,valid_c3_budget
+from .chained_trial import C2_FOCUS_CAPABILITY,C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY,is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,valid_c3_budget
 from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
@@ -278,6 +278,11 @@ class DirectOwnerBootstrap:
         else:validate=valid_header
         if (self.pending is not None or not self.live() or not validate(header)
                 or not valid_direct_grant(header.get("direct_grant"))):return None
+        # Keep the authenticated pipe alive so an older native artifact
+        # receives a proper local unavailable result, not a silent timeout.
+        # No C3 model reservation or new v2 control is possible without
+        # the actual native peer's exact protocol capability.
+        if is_c3_trial(self.selection.c_trial) and C3_WIRE_CAPABILITY not in self.owner.capabilities:return None
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]

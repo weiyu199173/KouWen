@@ -486,10 +486,10 @@ class NativeFrameFactory:
         return self._create_point_witness(binding,frame,point,c2=True,source_identity=identity,max_age_ns=max_age_ns)
 
     def _c3_source_allowed(self,binding):
-        from .chained_trial import C3_POINTER_CAPABILITY,is_c3_trial
+        from .chained_trial import C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY,is_c3_trial
         selection=getattr(getattr(self.owner,"_direct_owner_runtime",None),"selection",None)
         return (is_c3_trial(getattr(selection,"c_trial",None)) and self._c2_source_allowed(binding)
-                and C3_POINTER_CAPABILITY in self.owner.capabilities)
+                and {C3_POINTER_CAPABILITY,C3_WIRE_CAPABILITY}<=self.owner.capabilities)
 
     def _c3_display_observation_current(self,binding,identity,latest):
         """Dynamic C3 model observation, not an input or action witness.

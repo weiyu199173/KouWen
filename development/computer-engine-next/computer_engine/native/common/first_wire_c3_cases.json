@@ -1,0 +1,606 @@
+{
+  "queue_accept": {
+    "direct_accept": {
+      "authority_epoch": 2,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "frame_hash": "6917e8a216cdba409451a96d84bab84577abe65551cd6df9349b0115e19ecc61",
+      "relation": "new",
+      "retained_final": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "retained_goal_deadline_ns": 5000,
+      "revision": 1,
+      "route": "C",
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "transition": "queue"
+    },
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "accept",
+    "receipt_hash": "a4136f1da3b5b0d2e85fd68649f80daa75ac102b030d67be2c0b32a8267c6afb",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "v": 2
+  },
+  "queue_deferred": {
+    "execution_ref": {
+      "dsh_session_ref": null,
+      "native_task_id": null,
+      "owner_generation": 3,
+      "prior_revision": null,
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "local_only": true,
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "deferred",
+    "receipt_hash": "a4136f1da3b5b0d2e85fd68649f80daa75ac102b030d67be2c0b32a8267c6afb",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "retained_goal_deadline_ns": 5000,
+    "route": "C",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "transition": "queue",
+    "v": 2
+  },
+  "queue_receipt": {
+    "goal": "different complete goal",
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "model_terminal": true,
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "receipt",
+    "proposal_hash": "69288bad472fa9bdcd2e48fbf5b17e86989a89506432fcc63605b22eb6b96ac4",
+    "relation": "new",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "route": "C",
+    "status": "completed",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "transition": "queue",
+    "v": 2
+  },
+  "queue_reobserve": {
+    "execution_ref": {
+      "dsh_session_ref": null,
+      "native_task_id": null,
+      "owner_generation": 3,
+      "prior_revision": null,
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "frame_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "reobserve",
+    "receipt_hash": "a4136f1da3b5b0d2e85fd68649f80daa75ac102b030d67be2c0b32a8267c6afb",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "retained_final": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "retained_goal_deadline_ns": 5000,
+    "route": "C",
+    "status": "ready",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "transition": "queue",
+    "v": 2
+  },
+  "queue_reserve": {
+    "authority_epoch": 2,
+    "clock_ref": "local",
+    "context_allowed": true,
+    "context_hash": "aa45757e1b4883f041dc4e19bc8e3da52eef1c4028e91105bd530fe512fd81e8",
+    "deadline_ns": 1000,
+    "direct_grant": {
+      "allowed": [
+        [
+          "A",
+          null
+        ],
+        [
+          "C",
+          "continue"
+        ],
+        [
+          "C",
+          "new"
+        ],
+        [
+          "C",
+          "revise"
+        ]
+      ],
+      "c3_new_goal": true,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "input": "selected-display",
+      "prior_c": {
+        "native_task_id": 41,
+        "owner_generation": 3,
+        "phase": "scheduled",
+        "profile_ref": "profile",
+        "project_ref": "project",
+        "request_id": "ffffffffffffffffffffffffffffffff",
+        "revision": 8,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "screen": "selected-display",
+      "target_signature": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "dsh_session_ref": null,
+    "op": "reserve",
+    "owner_generation": 3,
+    "profile_ref": "profile",
+    "project_ref": "project",
+    "provider_name": "deepseek:deepseek-flash",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "request_seq": 1,
+    "revision": 1,
+    "source": "voice",
+    "source_epoch": 7,
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "targets": [
+      {
+        "alias": "new",
+        "allowed": [
+          [
+            "C",
+            "new"
+          ]
+        ],
+        "context_allowed": false,
+        "context_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "dsh_session_ref": null,
+        "native_task_id": null,
+        "prior_revision": null,
+        "revision": 1,
+        "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "alias": "t1",
+        "allowed": [
+          [
+            "C",
+            "continue"
+          ],
+          [
+            "C",
+            "revise"
+          ]
+        ],
+        "context_allowed": true,
+        "context_hash": "4925f3d2e71aad70e435c424c66a97925dfb31adc2f2dfea7d3ffc9d58d9c3b6",
+        "dsh_session_ref": null,
+        "native_task_id": 41,
+        "prior_revision": 8,
+        "revision": 9,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    ],
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text_hash": "0636bfe2c925ee179b6627e46516a5ff5127351c6d9a8820925469db946656c8",
+    "utterance_id": "utterance",
+    "utterance_revision": 1,
+    "v": 2,
+    "want_frame": true
+  },
+  "queue_reserved": {
+    "frame_hash": "6917e8a216cdba409451a96d84bab84577abe65551cd6df9349b0115e19ecc61",
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "max_tokens": 100,
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "reserved",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "v": 2
+  },
+  "replace_accept": {
+    "direct_accept": {
+      "authority_epoch": 2,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "frame_hash": "6917e8a216cdba409451a96d84bab84577abe65551cd6df9349b0115e19ecc61",
+      "relation": "new",
+      "retained_final": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "retained_goal_deadline_ns": 5000,
+      "revision": 1,
+      "route": "C",
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "transition": "replace"
+    },
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "accept",
+    "receipt_hash": "dd81763411ac17183bf79b5e02529c308cb41aea1e76c1db77bd1b910339a03a",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "v": 2
+  },
+  "replace_deferred": {
+    "execution_ref": {
+      "dsh_session_ref": null,
+      "native_task_id": null,
+      "owner_generation": 3,
+      "prior_revision": null,
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "local_only": true,
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "deferred",
+    "receipt_hash": "dd81763411ac17183bf79b5e02529c308cb41aea1e76c1db77bd1b910339a03a",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "retained_goal_deadline_ns": 5000,
+    "route": "C",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "transition": "replace",
+    "v": 2
+  },
+  "replace_receipt": {
+    "goal": "different complete goal",
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "model_terminal": true,
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "receipt",
+    "proposal_hash": "69288bad472fa9bdcd2e48fbf5b17e86989a89506432fcc63605b22eb6b96ac4",
+    "relation": "new",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "route": "C",
+    "status": "completed",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "transition": "replace",
+    "v": 2
+  },
+  "replace_reobserve": {
+    "execution_ref": {
+      "dsh_session_ref": null,
+      "native_task_id": null,
+      "owner_generation": 3,
+      "prior_revision": null,
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "frame_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "reobserve",
+    "receipt_hash": "dd81763411ac17183bf79b5e02529c308cb41aea1e76c1db77bd1b910339a03a",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "retained_final": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "retained_goal_deadline_ns": 5000,
+    "route": "C",
+    "status": "ready",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "transition": "replace",
+    "v": 2
+  },
+  "replace_reserve": {
+    "authority_epoch": 2,
+    "clock_ref": "local",
+    "context_allowed": true,
+    "context_hash": "aa45757e1b4883f041dc4e19bc8e3da52eef1c4028e91105bd530fe512fd81e8",
+    "deadline_ns": 1000,
+    "direct_grant": {
+      "allowed": [
+        [
+          "A",
+          null
+        ],
+        [
+          "C",
+          "continue"
+        ],
+        [
+          "C",
+          "new"
+        ],
+        [
+          "C",
+          "revise"
+        ]
+      ],
+      "c3_new_goal": true,
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "input": "selected-display",
+      "prior_c": {
+        "native_task_id": 41,
+        "owner_generation": 3,
+        "phase": "scheduled",
+        "profile_ref": "profile",
+        "project_ref": "project",
+        "request_id": "ffffffffffffffffffffffffffffffff",
+        "revision": 8,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "screen": "selected-display",
+      "target_signature": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "dsh_session_ref": null,
+    "op": "reserve",
+    "owner_generation": 3,
+    "profile_ref": "profile",
+    "project_ref": "project",
+    "provider_name": "deepseek:deepseek-flash",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "request_seq": 1,
+    "revision": 1,
+    "source": "voice",
+    "source_epoch": 7,
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "targets": [
+      {
+        "alias": "new",
+        "allowed": [
+          [
+            "C",
+            "new"
+          ]
+        ],
+        "context_allowed": false,
+        "context_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "dsh_session_ref": null,
+        "native_task_id": null,
+        "prior_revision": null,
+        "revision": 1,
+        "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "alias": "t1",
+        "allowed": [
+          [
+            "C",
+            "continue"
+          ],
+          [
+            "C",
+            "revise"
+          ]
+        ],
+        "context_allowed": true,
+        "context_hash": "4925f3d2e71aad70e435c424c66a97925dfb31adc2f2dfea7d3ffc9d58d9c3b6",
+        "dsh_session_ref": null,
+        "native_task_id": 41,
+        "prior_revision": 8,
+        "revision": 9,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    ],
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text_hash": "0636bfe2c925ee179b6627e46516a5ff5127351c6d9a8820925469db946656c8",
+    "utterance_id": "utterance",
+    "utterance_revision": 1,
+    "v": 2,
+    "want_frame": true
+  },
+  "replace_reserved": {
+    "frame_hash": "6917e8a216cdba409451a96d84bab84577abe65551cd6df9349b0115e19ecc61",
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "max_tokens": 100,
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "reserved",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "v": 2
+  },
+  "resume_new_reserve": {
+    "authority_epoch": 2,
+    "clock_ref": "local",
+    "context_allowed": true,
+    "context_hash": "4419a201815414f5b3e1df7dd1c4d66f9b1c22b76aadb8795467fc9df49690f3",
+    "deadline_ns": 10000,
+    "direct_grant": {
+      "allowed": [
+        [
+          "A",
+          null
+        ],
+        [
+          "C",
+          "new"
+        ]
+      ],
+      "c3_reobserve_new": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "configuration": "1111111111111111111111111111111111111111111111111111111111111111",
+      "dsh_configuration": null,
+      "input": "selected-display",
+      "prior_c": {
+        "native_task_id": 41,
+        "owner_generation": 3,
+        "phase": "scheduled",
+        "profile_ref": "profile",
+        "project_ref": "project",
+        "request_id": "ffffffffffffffffffffffffffffffff",
+        "revision": 8,
+        "task_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "screen": "selected-display",
+      "target_signature": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "dsh_session_ref": null,
+    "op": "reserve",
+    "owner_generation": 3,
+    "profile_ref": "profile",
+    "project_ref": "project",
+    "provider_name": "deepseek:deepseek-flash",
+    "request_id": "22222222222222222222222222222222",
+    "request_seq": 2,
+    "revision": 1,
+    "source": "voice",
+    "source_epoch": 7,
+    "target_set_hash": "3968c036728e5d9893e95fbf9acfa7daca945393c5cb4d3ebf95f569a021412a",
+    "targets": [
+      {
+        "alias": "new",
+        "allowed": [
+          [
+            "C",
+            "new"
+          ]
+        ],
+        "context_allowed": false,
+        "context_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "dsh_session_ref": null,
+        "native_task_id": null,
+        "prior_revision": null,
+        "revision": 1,
+        "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text_hash": "0636bfe2c925ee179b6627e46516a5ff5127351c6d9a8820925469db946656c8",
+    "utterance_id": "utterance",
+    "utterance_revision": 1,
+    "v": 2,
+    "want_frame": true
+  },
+  "state_goal_paused": {
+    "execution_ref": {
+      "dsh_session_ref": null,
+      "native_task_id": null,
+      "owner_generation": 3,
+      "prior_revision": null,
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "native_ref": {
+      "native_task_id": 42,
+      "owner_generation": 3,
+      "phase": "scheduled",
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "computer_state",
+    "receipt_hash": "a4136f1da3b5b0d2e85fd68649f80daa75ac102b030d67be2c0b32a8267c6afb",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "route": "C",
+    "status": "goal_paused",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "v": 2
+  },
+  "state_interrupted": {
+    "execution_ref": {
+      "dsh_session_ref": null,
+      "native_task_id": null,
+      "owner_generation": 3,
+      "prior_revision": null,
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "native_ref": {
+      "native_task_id": 42,
+      "owner_generation": 3,
+      "phase": "scheduled",
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "computer_state",
+    "receipt_hash": "a4136f1da3b5b0d2e85fd68649f80daa75ac102b030d67be2c0b32a8267c6afb",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "route": "C",
+    "status": "interrupted",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "v": 2
+  },
+  "state_retired_unknown": {
+    "execution_ref": {
+      "dsh_session_ref": null,
+      "native_task_id": null,
+      "owner_generation": 3,
+      "prior_revision": null,
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "native_ref": {
+      "native_task_id": 42,
+      "owner_generation": 3,
+      "phase": "scheduled",
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "computer_state",
+    "receipt_hash": "a4136f1da3b5b0d2e85fd68649f80daa75ac102b030d67be2c0b32a8267c6afb",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "route": "C",
+    "status": "retired_unknown",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "v": 2
+  },
+  "state_verified": {
+    "execution_ref": {
+      "dsh_session_ref": null,
+      "native_task_id": null,
+      "owner_generation": 3,
+      "prior_revision": null,
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "goal_feedback": "synthetic confirmed value",
+    "header_hash": "7015a68536d94ea8b16067704a2224824e8f64bf0aef9d3d13f6d185f5e4ec2e",
+    "native_ref": {
+      "native_task_id": 42,
+      "owner_generation": 3,
+      "phase": "scheduled",
+      "profile_ref": "profile",
+      "project_ref": "project",
+      "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "revision": 1,
+      "task_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "nonce": "9999999999999999999999999999999999999999999999999999999999999999",
+    "op": "computer_state",
+    "receipt_hash": "a4136f1da3b5b0d2e85fd68649f80daa75ac102b030d67be2c0b32a8267c6afb",
+    "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "route": "C",
+    "status": "verified",
+    "target_alias": "new",
+    "target_set_hash": "bd91a09838ca4014c5f6400450e095982c0127102d33967c3bbefbbc3d863286",
+    "v": 2
+  }
+}

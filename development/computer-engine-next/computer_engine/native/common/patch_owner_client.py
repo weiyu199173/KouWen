@@ -136,6 +136,7 @@ def patch_core(core):
     disclosure=core/'src'/'disclosure.rs'
     d=once(disclosure.read_text(),'            owner_proof: None,','            owner_proof: None,\n            kouwen_direct_receiver: None,\n            kouwen_direct_no_screen: None,')
     p.write_text(new);lib.write_text(plib);target.write_text(wire);test.write_text(TEST);disclosure.write_text(d)
+    target.with_name("first_wire_c3_cases.json").write_bytes(HERE.with_name("first_wire_c3_cases.json").read_bytes())
 TEST=r'''use std::{thread,time::Duration};
 use freefall_client_core::{Client,ClientConfig,fakes,owner::{self,Role},session::{SpeechEvent,SpeechScope},transport::{mem_pair,Incoming,Transport,MemTransport}};
 use freefall_client_core::protocol::Mode;

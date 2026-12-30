@@ -65,6 +65,7 @@ impl Fixture{
    let mut f=Self::unstarted(c3,support);let(_,placeholder)=mem_pair();let mut b=std::mem::replace(&mut f.b,placeholder);
    let t=thread::spawn(move||{let m=recv(&mut b);let caps=m["data"]["capabilities"].as_array().unwrap();
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.pointer.v1"),c3&&support);
+      assert_eq!(caps.iter().any(|v|v=="kouwen.c3.first-wire.v2"),c3&&support);
       let nonce=m["data"]["owner_nonce"].as_str().unwrap();
       send(&mut b,"session.created",json!({"session":"c3-fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce)}));b});
    f.c.start(T).unwrap();f.b=t.join().unwrap();
