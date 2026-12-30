@@ -165,6 +165,11 @@ class _IntentPlan:
     rejected_plans:int=0
     next_probe_ns:int=0
     reattached:bool=False
+
+    def defer_visual_retry(self,now):
+        self.rejected_plans+=1
+        self.next_probe_ns=now+(1<<min(3,self.rejected_plans-1))*1_000_000_000
+
     @property
     def physical_relation(self):return "new" if self.reattached else self.decision.relation
     @property
@@ -764,11 +769,7 @@ class HostFirstIngress:
             decision=IntentOnlyDecision(env,"C",alias=alias,relation=relation,goal=receipt["goal"])
             old=_IntentPlan(t.ticket,decision,self._now()+t.ticket.scope.c3_max_seconds*1_000_000_000,decision.goal,t.ticket.input.ordinal)
         if t.ticket.input.intent_plan is not None:
-            old.rejected_plans+=1
-            # Physical readiness is proved locally before every model POST;
-            # this additionally avoids a fast loop if a fresh visual proposal
-            # is repeatedly rejected for a different technical reason.
-            old.next_probe_ns=self._now()+int(min(8,2**min(3,old.rejected_plans-1))*1e9)
+            old.defer_visual_retry(self._now())
         self._intent_wait=old;t.intent_consumed=True
         self._intent_frame_cue=True  # only a LOCAL probe; cannot POST without native current proof
         return old.decision
@@ -1442,12 +1443,20 @@ class HostFirstIngress:
                             plan=t.ticket.input.intent_plan
                             if (plan is not None and self._intent_wait is plan and t.request_sent
                                     and not t.proven_unsent and not t.intent_consumed):
-                                # Only a lost owner before accept may leave the goal
-                                # for a positively released replacement. Never repeat
-                                # an ambiguous POST on the same owner or retry input.
+                                # A rejected planning result consumes no goal.
+                                # Keep it in place, never restore a removed plan.
+                                # A lost owner needs positive reattachment. With
+                                # no receipt on a live pipe, do not repeat a POST.
                                 lost=(self._physical_detached or self.generation!=t.ticket.binding.owner_generation
                                       or self.pipe.closed or self.pipe.stopping)
-                                if t.accepted or t.terminal_seen or not lost:self._intent_wait=None
+                                if t.accepted or (t.veto.is_set() and not lost):
+                                    self._intent_wait=None
+                                elif t.terminal_seen and not lost and self._intent_live(plan.original):
+                                    plan.defer_visual_retry(self._now())
+                                    t.intent_consumed=True
+                                    try:self._status(t,"computer_deferred")
+                                    except Exception:pass  # projection cannot block retirement
+                                elif not lost:self._intent_wait=None
                             self._turns.pop(t.ticket.binding.request_id,None)
                             self._finish(t.ticket.input,t.ticket.selection,
                                          "retired" if t.superseded else
