@@ -41,6 +41,7 @@ impl Input for KeyInput{
  }
  fn take_owner_c3_key_nav_receipt(&mut self)->Option<OwnerC3KeyNavReceipt>{self.receipt.take()}
  fn owner_c3_window_keyboard_supported(&self,b:[f64;4])->bool{self.window&&self.owner_c3_key_nav_supported(b)}
+ fn owner_c3_arm_scope_keyboard(&mut self,b:[f64;4])->bool{self.armed=self.owner_c3_window_keyboard_supported(b);self.armed}
  fn take_owner_c3_window_type_receipt(&mut self)->Option<OwnerC3WindowTypeReceipt>{self.type_receipt.take()}
  fn post(&mut self,e:&[PlannedEvent],m:Mode,t:Option<TargetBinding>)->Result<&'static str,String>{
     self.receipt=None;self.type_receipt=None;
@@ -74,7 +75,7 @@ impl F{
     let mut c=Client::new(cfg,a,backs);
     let t=thread::spawn(move||{let r=recv(&mut b);let caps=r["data"]["capabilities"].as_array().unwrap();
         assert_eq!(caps.iter().any(|x|x=="kouwen.c3.keyboard-nav.v1"),reviewed&&supported&&single_display);
-        assert_eq!(caps.iter().any(|x|x=="kouwen.c3.window-keyboard.v1"),reviewed&&supported&&single_display&&window);
+        assert_eq!(caps.iter().any(|x|x=="kouwen.c3.desktop-keyboard.v1"),reviewed&&supported&&single_display&&window);
         let nonce=r["data"]["owner_nonce"].as_str().unwrap();send(&mut b,"session.created",json!({"session":"key-nav-fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce)}));b});
     c.start(T).unwrap();let b=t.join().unwrap();
     let mut f=Self{c,b,h,single,focus,global,return_receipt:rr,clock,meta:Value::Null};
@@ -138,17 +139,16 @@ impl F{
  f.capture();let p=f.proof();f.c.stop_owner().unwrap();f.deny(f.item("press cmd",Some(p)));
 }
 
-#[test]fn actual_window_type_and_return_receipts_without_c2_focus(){
- let mut f=F::new_window(true,true,true,true);let p=f.proof();
- let r=f.run(f.item("type fixture",Some(p.clone())));assert_eq!(r["ok"],true,"{r:?}");
+#[test]fn actual_scope_type_and_return_receipts_without_any_focus_sample(){
+ let mut f=F::new_window(true,true,true,true);assert!(f.proof().is_null());
+ f.focus.set(false); // no app/OS focus proof needed, actual frame and scope only
+ let current=f.item("type fixture",None);let r=f.run(current.clone());assert_eq!(r["ok"],true,"{r:?}");
  assert_eq!(r["observed"]["kouwen_c3_window_type"],json!({"v":1,"char_count":7,"release_known":true}));
- f.deny(f.item("press return",Some(p))); // consumed source frame cannot replay
- f.capture();let p=f.proof();let r=f.run(f.item("press return",Some(p)));assert_eq!(r["ok"],true,"{r:?}");
+ f.deny(current); // consumed source frame cannot replay
+ f.capture();assert!(f.proof().is_null());let r=f.run(f.item("press return",None));assert_eq!(r["ok"],true,"{r:?}");
  assert_eq!(r["observed"]["kouwen_c3_key_nav"],json!({"v":1,"keys":["return"],"key_pairs":1,"release_known":true}));
- f.capture();let p=f.proof();f.focus.set(false);f.deny(f.item("type fixture",Some(p)));f.focus.set(true);
- f.global.set(true);f.capture();let p=f.proof();f.deny(f.item("type fixture",Some(p.clone())));f.deny(f.item("press return",Some(p)));
- f.global.set(false);f.capture();let p=f.proof();f.deny(f.item("press control+v",Some(p.clone())));f.deny(f.item("hold cmd",Some(p.clone())));
- f.deny(f.item(&format!("type {}","x".repeat(129)),Some(p.clone())));
- f.return_receipt.set(false);let r=f.run(f.item("type fixture",Some(p)));assert_eq!(r["ok"],false);
+ f.capture();f.deny(f.item("press control+v",None));f.deny(f.item("hold cmd",None));
+ f.deny(f.item(&format!("type {}","x".repeat(129)),None));
+ f.return_receipt.set(false);let r=f.run(f.item("type fixture",None));assert_eq!(r["ok"],false);
  assert!(f.h.held.borrow().is_empty());
 }

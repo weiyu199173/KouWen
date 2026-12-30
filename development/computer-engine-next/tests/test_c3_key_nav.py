@@ -79,6 +79,7 @@ class KeyNavFrame(unittest.IsolatedAsyncioTestCase):
 
 class KeyNavGoal(SelectedGoal):
     fixture_key_nav=True
+    fixture_scope_keyboard=False
     test_real_selected_c3_goal_exceeds_dormant_ceiling_without_extra_first_request=None
     test_c3_native_pointer_profile_multiple_primitives=None
     test_c3_missing_native_pointer_receipt_never_verifies=None
@@ -96,13 +97,13 @@ class KeyNavGoal(SelectedGoal):
         async def nav_native(msg):
             if not isinstance(msg,bytes):
                 m=json.loads(msg)
-                if m.get("type")=="media.frame.meta" and self.nav_live:
+                if m.get("type")=="media.frame.meta" and self.nav_live and not self.fixture_scope_keyboard:
                     p=nav(m["data"],token=self.nav_token,global_only=self.nav_global)
                     self.nav_rows.append(p);m["data"]["kouwen_key_nav"]=p;msg=json.dumps(m)
                 elif m.get("type")=="computer.command.results":
                     for row in m["data"]["results"]:
                         wire=next((c for c in self.commands if c["cmd_id"]==row["cmd_id"]),None)
-                        if wire and "kouwen_key_nav" in wire and not self.omit_nav_receipt:
+                        if wire and ("kouwen_key_nav" in wire or self.fixture_scope_keyboard and wire["line"].split()[0] in ("type","press")) and not self.omit_nav_receipt:
                             parsed=cmd(wire["line"])
                             if parsed.verb=="type":
                                 row["observed"]={"kouwen_c3_window_type":dict(v=1,char_count=len(parsed.args["text"]),release_known=True)}
@@ -135,6 +136,7 @@ class KeyNavGoal(SelectedGoal):
         self.assertIn("No positive native navigation focus",self.posts[-1]["messages"][0]["content"])
 
 class WindowKeyboardGoal(KeyNavGoal):
+    fixture_scope_keyboard=True
     test_actual_navigation_first_and_continuations_release_current_observation=None
     test_missing_actual_native_nav_receipt_never_goes_to_next_action=None
     test_no_positive_nav_proof_first_proposal_not_posted=None
@@ -149,8 +151,9 @@ class WindowKeyboardGoal(KeyNavGoal):
         await self.start_c();await self.finish()
         self.assertEqual([c["line"].split()[0] for c in self.physical()],["click","type","press"])
         self.assertEqual(self.states,["running","verified"])
+        self.assertFalse(self.nav_rows)
         for c in self.physical()[1:]:
-            self.assertIn(c["kouwen_key_nav"],self.nav_rows)
+            self.assertNotIn("kouwen_key_nav",c)
             self.assertNotIn("kouwen_focus",c);self.assertNotIn("kouwen_document_focus",c)
         self.assertTrue(self.seed().action_ledger.ready)
     async def test_first_type_can_use_existing_actual_window_focus_without_click(self):
@@ -158,7 +161,8 @@ class WindowKeyboardGoal(KeyNavGoal):
         await self.start_c();await self.finish()
         self.assertEqual([c["line"].split()[0] for c in self.physical()],["type","press"])
         self.assertEqual(self.states,["running","verified"])
-        self.assertTrue(all("kouwen_key_nav" in c and "kouwen_focus" not in c for c in self.physical()))
+        self.assertFalse(self.nav_rows)
+        self.assertTrue(all("kouwen_key_nav" not in c and "kouwen_focus" not in c for c in self.physical()))
     async def test_missing_actual_type_receipt_prevents_following_return(self):
         self.proposal="click 500 500 left";self.plans=['type "fixture"',"press return"];self.desired=3
         original=self.s.receive

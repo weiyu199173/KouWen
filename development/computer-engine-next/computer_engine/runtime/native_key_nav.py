@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 
 C3_KEY_NAV_CAPABILITY="kouwen.c3.keyboard-nav.v1"
-C3_WINDOW_KEYBOARD_CAPABILITY="kouwen.c3.window-keyboard.v1"
+C3_WINDOW_KEYBOARD_CAPABILITY="kouwen.c3.desktop-keyboard.v1"
 C3_KEY_NAV_PROFILE="c3-goal-v2-nav"
 KEY_NAV_KEYS=frozenset((("escape",),("tab",),("home",),("end",),("pageup",),("pagedown",),
     ("left",),("right",),("up",),("down",),("cmd",),("shift","tab"),("option","tab"),("control","l")))
@@ -43,6 +43,16 @@ def key_nav_command(cmd):
     keys=cmd.args["keys"]
     return (type(keys) in (list,tuple) and all(type(k) is str for k in keys)
             and tuple(keys) in KEY_NAV_KEYS and cmd.as_written==cmd.raw=="press "+"+".join(keys))
+
+def scope_keyboard_command(cmd):
+    return key_nav_command(cmd) or window_keyboard_command(cmd)
+
+def scope_keyboard_prompt():
+    return ("\nCurrent authorized selected desktop has checked native keyboard input. Use the actual current screen and user goal to choose one "
+            "ordinary keyboard action: short printable type, plain press return, or one listed reviewed navigation key/chord. "
+            "The operating system delivers keys normally; there is no local focus/interface confirmation. "
+            "Use the visual evidence to decide where input will go. Never enter secrets, credentials or shell commands, "
+            "or send, purchase, submit sensitive information, or perform another external consequential action without explicit user intent.")
 
 def window_keyboard_command(cmd):
     from .chained_trial import c2_command_allowed

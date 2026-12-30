@@ -552,7 +552,7 @@ class DirectCScheduler:
                         or seed._cancelled.is_set() or frame is not seed.frame
                         or seed.binding is not b or seed.lease is not result.lease
                         or not seed.action_ledger.ready or seed._effect_pin is not None
-                        or not c3_command_allowed(seed.command,first=True,window_keyboard="kouwen.c3.window-keyboard.v1" in o.capabilities)
+                        or not c3_command_allowed(seed.command,first=True,window_keyboard="kouwen.c3.desktop-keyboard.v1" in o.capabilities)
                         or C3_POINTER_CAPABILITY not in o.capabilities
                         or current_identity(b,frame,o,nid)!=i):return False
                 return (seed.lease.original_for_owner() is frame
@@ -603,7 +603,7 @@ class DirectCScheduler:
                     or not permit_current()):
                 return False
             if c2:
-                if (not (c3_command_allowed(seed.command,first=True,window_keyboard="kouwen.c3.window-keyboard.v1" in o.capabilities) if c3 else c2_command_allowed(seed.command,first=True))
+                if (not (c3_command_allowed(seed.command,first=True,window_keyboard="kouwen.c3.desktop-keyboard.v1" in o.capabilities) if c3 else c2_command_allowed(seed.command,first=True))
                         or not seed.lease.c2_target_bound
                         or c3 and C3_POINTER_CAPABILITY not in o.capabilities):return False
                 brain.cfg.max_turns=C2_MAX_ACTIONS

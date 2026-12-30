@@ -167,11 +167,13 @@ class SessionSeed:
         self._brain,self._owner,self._native_id=brain,owner,native_id
         brain._kouwen_session_seed=self
         brain.gate._kouwen_scope_admit=self.gate_scope
-        if self._c2:brain.gate._kouwen_c2_navigation_target=self.c2_navigation_target
-        if self._c3_goal is not None and self._c3_goal.selection is not None:
-            brain.gate._kouwen_c3_document_target=self.c3_document_target
-            brain.gate._kouwen_c3_editable_target=self.c3_editable_target
+        if self.c3_window_keyboard_profile():
             brain.gate._kouwen_c3_window_keyboard_target=self.c3_window_keyboard_target
+        else:
+            if self._c2:brain.gate._kouwen_c2_navigation_target=self.c2_navigation_target
+            if self._c3_goal is not None and self._c3_goal.selection is not None:
+                brain.gate._kouwen_c3_document_target=self.c3_document_target
+                brain.gate._kouwen_c3_editable_target=self.c3_editable_target
 
     def plan_request(self, owner, task):
         """Only the original Session.plan may use the verified Host final.
@@ -353,7 +355,7 @@ class SessionSeed:
     def c3_window_keyboard_target(self,cmd,frame):
         from .native_key_nav import window_keyboard_command
         return (self.c3_window_keyboard_profile() and window_keyboard_command(cmd)
-                and self.c2_target_current(frame,cmd) and self._c3_key_nav_for(frame,cmd) is not None)
+                and self.c2_target_current(frame,cmd))
 
     def _c3_key_nav_for(self,frame,cmd=None):
         from .native_key_nav import NativeKeyNav
@@ -373,8 +375,8 @@ class SessionSeed:
         from .native_document_focus import NativeDocumentFocus
         goal=self._c3_goal.prompt_context() if self._c3_goal is not None else ""
         if self.c3_window_keyboard_profile():
-            from .native_key_nav import focus_prompt
-            return goal+focus_prompt(self._c3_key_nav_for(frame),window_keyboard=True)
+            from .native_key_nav import scope_keyboard_prompt
+            return goal+scope_keyboard_prompt()
         focus=self.scoped_focus_for(frame)
         if self.c3_pointer_profile():
             from .native_key_nav import C3_KEY_NAV_CAPABILITY,focus_prompt
@@ -581,8 +583,12 @@ class SessionSeed:
         if not self._c2:return True
         if not self.c2_target_current(frame,cmd):return False
         from .chained_trial import C3_POINTER_VERBS
-        from .native_key_nav import key_nav_command,window_keyboard_command
-        if self.c3_pointer_profile() and (key_nav_command(cmd) or self.c3_window_keyboard_profile() and window_keyboard_command(cmd)):
+        from .native_key_nav import key_nav_command,scope_keyboard_command
+        if self.c3_window_keyboard_profile() and scope_keyboard_command(cmd):
+            # Native core validates this exact signed source frame and current
+            # task/scope independently; no focus token to manufacture/send.
+            return not any(k in item for k in ("kouwen_focus","kouwen_document_focus","kouwen_key_nav","element")) and item.get("target") is None
+        if self.c3_pointer_profile() and key_nav_command(cmd):
             p=self._c3_key_nav_for(frame,cmd)
             if (p is None or any(k in item for k in ("kouwen_focus","kouwen_document_focus","kouwen_key_nav"))
                     or item.get("target") is not None):return False
@@ -896,7 +902,7 @@ class SessionSeed:
             if self._c2:
                 from .native_frame_factory import native_factory
                 factory=native_factory(self._owner)
-                self._c2_candidate_focus=factory.focus_for(f) if factory is not None else None
+                self._c2_candidate_focus=factory.focus_for(f) if factory is not None and not self.c3_window_keyboard_profile() else None
         elif self._c2:
             self._verify_frame=None;return None
         return f
@@ -1015,7 +1021,7 @@ class SessionSeed:
         self._proof=proof;self._verify_frame=frame
         from .native_frame_factory import native_factory
         factory=native_factory(self._owner)
-        self._c2_candidate_focus=factory.focus_for(frame) if factory is not None else None
+        self._c2_candidate_focus=factory.focus_for(frame) if factory is not None and not self.c3_window_keyboard_profile() else None
         if ack.get("ok") is True:self._c3_finish_focus(frame)
         else:
             # A failed click may have moved the pointer or pressed partway;
@@ -1029,6 +1035,9 @@ class SessionSeed:
         # Native actual field latch, independent of semantic model judgment.
         from .native_frame_factory import native_factory
         f=native_factory(self._owner);after=self._c2_candidate_focus
+        if self.c3_window_keyboard_profile():
+            self._c2_focus=self._c3_document_focus=self._c2_candidate_focus=None
+            return
         actual=f.focus_for(f.latest_frame) if f is not None else None
         valid=after is not None and after.same_field(actual);cmd=self._c2_action_cmd
         # Actual document latch after the settled ACK/current frame, not a

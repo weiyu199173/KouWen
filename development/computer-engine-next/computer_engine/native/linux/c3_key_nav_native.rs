@@ -17,8 +17,14 @@ fn classify(events:&[Event])->Option<Vec<String>>{
     Some(keys)
 }
 pub(crate) fn execute(p:&mut impl Probe,events:&[Event],h:&mut Held,unknown:&mut bool)->Result<Receipt,String>{
+    execute_inner(p,events,h,unknown,true)
+}
+pub(crate) fn execute_scoped(p:&mut impl Probe,events:&[Event],h:&mut Held,unknown:&mut bool)->Result<Receipt,String>{
+    execute_inner(p,events,h,unknown,false)
+}
+fn execute_inner(p:&mut impl Probe,events:&[Event],h:&mut Held,unknown:&mut bool,check_focus:bool)->Result<Receipt,String>{
     let keys=classify(events).ok_or("C3 navigation command outside reviewed profile")?;
-    if *unknown||!h.is_empty()||!p.focus_current()||!p.held_exact(&[]){return Err("C3 navigation focus or input unavailable".into())}
+    if *unknown||!h.is_empty()||check_focus&&!p.focus_current()||!p.held_exact(&[]){return Err("C3 navigation focus or input unavailable".into())}
     let mut codes=vec![];
     for key in &keys{
         let c=p.code(key).ok_or("C3 reviewed navigation keycode unavailable")?;
@@ -28,7 +34,7 @@ pub(crate) fn execute(p:&mut impl Probe,events:&[Event],h:&mut Held,unknown:&mut
     let mut failed=None;
     for (k,c) in codes.iter().enumerate(){
         let expected:Vec<u8>=down.iter().map(|i|codes[*i]).collect();
-        if !p.focus_current()||!p.held_exact(&expected){
+        if check_focus&&!p.focus_current()||!p.held_exact(&expected){
             failed=Some("C3 navigation focus or held input changed".into());break
         }
         match p.send_checked(*c,true){
@@ -90,6 +96,11 @@ mod tests {
     #[test]fn only_exact_bounded_navigation_no_submit_or_text(){
         for s in ["press option+tab","press control+l","press cmd","press tab","press escape","press home","press shift+tab","press return"]{assert!(classify(&events(s)).is_some(),"{s}")}
         for s in ["press control+a","press cmd+r","press option+f4","press control+v","press delete","press space","hold cmd","type hello","press tab+tab","press tab+option"]{assert!(classify(&events(s)).is_none(),"{s}")}
+    }
+    #[test]fn scoped_keyboard_never_queries_focus(){
+        let mut p=Fake{changed_after:Some(0),..Default::default()};let mut h=Held::default();let mut u=false;
+        let r=execute_scoped(&mut p,&events("press return"),&mut h,&mut u).unwrap();assert_eq!(r.keys,vec!["return"]);
+        assert_eq!(p.posted.len(),2);assert!(h.is_empty()&&!u);
     }
     #[test]fn own_modifier_not_user_held_and_released_even_after_focus_switch(){
         let mut p=Fake{changed_after:Some(2),..Default::default()};let mut h=Held::default();let mut u=false;

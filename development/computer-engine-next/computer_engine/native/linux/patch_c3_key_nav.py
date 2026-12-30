@@ -77,6 +77,7 @@ pub trait Input {
     fn owner_c3_arm_key_nav(&mut self,_bounds:[f64;4],_e:&crate::protocol::NativeC3KeyNav)->bool{false}
     fn take_owner_c3_key_nav_receipt(&mut self)->Option<OwnerC3KeyNavReceipt>{None}
     fn owner_c3_window_keyboard_supported(&self,_bounds:[f64;4])->bool{false}
+    fn owner_c3_arm_scope_keyboard(&mut self,_bounds:[f64;4])->bool{false}
     fn take_owner_c3_window_type_receipt(&mut self)->Option<OwnerC3WindowTypeReceipt>{None}
     fn enable_owner_c3_pointer''')
 def owner(s):
@@ -99,18 +100,46 @@ def core(s):
     pub c3_key_nav:bool,''')
     s=once(s,'''            c2_focus:false,c3_goal:false,''','''            c2_focus:false,c3_goal:false,c3_key_nav:false,''')
     s=once(s,'''    c3_document_receipts:VecDeque<crate::protocol::NativeC3DocumentFocus>,''','''    c3_document_receipts:VecDeque<crate::protocol::NativeC3DocumentFocus>,
-    c3_key_nav_receipts:VecDeque<crate::protocol::NativeC3KeyNav>,''')
-    s=once(s,'''c3_document_receipts:VecDeque::new(),''','''c3_document_receipts:VecDeque::new(),c3_key_nav_receipts:VecDeque::new(),''')
+    c3_key_nav_receipts:VecDeque<crate::protocol::NativeC3KeyNav>,
+    c3_scope_keyboard_frames:VecDeque<(u32,u64,u64,String,String,u64)>,''')
+    s=once(s,'''c3_document_receipts:VecDeque::new(),''','''c3_document_receipts:VecDeque::new(),c3_key_nav_receipts:VecDeque::new(),c3_scope_keyboard_frames:VecDeque::new(),''')
     s=once(s,'''            capabilities.push("kouwen.c3.pointer.v1".into());''','''            capabilities.push("kouwen.c3.pointer.v1".into());
             if self.c3_key_nav_capable(){capabilities.push("kouwen.c3.keyboard-nav.v1".into());}
-            if self.c3_window_keyboard_capable(){capabilities.push("kouwen.c3.window-keyboard.v1".into());}''')
+            if self.c3_window_keyboard_capable(){capabilities.push("kouwen.c3.desktop-keyboard.v1".into());}''')
     s=once(s,'''        self.cfg.c3_goal&&self.cfg.c2_focus&&self.cfg.mode==Mode::Drive&&self.cfg.drive_consent''','''        self.cfg.c3_goal&&(self.cfg.c2_focus||self.cfg.c3_key_nav)&&self.cfg.mode==Mode::Drive&&self.cfg.drive_consent''')
     s=once(s,'''    fn c3_document_capable(&self)->bool{''','''    fn c3_key_nav_capable(&self)->bool{
-        self.cfg.c3_key_nav&&self.c3_pointer_capable()&&self.b.capture.displays().len()==1
-            &&self.b.capture.display_bounds(self.cfg.scope.display()).is_some_and(|b|self.b.input.owner_c3_key_nav_supported(b))
+        self.c3_window_keyboard_capable()||(self.cfg.c3_key_nav&&self.c3_pointer_capable()&&self.b.capture.displays().len()==1
+            &&self.b.capture.display_bounds(self.cfg.scope.display()).is_some_and(|b|self.b.input.owner_c3_key_nav_supported(b)))
     }
     fn c3_window_keyboard_capable(&self)->bool{
-        self.c3_key_nav_capable()&&self.b.capture.display_bounds(self.cfg.scope.display()).is_some_and(|b|self.b.input.owner_c3_window_keyboard_supported(b))
+        self.cfg.c3_key_nav&&self.c3_pointer_capable()
+            &&self.b.capture.display_bounds(self.cfg.scope.display()).is_some_and(|b|self.b.input.owner_c3_window_keyboard_supported(b))
+    }
+    fn c3_arm_scope_keyboard(&mut self,c:&WireCommand,line:&Line)->Result<(),String>{
+        let err=||"C3 actual reviewed desktop keyboard scope unavailable; no key input posted".to_string();
+        if !self.owner_verified||!self.c3_window_keyboard_capable()||self.stopped||self.input_blocked()
+            ||self.guard.tripped().is_some()||self.frames_held.is_some()||c.confirmed.is_some()
+            ||c.target.is_some()||c.element.is_some()||c.kouwen_focus.is_some()||c.kouwen_document_focus.is_some()||c.kouwen_key_nav.is_some()
+            ||self.handoff_active_tasks.len()!=1{return Err(err())}
+        let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
+        let r=self.c3_scope_keyboard_frames.iter().find(|r|r.0==seq).cloned().ok_or_else(err)?;
+        if r.1!=self.capture_epoch||r.2!=self.geometry_revision
+            ||self.native_display_signature.as_ref()!=Some(&r.3)||self.native_command_clock_ref.as_ref()!=Some(&r.4)
+            ||self.selected_display_witness_current().as_ref()!=Some(&r.3){return Err(err())}
+        let bounds=self.b.capture.display_bounds(self.cfg.scope.display()).ok_or_else(err)?;
+        let mapping=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m).ok_or_else(err)?;
+        if mapping.region!=bounds||self.frames.back().is_none_or(|(_,m)|*m!=mapping){return Err(err())}
+        let now=self.b.capture.owner_command_clock().filter(|n|n.valid()&&n.clock_ref==r.4).ok_or_else(err)?.mono_ns;
+        if now.checked_sub(r.5).is_none_or(|age|age>3_000_000_000){return Err(err())}
+        match line{
+            Line::Press{keys} if (crate::backend::c3_nav_keys_allowed(keys)||keys.as_slice()==["return"])&&c.line==format!("press {}",keys.join("+"))=>(),
+            Line::Type{text} if crate::backend::c3_window_text_allowed(text)=>(),
+            _=>return Err(err()),
+        }
+        if self.poll_user()?!=Decision::Ignore||!self.b.input.owner_c3_arm_scope_keyboard(bounds)
+            ||self.poll_user()?!=Decision::Ignore||self.stopped||self.input_blocked()||self.guard.tripped().is_some(){return Err(err())}
+        self.c3_scope_keyboard_frames.clear(); // one physical command per actual signed observation
+        Ok(())
     }
     fn c3_arm_key_nav(&mut self,c:&WireCommand,line:&Line)->Result<(),String>{
         let err=||"C3 actual reviewed navigation focus unavailable; no key input posted".to_string();
@@ -143,11 +172,17 @@ def core(s):
         Ok(())
     }
     fn c3_document_capable(&self)->bool{''')
-    s=once(s,'''        let c2_before=if (self.c2_focus_capable()||self.c3_document_capable())&&self.owner_verified{''','''        let nav_before=if self.c3_key_nav_capable()&&self.owner_verified&&plan.hide.is_empty(){
+    s=once(s,'''        let c2_before=if (self.c2_focus_capable()||self.c3_document_capable())&&self.owner_verified{''','''        let nav_before=if self.c3_key_nav_capable()&&!self.c3_window_keyboard_capable()&&self.owner_verified&&plan.hide.is_empty(){
             self.b.input.owner_c3_key_nav_sample(bounds)
         }else{None};
         let c2_before=if (self.c2_focus_capable()||self.c3_document_capable())&&self.owner_verified{''')
     s=once(s,'''                data["kouwen_geometry"]=side;''','''                data["kouwen_geometry"]=side;
+                if self.c3_window_keyboard_capable()&&self.owner_verified&&plan.hide.is_empty()&&g.source_kind=="x11_sync"{
+                    if let (Some(sig),Some(clock),Some(captured))=(signature,g.clock_ref.as_ref(),g.captured_mono_ns){
+                        self.c3_scope_keyboard_frames.push_back((seq,self.capture_epoch,self.geometry_revision,sig.clone(),clock.clone(),captured));
+                        while self.c3_scope_keyboard_frames.len()>KEEP_FRAMES{self.c3_scope_keyboard_frames.pop_front();}
+                    }
+                }
                 if let (Some(before),Some(sig),Some(clock),Some(sampled))=(nav_before.as_ref(),signature,g.clock_ref.as_ref(),g.captured_mono_ns){
                     if g.source_kind=="x11_sync"&&self.c3_key_nav_capable(){
                         if let Some(after)=self.b.input.owner_c3_key_nav_sample(bounds).filter(|a|a.token==before.token
@@ -173,7 +208,7 @@ def core(s):
             if self.cfg.hide_password_managers&&!self.b.capture.password_manager_windows_for(None).is_empty(){
                 return Err("C3 navigation unavailable with protected surfaces".into())
             }
-            self.c3_arm_key_nav(c,&line)?;
+            if self.c3_window_keyboard_capable(){self.c3_arm_scope_keyboard(c,&line)?;}else{self.c3_arm_key_nav(c,&line)?;}
         }
         if c2_key{
             if c.kouwen_document_focus.is_some()''')
@@ -196,14 +231,15 @@ def core(s):
             return self.run_c3_circle(c);''')
     # On actual task/freeze changes, discard old source receipts rather than
     # extending lifetime; new actual captured frames can reestablish proof.
-    s=once(s,'''                        self.c2_retire_focus();''','''                        self.c2_retire_focus();self.c3_key_nav_receipts.clear();''')
+    s=once(s,'''                        self.c2_retire_focus();''','''                        self.c2_retire_focus();self.c3_key_nav_receipts.clear();self.c3_scope_keyboard_frames.clear();''')
     s=once(s,'''        self.c2_retire_focus();
-''','''        self.c2_retire_focus();self.c3_key_nav_receipts.clear();
+''','''        self.c2_retire_focus();self.c3_key_nav_receipts.clear();self.c3_scope_keyboard_frames.clear();
 ''')
     return s
 def lib(s):
     return once(s,"mod c3_pointer_native;","mod c3_pointer_native;\n#[cfg(target_os=\"linux\")]\nmod c3_key_nav_native;")
 def x11(s):
+    s=once(s,'''        if !self.c2_reviewed||self.c3_reviewed||self.release_unknown{return false}''','''        if self.c3_reviewed||self.release_unknown{return false}''')
     s=once(s,'''    armed_document:Option<(String,[i32;4])>,''','''    armed_document:Option<(String,[i32;4])>,
     armed_ordinary:Option<(String,[i32;4],bool)>,''')
     s=once(s,'armed:None,armed_document:None','armed:None,armed_document:None,armed_ordinary:None')
@@ -226,7 +262,7 @@ def x11(s):
     s=once(s,'''        let via=input::drive_post_tracked(&mut self.held, events, &mut self.release_unknown, |event| send_event_checked_focus(x,event,false,focus))?;''','''        let checked=self.c3_nav_secret.is_some()&&keys&&focus.is_some();
         let via=input::drive_post_tracked(&mut self.held, events, &mut self.release_unknown, |event| {
             if let (true,Some(focus),PlannedEvent::Unicode{text})=(checked,focus,event){
-                return checked_unicode_text(x,text,focus)
+                return checked_unicode_text(x,text,Some(focus))
             }
             send_event_checked_focus(x,event,checked,focus)
         })?;''')
@@ -234,9 +270,9 @@ def x11(s):
 // positive editable text. No clipboard, input script, or global held
 // modifier. Borrow at most one unused keycode per character, restore it
 // before the next character even after failure.
-fn checked_unicode_text(x:&X11,text:&str,focus:u32)->Result<(),String>{
+fn checked_unicode_text(x:&X11,text:&str,focus:Option<u32>)->Result<(),String>{
     for ch in text.chars(){
-        if x.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).map(|r|r.focus)!=Some(focus)||!c2_input_idle(x){
+        if focus.is_some_and(|f|x.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).map(|r|r.focus)!=Some(f))||!c2_input_idle(x){
             return Err("C3 actual editable focus or physical input changed".into())
         }
         let sym=keysyms::char_keysym(ch).ok_or("C3 Unicode key unavailable")?;
@@ -254,7 +290,7 @@ fn checked_unicode_text(x:&X11,text:&str,focus:u32)->Result<(),String>{
                 x.conn.sync().map_err(e)
             };
             crate::c3_key_nav_native::with_temporary_keycode(set,||{
-                if x.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).map(|r|r.focus)!=Some(focus)||!c2_input_idle(x){
+                if focus.is_some_and(|f|x.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).map(|r|r.focus)!=Some(f))||!c2_input_idle(x){
                     return Err("C3 actual editable focus or physical input changed".into())
                 }
                 crate::c3_key_nav_native::checked_character_pair(spare,None,send)
@@ -275,13 +311,14 @@ fn send_event_checked_focus(x:&X11,event:&PlannedEvent,checked:bool,focus:Option
     s=once(s,'''    c3_reviewed:bool,''','''    c3_reviewed:bool,
     c3_nav_secret:Option<String>,
     c3_nav_armed:Option<([f64;4],freefall_client_core::protocol::NativeC3KeyNav)>,
+    c3_scope_armed:bool,
     c3_nav_receipt:Option<freefall_client_core::backend::OwnerC3KeyNavReceipt>,
     c3_window_type_receipt:Option<freefall_client_core::backend::OwnerC3WindowTypeReceipt>,''')
     s=once(s,'''            c3_reviewed:false,c3_pointer_receipt:None,c3_pointer_failure:None,''','''            c3_reviewed:false,c3_pointer_receipt:None,c3_pointer_failure:None,
-            c3_nav_secret:None,c3_nav_armed:None,c3_nav_receipt:None,c3_window_type_receipt:None,''')
+            c3_nav_secret:None,c3_nav_armed:None,c3_scope_armed:false,c3_nav_receipt:None,c3_window_type_receipt:None,''')
     s=once(s,'''        if let Some(c)=self.c2.as_mut(){c.armed=None;c.armed_document=None;c.armed_ordinary=None;}
         let x = &self.x;''','''        if let Some(c)=self.c2.as_mut(){c.armed=None;c.armed_document=None;c.armed_ordinary=None;}
-        self.c3_nav_armed=None;
+        self.c3_nav_armed=None;self.c3_scope_armed=false;
         let x = &self.x;''')
     s=once(s,'''impl Input for XTestInput {''','''// The selected one actual monitor must fill the same X root. Global
 // navigation never targets another unapproved display or guesses a window.
@@ -327,14 +364,14 @@ fn nav_sample(x:&X11,secret:&str,bounds:[f64;4])->Option<freefall_client_core::b
     Some(OwnerC3KeyNavSample{token:freefall_client_core::owner::sha256_hex(&data),global_only,
         observed_mono_ns:crate::owner_clock::monotonic_ns()?})
 }
-struct KeyNavProbe<'a>{x:&'a X11,secret:&'a str,bounds:[f64;4],expected:&'a freefall_client_core::protocol::NativeC3KeyNav}
+struct KeyNavProbe<'a>{x:&'a X11,secret:&'a str,bounds:[f64;4],expected:Option<&'a freefall_client_core::protocol::NativeC3KeyNav>}
 impl crate::c3_key_nav_native::Probe for KeyNavProbe<'_>{
     fn code(&mut self,key:&str)->Option<u8>{
         self.x.keycodes_for(keysyms::keysym(key).ok()?).ok()?.into_iter().find_map(|(c,shift)|(!shift).then_some(c))
     }
     fn focus_current(&mut self)->bool{
-        nav_sample(self.x,self.secret,self.bounds).is_some_and(|f|f.token==self.expected.token
-            &&f.global_only==self.expected.global_only&&f.observed_mono_ns>=self.expected.observed_mono_ns)
+        self.expected.is_some_and(|expected|nav_sample(self.x,self.secret,self.bounds).is_some_and(|f|f.token==expected.token
+            &&f.global_only==expected.global_only&&f.observed_mono_ns>=expected.observed_mono_ns))
     }
     fn held_exact(&mut self,codes:&[u8])->bool{
         self.x.conn.query_keymap().ok().and_then(|r|r.reply().ok()).is_some_and(|q|
@@ -363,35 +400,36 @@ impl Input for XTestInput {
         self.c3_nav_armed=Some((bounds,expected.clone()));true
     }
     fn take_owner_c3_key_nav_receipt(&mut self)->Option<freefall_client_core::backend::OwnerC3KeyNavReceipt>{self.c3_nav_receipt.take()}
-    fn owner_c3_window_keyboard_supported(&self,bounds:[f64;4])->bool{self.owner_c3_key_nav_supported(bounds)}
+    fn owner_c3_window_keyboard_supported(&self,bounds:[f64;4])->bool{self.c3_reviewed&&self.c3_nav_secret.is_some()&&nav_single_root(&self.x,bounds)}
+    fn owner_c3_arm_scope_keyboard(&mut self,bounds:[f64;4])->bool{
+        self.c3_nav_armed=None;self.c3_scope_armed=false;
+        if !self.owner_c3_window_keyboard_supported(bounds)||self.release_unknown||!self.held.is_empty()||!c2_input_idle(&self.x){return false}
+        self.c3_scope_armed=true;true
+    }
     fn take_owner_c3_window_type_receipt(&mut self)->Option<freefall_client_core::backend::OwnerC3WindowTypeReceipt>{self.c3_window_type_receipt.take()}
 ''')
     s=once(s,'''        self.c2_scroll_checked=false;self.c3_pointer_receipt=None;self.c3_pointer_failure=None;''','''        self.c2_scroll_checked=false;self.c3_pointer_receipt=None;self.c3_pointer_failure=None;
-        self.c3_nav_receipt=None;self.c3_window_type_receipt=None;let nav=self.c3_nav_armed.take();''')
-    s=once(s,'''        let keys=events.iter().any(|e|matches!(e,PlannedEvent::KeyDown{..}|PlannedEvent::Unicode{..}));''','''        if let Some((bounds,expected))=nav{
+        self.c3_nav_receipt=None;self.c3_window_type_receipt=None;let nav=self.c3_nav_armed.take();let scope_keyboard=std::mem::take(&mut self.c3_scope_armed);''')
+    s=once(s,'''        let keys=events.iter().any(|e|matches!(e,PlannedEvent::KeyDown{..}|PlannedEvent::Unicode{..}));''','''        if scope_keyboard{
+            if self.release_unknown||!self.held.is_empty()||!c2_input_idle(&self.x){return Err("C3 physical keyboard unavailable".into())}
+            if let [PlannedEvent::Unicode{text}]=events{
+                if !freefall_client_core::backend::c3_window_text_allowed(text){return Err("C3 actual keyboard input outside reviewed profile".into())}
+                // OS delivers ordinary key events; never query application
+                // or X11 focus. Checked native pairs and actual held-empty
+                // state are the only mechanical evidence for typing.
+                if let Err(err)=checked_unicode_text(&self.x,text,None){self.release_unknown=true;return Err(err)}
+                self.c3_window_type_receipt=Some(freefall_client_core::backend::OwnerC3WindowTypeReceipt{v:1,char_count:text.chars().count() as u16,release_known:true});
+                return Ok("hid-events")
+            }
+            let mut p=KeyNavProbe{x:&self.x,secret:"",bounds:[0.;4],expected:None};
+            let receipt=crate::c3_key_nav_native::execute_scoped(&mut p,events,&mut self.held,&mut self.release_unknown)?;
+            self.c3_nav_receipt=Some(receipt);return Ok("hid-events")
+        }
+        if let Some((bounds,expected))=nav{
             let secret=self.c3_nav_secret.as_deref().ok_or("C3 navigation backend unavailable")?;
             // Owner core already checked the exact retained frame and command,
             // and this backend positively rechecks focus + each own key pair.
-            let mut p=KeyNavProbe{x:&self.x,secret,bounds,expected:&expected};
-            if let [PlannedEvent::Unicode{text}]=events{
-                use crate::c3_key_nav_native::Probe;
-                if expected.global_only||!freefall_client_core::backend::c3_window_text_allowed(text)
-                    ||self.release_unknown||!self.held.is_empty()||!p.focus_current()||!p.held_exact(&[]){return Err("C3 actual window typing unavailable".into())}
-                let focus=self.x.conn.get_input_focus().map_err(e)?.reply().map_err(e)?.focus;
-                // Each real character uses the existing checked Unicode pair
-                // and exact original focus. Recheck the full window witness
-                // between characters, no application API or AX field needed.
-                let mut count=0u16;
-                for ch in text.chars(){
-                    if !p.focus_current()||!p.held_exact(&[]){return Err("C3 actual window focus changed while typing".into())}
-                    let mut buf=[0u8;4];
-                    if let Err(err)=checked_unicode_text(&self.x,ch.encode_utf8(&mut buf),focus){self.release_unknown=true;return Err(err)}
-                    count+=1;
-                }
-                if !p.focus_current()||!p.held_exact(&[]){return Err("C3 window typing release/focus unavailable".into())}
-                self.c3_window_type_receipt=Some(freefall_client_core::backend::OwnerC3WindowTypeReceipt{v:1,char_count:count,release_known:true});
-                return Ok("hid-events")
-            }
+            let mut p=KeyNavProbe{x:&self.x,secret,bounds,expected:Some(&expected)};
             let receipt=crate::c3_key_nav_native::execute(&mut p,events,&mut self.held,&mut self.release_unknown)?;
             self.c3_nav_receipt=Some(receipt);return Ok("hid-events")
         }

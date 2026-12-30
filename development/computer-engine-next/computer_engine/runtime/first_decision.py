@@ -585,11 +585,12 @@ class FirstDecisionAttempt:
             prompt=self._prompt
             if original is not None and is_c3_trial(self._c_trial) and "press" in self.verbs:
                 from .native_frame_factory import native_factory
-                from .native_key_nav import focus_prompt
-                nf=native_factory(self.session)
-                proof=nf.key_nav_for(original) if nf is not None else None
-                prompt+=focus_prompt(proof,window_keyboard="type" in self.verbs)
-                if "type" not in self.verbs:prompt+="\n首动作只能用正向实际导航证明, 不能 type 或 Return。"
+                from .native_key_nav import focus_prompt,scope_keyboard_prompt
+                if "type" in self.verbs:prompt+=scope_keyboard_prompt()
+                else:
+                    nf=native_factory(self.session)
+                    proof=nf.key_nav_for(original) if nf is not None else None
+                    prompt+=focus_prompt(proof)+"\n首动作只能用正向实际导航证明, 不能 type 或 Return。"
             messages = [Message("system",prompt),
                         Message("user",json.dumps(payload,ensure_ascii=False,separators=(",",":"),allow_nan=False))]
             if not self._live():return FirstDecisionResult("not_admitted")

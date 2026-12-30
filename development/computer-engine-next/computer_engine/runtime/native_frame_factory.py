@@ -619,6 +619,37 @@ class NativeFrameFactory:
             return self.latest==latest and self.live() and self._c3_source_allowed(binding)
         except Exception:return False
 
+    def create_c3_scope_keyboard_witness(self,binding,frame,cmd,*,identity=None,max_age_ns=3_000_000_000):
+        """Actual selected-display observation and owner authority, no focus proof.
+
+        The native backend independently consumes the exact retained scope
+        frame before checked OS key events; no application metadata or local
+        semantic confirmation is required. Current scope is single display.
+        """
+        from .native_key_nav import C3_WINDOW_KEYBOARD_CAPABILITY,scope_keyboard_command
+        try:
+            o=self.owner;base=binding.frame_identity;i=base if identity is None else identity
+            # The whole-root reserved desktop ID is an actual independently
+            # selected signed root capture; a physical-monitor grant is not
+            # expanded. Native cap additionally verifies selected canvas
+            # covers the actual complete X root before allowing global keys.
+            def desktop_scope():
+                return o.display==2147483647 or set(o.displays)-{2147483647}=={o.display}
+            if (C3_WINDOW_KEYBOARD_CAPABILITY not in o.capabilities or not scope_keyboard_command(cmd)
+                    or not self._c3_source_allowed(binding) or binding.dsh_session_ref is not None
+                    or type(i) is not FrameIdentity or i.epoch!=base.epoch or i.mapping!=base.mapping or i.frame_seq<base.frame_seq
+                    or self.identity_for(frame)!=i or not desktop_scope() or not uint(max_age_ns,1,3_000_000_000)):return None
+            # Same immutable scope/profile/owner binding, only the already
+            # verified subsequent native observation identity changes here.
+            from dataclasses import replace
+            current=replace(binding,frame_identity=i)
+            def witness(source,latest):
+                return (source==i and (identity is not None or self.now_ns()<binding.deadline_ns)
+                        and 0<=self.now_ns()-i.captured_ns<=max_age_ns and desktop_scope()
+                        and self._c3_display_observation_current(current,i,latest))
+            return witness if witness(i,self.latest) else None
+        except Exception:return None
+
     def create_c3_target_witness(self,binding,frame,cmd,*,identity=None,max_age_ns=3_000_000_000):
         from .chained_trial import c3_command_allowed,C3_POINTER_VERBS
         try:
@@ -631,8 +662,10 @@ class NativeFrameFactory:
                 a,z=b[:2],b[2:]
                 return self._create_point_witness(binding,frame,a,c2=True,
                     source_identity=identity,max_age_ns=max_age_ns,extra_point=z if z!=a else None,clip_c3=True)
-            from .native_key_nav import key_nav_command,window_keyboard_command,C3_WINDOW_KEYBOARD_CAPABILITY
-            if key_nav_command(cmd) or C3_WINDOW_KEYBOARD_CAPABILITY in self.owner.capabilities and window_keyboard_command(cmd):
+            from .native_key_nav import key_nav_command,scope_keyboard_command,C3_WINDOW_KEYBOARD_CAPABILITY
+            if C3_WINDOW_KEYBOARD_CAPABILITY in self.owner.capabilities and scope_keyboard_command(cmd):
+                return self.create_c3_scope_keyboard_witness(binding,frame,cmd,identity=identity,max_age_ns=max_age_ns)
+            if key_nav_command(cmd):
                 return self.create_c3_key_nav_witness(binding,frame,cmd,identity=identity,max_age_ns=max_age_ns)
             if cmd.verb not in C3_POINTER_VERBS:return None
             if cmd.verb!="drag":

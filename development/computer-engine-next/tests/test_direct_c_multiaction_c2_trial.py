@@ -63,7 +63,11 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
                         self.frame_color="red" if not self.commands else "green"
                     if cmd["line"].startswith(("type","press")):
                         # Synthetic native endpoint must receive original exact sidecar.
-                        if getattr(self,"fixture_key_nav",False) and cmd.get("kouwen_key_nav") is not None:
+                        if getattr(self,"fixture_scope_keyboard",False):
+                            self.assertNotIn("kouwen_key_nav",cmd)
+                            self.assertNotIn("kouwen_focus",cmd)
+                            self.assertNotIn("kouwen_document_focus",cmd)
+                        elif getattr(self,"fixture_key_nav",False) and cmd.get("kouwen_key_nav") is not None:
                             self.assertIn(cmd["kouwen_key_nav"],self.nav_rows)
                             self.assertNotIn("kouwen_focus",cmd)
                             self.assertNotIn("kouwen_document_focus",cmd)
