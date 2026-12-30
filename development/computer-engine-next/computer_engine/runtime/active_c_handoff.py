@@ -56,6 +56,10 @@ class ActiveCHandoff:
     barrier:object|None=field(default=None,repr=False)
     freeze_worker:asyncio.Task|None=field(default=None,repr=False)
     latest_update:FinalRef|None=field(default=None,repr=False)
+    cooperative:bool=False
+    latest_request_id:str|None=field(default=None,repr=False)
+    cancel_witnesses:dict=field(default_factory=dict,repr=False)
+    voice_generation:int|None=None
 
 def key(b):return (b.profile_ref,b.task_id)
 
@@ -99,6 +103,52 @@ async def _freeze_native_owner(owner,h):
     except Exception:
         if h.phase!="cancelled":h.phase="release_unknown"
         if lane is not None:lane.close()
+
+async def _wait_cooperative_park(owner,h,park):
+    try:
+        await park
+        if h.phase=="cancelled":return
+        pause=getattr(h.seed,"_c3_user_pause",None)
+        if (pause is None or pause.state!="paused" or pause.release_identity is None
+                or h.seed._c3_goal.state!="paused" or not h.seed.action_ledger.ready):
+            h.phase="release_unknown";return
+        h.phase="release_pending"
+    except asyncio.CancelledError:
+        if h.phase!="cancelled":h.phase="release_unknown"
+        raise
+    except Exception:
+        if h.phase!="cancelled":h.phase="release_unknown"
+
+def bind_cooperative_cancel(owner,header,reserved):
+    from .multi_target_wire import V2_BASE,valid_reply_wire
+    from .first_decision_ipc import digest
+    try:
+        prior=header["direct_grant"]["prior_c"]
+        h=handoffs(owner).get((header["profile_ref"],prior["task_id"]))
+        if h is None or not h.cooperative:return False
+        if (header["request_id"] not in h.retired_requests or header["request_id"] in h.cancel_witnesses
+                or len(h.cancel_witnesses)>=64 or not valid_reply_wire(reserved)
+                or reserved["header_hash"]!=digest(header) or reserved["request_id"]!=header["request_id"]):return False
+        cancel={k:reserved[k] for k in V2_BASE};cancel["op"]="cancel"
+        h.cancel_witnesses[header["request_id"]]=cancel
+        return True
+    except Exception:return False
+
+def cancel_cooperative_candidate(owner,h,value=None):
+    # A retained candidate owns NO native input. It cannot stop an unrelated
+    # task, nor leave a permanent native input freeze. Old real parking
+    # continues independently and remains available for explicit continuation.
+    k=(h.prior.profile_ref,h.prior.task_id)
+    if not h.cooperative or handoffs(owner).get(k) is not h:return False
+    if value is not None:
+        rid=value.get("request_id")
+        if h.cancel_witnesses.get(rid)!=value:return False
+        h.cancel_witnesses.pop(rid,None)
+        if h.latest_request_id!=rid:return True
+    h.phase="cancelled";handoffs(owner).pop(k,None)
+    metric=getattr(getattr(owner,"_direct_owner_runtime",None),"metrics",None)
+    if metric is not None:metric.count("native","c3CooperativeCandidateCancelled")
+    return True
 
 async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advance_current=None):
     """Trusted active-C owner seam, never calls adopt_c()/native scheduler.
@@ -145,7 +195,8 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
                 or result.expected_brain not in (None,seed._brain)):
             result.lease.cancel()
             return CDispatchReceipt("blocked_other_task","do not interrupt another execution; retain final in Host",prior)
-        h=ActiveCHandoff(prior,seed,job)
+        goal=getattr(seed,"_c3_goal",None)
+        h=ActiveCHandoff(prior,seed,job,cooperative=goal is not None and goal.selection is not None)
     else:
         h=old
         if h.phase in ("cancelled","release_unknown","resume_unknown"):
@@ -181,7 +232,10 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
         # Actual Host queue retention order chooses the latest deferred final
         # even when several corrections share the same NEXT execution rev.
         # A distinct exact old duplicate can never overwrite it.
-        if existing is None:h.latest_update=ref
+        if existing is None:
+            h.latest_update=ref;h.latest_request_id=b.request_id
+            rt=getattr(owner,"_direct_owner_runtime",None);p=getattr(rt,"pending",None)
+            h.voice_generation=getattr(p,"grant",{}).get("c3_voice_generation")
         h.retired_requests.add(b.request_id)
         result.lease.cancel() # only the new stale proposal; never adopt/repost
         if old is not None:
@@ -189,6 +243,14 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
         # No await between Host queue retention and exact old input veto.
         # This is the old task's real original Stop, not another Brain.
         handoffs(owner)[key(x)]=h
+        if h.cooperative:
+            from .c3_voice_control import begin_revision_park
+            park=begin_revision_park(owner._direct_owner_runtime,h)
+            if park is None:
+                handoffs(owner).pop(key(x),None)
+                return CDispatchReceipt("not_admitted","exact old cooperative park unavailable",prior)
+            h.freeze_worker=asyncio.create_task(_wait_cooperative_park(owner,h,park))
+            return CDispatchReceipt("deferred","Host retained update; actual prior C3 input settlement pending",prior,h.job)
         goal=getattr(h.seed,"_c3_goal",None)
         if goal is not None and goal.selection is not None and goal.state=="running":
             goal.state="handoff";goal.reason="explicit_same_goal_revision"
@@ -247,12 +309,16 @@ def complete_c_handoff(owner,prior,frame,identity,*,release_current,
             return CDispatchReceipt("awaiting_readback","old execution release or actual observation not established",prior)
         from .native_handoff_wire import native_required,native_channel
         lane=native_channel(owner)
-        if native_required(owner) and (lane is None or not lane.release_current(h,frame,identity)):
+        if native_required(owner) and not h.cooperative and (lane is None or not lane.release_current(h,frame,identity)):
             return CDispatchReceipt("awaiting_readback","strict actual native release receipt/frame missing",prior)
         args=(prior,h.seed,h.job,frame,identity,owner)
         if release_current(*args) is not True or observation_current(*args) is not True:
             return CDispatchReceipt("awaiting_readback","native release/provider or observation unknown",prior)
-        if native_required(owner):
+        if h.cooperative:
+            from .c2_quiescence import idle_issue,ledger_issue
+            if not h.seed.action_ledger.ready or idle_issue(owner) is not None or ledger_issue(h.seed) is not None:
+                return CDispatchReceipt("awaiting_readback","actual cooperative input settlement unavailable",prior)
+        elif native_required(owner):
             ledger=h.seed.action_ledger
             if ledger.incomplete:
                 return CDispatchReceipt("awaiting_readback","old native command ledger incomplete",prior)
@@ -267,7 +333,7 @@ def complete_c_handoff(owner,prior,frame,identity,*,release_current,
             return CDispatchReceipt("awaiting_readback","legacy old effect unknown",prior)
         if (observation_current(*args) is not True
                 or handoffs(owner).get(k) is not h or h.phase not in ("release_pending","ready") or not h.job.done()
-                or native_required(owner) and (lane is None or not lane.release_current(h,frame,identity))
+                or native_required(owner) and not h.cooperative and (lane is None or not lane.release_current(h,frame,identity))
                 or owner.current is not None or owner.planning is not None or owner.turn_busy()
                 or owner.owner is not True or owner.stopping or owner.closing or owner.mode!="drive"
                 or not matches_frame(frame,identity) or not retained(owner.ring,frame)
@@ -314,7 +380,7 @@ def consume_handoff(owner,binding,relation,*,execution=None):
     if not ok:return False
     h=handoffs(owner).get(key(x))
     from .native_handoff_wire import native_required,native_channel
-    if h is not None and native_required(owner):
+    if h is not None and native_required(owner) and not h.cooperative:
         lane=native_channel(owner)
         if lane is None or lane.consumed(h) is not True:return False
     handoffs(owner).pop(key(x),None)

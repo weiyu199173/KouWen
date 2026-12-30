@@ -31,7 +31,7 @@ class IndependentGoal(SelectedGoal):
                            native_task_id=prior["native_task_id"],context="old authorized goal",context_allowed=True))
         e=TargetSet(b,tuple(targets))
         g=direct_grant(CONFIGURATION,None,"selected-display","selected-display",{("A",None)}|c,
-                       prior_c=prior,target_signature=self.fixture_witness_signature,
+                       prior_c=prior,target_signature=self.fixture_witness_signature,c3_voice_generation=getattr(self,"fixture_voice_generation",1),
                        **({"c3_new_goal":True} if initial else {"c3_reobserve_new":token}))
         h=reserve_message(e,request_seq=seq,clock_ref=CLOCK,direct=g)
         p=dict(v=2,route="C",target="new",relation="new",goal=goal,proposal="click 750 500")
@@ -81,46 +81,31 @@ class IndependentGoal(SelectedGoal):
         self.assertEqual(len(self.physical()),3)
         self.assertEqual(self.states,["running","verified"])
 
-    async def test_replace_freezes_old_and_requires_exact_new_activation(self):
+    async def test_replace_uses_actual_old_park_stop_and_fresh_new_activation(self):
         self.s.capabilities.update((KIND,C3_NEW_HANDOFF_CAPABILITY))
         self.desired=3;self.release_continuation=asyncio.Event()
-        releases=[];prepares=[];activations=[];send=self.ws.send
-        async def native_event(kind,data,at):
-            await self.s.receive(json.dumps(dict(type=kind,id="fixture",session=self.s.id,ts=at,data=data)))
+        native_freezes=[];send=self.ws.send
         async def peer(raw):
             m=json.loads(raw)
-            if m["type"]==KIND:
-                data=m["data"]
-                if data["op"]=="release":releases.append(data);return
-                if data["op"]=="resume_new":
-                    prepares.append(data)
-                    self.assertEqual(len(self.physical()),1)
-                    return await native_event(KIND,dict(data,op="resume_new_prepared"),self.at+.01)
-            if m["type"]=="task.updated" and prepares and m["data"].get("state")=="active":
-                if m["data"]["task_id"]==prepares[0]["new_native_task_id"] and not activations:
-                    self.assertEqual(len(self.physical()),1)
-                    activations.append(m["data"]["task_id"])
-                    await native_event(KIND,dict(prepares[0],op="resume_new_activated"),self.at+.01)
+            if m["type"]==KIND:native_freezes.append(m["data"])
             return await send(raw)
         self.ws.send=peer
         old=await self.start_c();prior=old["native_ref"]
         await asyncio.wait_for(self.continuation_started.wait(),2)
+        old_job=self.s.job
         h=await self.retain(prior,"replace")
+        await asyncio.gather(old_job,return_exceptions=True)
+        self.assertEqual(len(self.physical()),1);self.assertFalse(native_freezes)
+        await asyncio.sleep(.08);await self.frame("yellow",self.at+.15);await self.native_state()
         async with asyncio.timeout(2):
-            while not releases:await asyncio.sleep(.001)
-        self.assertEqual(len(self.physical()),1)
-        rb=releases[0]["binding"];at=self.at+.1
-        await native_event("computer.input.nack",dict(scope="user-input",released=[],cmd_ids=[],kouwen_handoff=rb),at)
-        await native_event(KIND,dict(v=1,op="release_receipt",binding=rb,receipt=dict(session=self.s.id,
-            handoff_seq=rb["handoff_seq"],handoff_id=rb["handoff_id"],status="released",at=at,
-            frame_floor=self.seq,cancelled_cmd_ids=[],released=[])),at)
-        await self.frame("yellow",at+.1);await self.native_state()
+            while self.states[-1]!="stopped":await asyncio.sleep(.01)
+        self.assertEqual(self.states,["running","goal_paused","stopped"])
+        await asyncio.sleep(.04);await self.frame("cyan",self.at+.15);await self.native_state()
         ready=await self.event("reobserve")
-        self.assertEqual(self.states,["running","handoff","interrupted"])
         self.desired=2;self.release_continuation=None
         await self.fresh(prior,h,ready)
         self.assertEqual(len(self.physical()),2)
-        self.assertEqual(len(prepares),1);self.assertEqual(len(activations),1)
+        self.assertFalse(native_freezes)
         self.assertEqual(self.states,["running","verified"])
 
     async def _pause_long_then_new(self,transition):
@@ -209,7 +194,8 @@ class IndependentGoal(SelectedGoal):
             native_task_id=prior["native_task_id"],context=goal,context_allowed=True)
         e=TargetSet(b,(target,))
         g=direct_grant(CONFIGURATION,None,"selected-display","selected-display",{("A",None),("C","continue")},
-                       prior_c=prior,target_signature=self.fixture_witness_signature,c3_resume_suspended=token)
+                       prior_c=prior,target_signature=self.fixture_witness_signature,c3_resume_suspended=token,
+                       c3_voice_generation=getattr(self,"fixture_voice_generation",1))
         h=reserve_message(e,request_seq=seq,clock_ref=CLOCK,direct=g)
         self.first_wire_override=json.dumps(dict(v=2,route="C",target="t1",relation="continue",goal=goal,proposal="click 750 500"))
         return h,HostTargetTransaction(e,h)
@@ -400,3 +386,24 @@ class IndependentGoal(SelectedGoal):
         self.assertFalse(rt._c3_suspended)
         self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"done")
         self.assertEqual(rt._c2_last_transfer[1].task_id,new["native_ref"]["task_id"])
+
+    async def test_new_voice_generation_retires_old_parked_stack_before_ordinary_A(self):
+        prior,new,entry=await self._long_temporary_goal()
+        rt=self.s._direct_owner_runtime;goal=entry.seed._c3_goal.goal_text
+        # Reopen the same durable scope: ordinary A can immediately work;
+        # old parked goal is ended, not silently resumed or replayed.
+        self.fixture_voice_generation=2;self.first_wire_override=None
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        a,tx=self.transaction(4,source="voice",allowed=frozenset(),final="synthetic ordinary question")
+        _,r=await self.submit(a,tx);self.assertEqual(r["route"],"A")
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        answer=await self.event("claimed");self.assertEqual(answer["route"],"A")
+        self.assertFalse(rt._c3_suspended)
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"done")
+        self.assertEqual(rt._c2_last_transfer[1].task_id,new["native_ref"]["task_id"])
+        count=len(self.posts)
+        # Even a current-generation request with the retired exact old
+        # opaque stack token cannot reanimate the old voice task.
+        stale,_=self.suspended_continue(prior,goal,entry.token,seq=5)
+        await self.send(stale);await self.event("unavailable")
+        self.assertEqual(len(self.posts),count);self.assertEqual(len(self.physical()),10)

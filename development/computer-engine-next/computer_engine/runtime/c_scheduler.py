@@ -170,7 +170,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
         lease.cancel()
         return CDispatchReceipt("blocked_prior_outcome",why)
     pending_handoff=handoffs(owner).get(key)
-    strict_resume=pending_handoff is not None and native_required(owner)
+    strict_resume=pending_handoff is not None and native_required(owner) and not pending_handoff.cooperative
     if strict_resume and execution_barrier is None:
         lease.cancel()
         return CDispatchReceipt("not_admitted","strict native resume needs original transfer barrier")

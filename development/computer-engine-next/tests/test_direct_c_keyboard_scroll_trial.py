@@ -106,7 +106,10 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         b,base=self.header(seq,{("A",None)}|set(allowed),scope="selected-display",input_scope="selected-display",dsh=dsh,target_signature=signature)
         b=replace(b,source=source,final_text=final,deadline_ns=time.monotonic_ns()+10_000_000_000)
         env=TargetSet(b,(ExecutionTarget("new",b.task_id,1,allowed),) if allowed else ())
-        h=reserve_message(env,request_seq=seq,clock_ref=fixture.CLOCK,direct=base["direct_grant"])
+        grant=base["direct_grant"]
+        from computer_engine.runtime.chained_trial import is_c3_trial
+        if is_c3_trial(self.fixture_trial) and source=="voice":grant=dict(grant,c3_voice_generation=getattr(self,"fixture_voice_generation",1))
+        h=reserve_message(env,request_seq=seq,clock_ref=fixture.CLOCK,direct=grant)
         return h,HostTargetTransaction(env,h)
 
     async def submit(self,h,tx):

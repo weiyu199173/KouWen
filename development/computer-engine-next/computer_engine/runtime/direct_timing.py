@@ -43,7 +43,9 @@ C2_NATIVE_COUNTS=("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnInten
     "c2QuietAckClock","c2QuietPermitUnavailable","c2QuietPriorUnretired","c2QuietTaskUnavailable",
     "c2QuietClaimUnavailable","c2QuietOutcomeUnavailable","c2QuietTerminalMismatch","c2QuietException",
     "c3UserPauseAccepted","c3UserPauseConfirmed","c3UserPauseUnknown","c3UserPauseObservationMissing",
-    "c3ParkedNewRetained","c3ParkedGoalStopped","c3ParkedNewReady")
+    "c3ParkedNewRetained","c3ParkedGoalStopped","c3ParkedNewReady",
+    "c3CooperativeParkAccepted","c3CooperativeParkConfirmed","c3CooperativeParkUnknown",
+    "c3CooperativeCandidateCancelled","c3VoiceGenerationAdvanced","c3VoiceGenerationRejected")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
 EFFECT_COUNTS=("effectPreRejected","effectPostRejected","effectActionMissing","effectScopeLost",

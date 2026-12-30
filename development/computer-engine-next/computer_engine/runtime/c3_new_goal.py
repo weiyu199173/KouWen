@@ -35,6 +35,7 @@ class PendingNewGoal:
                 and time.monotonic_ns()<self.deadline and rt.live() and rt._c2_last_transfer is not None
                 and rt._c2_last_transfer[1:]==(self.prior,self.job,self.seed)
                 and o._kouwen_c_native.get((self.prior.profile_ref,self.prior.task_id))==self.prior
+                and (self.header["source"]!="voice" or self.header["direct_grant"].get("c3_voice_generation")==rt._c3_voice_generation)
                 and rt.scope_epoch==self.header["authority_epoch"]
                 and rt.scope_key==rt.key(self.header,self.header["direct_grant"]))
     def bind_cancel(self,header,reserved):
@@ -67,6 +68,7 @@ class PendingNewGoal:
             return (self.live() and self.state=="ready" and self.cancel_witness is not None
                     and g.get("c3_reobserve_new")==self.token and g.get("prior_c")==asdict(self.prior)
                     and header["request_id"]!=self.header["request_id"] and all(header[k]==self.header[k] for k in _FINAL_FIELDS)
+                    and g.get("c3_voice_generation")==self.header["direct_grant"].get("c3_voice_generation")
                     and len(header["targets"])==1 and header["targets"][0]["alias"]=="new"
                     and header["targets"][0]["task_id"]==self.header["task_id"]
                     and self.runtime.key(header,g)==self.runtime.scope_key)
@@ -109,9 +111,11 @@ def retain_new_goal(rt,permit,result,claim):
         if a["transition"]=="suspend":
             from .c3_suspended_goals import C3_SUSPEND_CAPABILITY,MAX_SUSPENDED_GOALS
             if (C3_SUSPEND_CAPABILITY not in o.capabilities or h["source"]!="voice" or old[3].binding.source!="voice"
-                    or len(rt._c3_suspended)>=MAX_SUSPENDED_GOALS):return None
-        if a["transition"]=="replace" and not old[2].done() and (
-                not native_required(o) or C3_NEW_HANDOFF_CAPABILITY not in o.capabilities):return None
+                    or len(rt._c3_suspended)>=MAX_SUSPENDED_GOALS
+                    or old[0].grant.get("c3_voice_generation")!=h["direct_grant"].get("c3_voice_generation")):return None
+        # Selected C3 replacement uses its actual cancellable cooperative
+        # park, not a persistent native handoff pause. Earlier strict native
+        # handoff protocol remains available to its original legacy paths.
         slot=PendingNewGoal(rt,old,h,a,result.decision.goal)
         if not result._adoption.acquire(blocking=False):return None
         result.lease.cancel() # the old-view proposed new input is NEVER adopted
@@ -187,13 +191,13 @@ async def observe_new_goal(o,header,receipt,emit):
         left=(slot.deadline-time.monotonic_ns())/1e9
         async with asyncio.timeout(left):
             old=slot.seed;goal=old._c3_goal;ref=slot.prior;closed_ns=None
-            if slot.transition=="suspend":
+            if slot.transition in ("suspend","replace") and (not slot.job.done() or slot.transition=="suspend"):
                 from .c3_voice_control import begin_suspend
                 if not slot.job.done():
                     park=begin_suspend(rt,slot)
                     if park is None:return
-                    # Cancellation of the temporary new candidate never
-                    # abandons the exact old job cancellation/settlement.
+                    # Cancelling a new candidate cannot strand its old
+                    # cooperative parking/settlement worker.
                     park_worker=asyncio.create_task(park)
                     await asyncio.shield(park_worker)
                 await asyncio.sleep(0)
@@ -202,26 +206,15 @@ async def observe_new_goal(o,header,receipt,emit):
                 if terminal=="goal_paused":
                     task=o.tasks.get(ref.native_task_id)
                     if goal.state!="paused" or task is None or task.status!="queued" or not old.action_ledger.ready:return
-                    slot.parked_for_new=True
-                    closed_ns=time.monotonic_ns()
+                    if slot.transition=="suspend":
+                        slot.parked_for_new=True
+                        closed_ns=time.monotonic_ns()
+                    else:
+                        closed_ns=await supersede_parked_goal(slot)
+                        if closed_ns is None:return
                 elif terminal not in ("verified","stopped"):return
                 # A naturally completed old task is not fabricated into a
-                # suspended entry; new may still start after exact release.
-            elif slot.transition=="replace" and not slot.job.done():
-                if (o.current!=ref.native_task_id or o.job is not slot.job
-                        or o._kouwen_active_c_seed is not old or goal.state!="running"
-                        or handoffs(o) or C3_NEW_HANDOFF_CAPABILITY not in o.capabilities):
-                    return
-                h=ActiveCHandoff(ref,old,slot.job);slot.handoff=h
-                handoffs(o)[(ref.profile_ref,ref.task_id)]=h
-                goal.state="handoff";goal.reason="explicit_independent_goal_replacement"
-                old.cancel() # old exact seed veto before awaiting release
-                h.freeze_worker=asyncio.create_task(_freeze_native_owner(o,h))
-                await asyncio.shield(h.freeze_worker)
-                if not slot.live() or not _released_settled(slot):return
-                callback=getattr(old,"_c3_interrupted_emit",None)
-                if not callable(callback) or callback(slot) is not True:return
-                goal.state="interrupted";goal.reason="released_for_independent_goal"
+                # suspended entry; a fresh new goal may follow actual release.
             else:
                 # A queue never cancels old. Replace racing a normal terminal
                 # also preserves that native outcome instead of relabeling.

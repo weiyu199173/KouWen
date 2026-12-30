@@ -29,6 +29,7 @@ class SuspendedGoal:
                 and is_c3_trial(rt.selection.c_trial) and s._owner is o
                 and s._c3_goal.selection is rt.selection
                 and s.binding.source=="voice" and s.binding.authority_epoch==rt.scope_epoch
+                and self.old[0].grant.get("c3_voice_generation")==rt._c3_voice_generation
                 and rt.scope_key==rt.key(self.old[0].header,self.old[0].grant))
         except Exception:return False
     def parked(self,*,require_stack=True):
@@ -48,6 +49,7 @@ class SuspendedGoal:
             return (rt._c3_suspended and rt._c3_suspended[-1] is self and self.parked()
                     and header["v"]==2 and header["source"]=="voice"
                     and g.get("c3_resume_suspended")==self.token and g.get("prior_c")==asdict(self.ref)
+                    and g.get("c3_voice_generation")==self.old[0].grant.get("c3_voice_generation")==rt._c3_voice_generation
                     and header["authority_epoch"]==rt.scope_epoch and rt.key(header,g)==rt.scope_key
                     and header["owner_generation"]==self.ref.owner_generation)
         except Exception:return False

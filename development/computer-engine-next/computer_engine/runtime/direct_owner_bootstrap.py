@@ -218,6 +218,9 @@ class DirectOwnerBootstrap:
         self._c2_last_transfer=None # one exact original transfer, independent of visual outcome
         self._c3_new_goal=None # one Host-retained independent goal, no task/physical claim
         self._c3_suspended=[] # bounded retired original queued goals, no active permit
+        self._c3_voice_generation=None
+        self._speech_hold=None
+        self._speech_changed=asyncio.Event()
         self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
         from .direct_timing import MARKER,DirectTiming
         self.metrics=DirectTiming() if os.environ.get(MARKER)=="1" else None
@@ -228,6 +231,8 @@ class DirectOwnerBootstrap:
                 and describe_direct_first(o.cfg)==self.receiver and local_clock_ref()==self.selection.clock_ref)
     def current(self,permit):
         g=permit.grant;h=permit.header
+        if (is_c3_trial(self.selection.c_trial) and h["source"]=="voice"
+                and g.get("c3_voice_generation")!=self._c3_voice_generation):return False
         if (not self.live() or h["provider_name"]!=NAME or g["configuration"]!=self.receiver.configuration
                 or h["owner_generation"]!=self.selection.generation or h["clock_ref"]!=self.selection.clock_ref
                 or self.scope_epoch!=h["authority_epoch"] or self.scope_key!=self.key(h,g)):
@@ -251,6 +256,24 @@ class DirectOwnerBootstrap:
     def cancel_connection_warm(self):
         task=self._cold_warm_task
         if task is not None and not task.done():task.cancel() # never block real Stop or request
+    def _clear_speech_hold(self):
+        self._speech_hold=None;self._speech_changed.set()
+    def speech_hold_active(self,seed):
+        try:
+            h=self._speech_hold;p=self.executing
+            if h is None:return False
+            if time.monotonic_ns()>=h[2]:
+                self._clear_speech_hold();return False
+            return (is_c3_trial(self.selection.c_trial) and p is not None and p.binding is seed.binding
+                    and p.grant.get("c3_voice_generation")==h[0]==self._c3_voice_generation)
+        except Exception:return False
+    async def wait_speech_release(self,seed):
+        while self.speech_hold_active(seed):
+            if not seed._task_current():return False
+            self._speech_changed.clear()
+            try:await asyncio.wait_for(self._speech_changed.wait(),.10)
+            except asyncio.TimeoutError:pass
+        return seed._task_current()
     def connection_hint(self,d):
         # This event comes only from the actual direct reviewed native owner
         # after its exact OS Gate accepted the same receiver and range.
@@ -264,6 +287,11 @@ class DirectOwnerBootstrap:
         old=self._warm_highwater
         if old is not None and (key<old or key==old and d["active"]):return False
         self._warm_highwater=key
+        if is_c3_trial(self.selection.c_trial) and d["generation"]==self._c3_voice_generation:
+            if d["active"]:
+                self._speech_hold=(d["generation"],d["ordinal"],time.monotonic_ns()+30_000_000_000)
+                self._speech_changed.set()
+            elif self._speech_hold is not None and self._speech_hold[:2]==key:self._clear_speech_hold()
         if not d["active"]:
             self.cancel_connection_warm();return True
         if self._cold_warm_attempted or self.pending is not None or self.executing is not None:return True
@@ -301,7 +329,23 @@ class DirectOwnerBootstrap:
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
-        if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended"}&set(g) and not is_c3_trial(self.selection.c_trial):return None
+        if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation"}&set(g) and not is_c3_trial(self.selection.c_trial):return None
+        if is_c3_trial(self.selection.c_trial) and header["source"]=="voice":
+            from .c3_voice_generation import C3_VOICE_GENERATION_CAPABILITY,advance_voice_generation
+            # Validate exact original reviewed owner before a generation
+            # can fence previous work; a stale scope/receiver cannot do so.
+            epoch=header["authority_epoch"];scope_key=self.key(header,g)
+            f=native_factory(self.owner)
+            actual=f.scope_observation(MAX_FRAME_AGE_NS,allow_pending=True) if f is not None else None
+            receipt=f.receipt_for(actual[0]) if actual is not None else None
+            if (C3_VOICE_GENERATION_CAPABILITY not in self.owner.capabilities
+                    or header["owner_generation"]!=self.selection.generation or header["clock_ref"]!=self.selection.clock_ref
+                    or g["configuration"]!=self.receiver.configuration or header["provider_name"]!=NAME
+                    or self.scope_epoch is not None and (epoch<self.scope_epoch or epoch==self.scope_epoch and scope_key!=self.scope_key)
+                    or receipt is None or receipt.target_signature!=g.get("target_signature")
+                    or self.owner.mode!="drive" or self.owner.consent is not True
+                    or not advance_voice_generation(self,g.get("c3_voice_generation"))):
+                return None
         if is_direct_trial(self.selection.c_trial):
             grants={tuple(row) for row in g["allowed"]}
             c3=is_c3_trial(self.selection.c_trial)
@@ -476,6 +520,11 @@ class DirectOwnerBootstrap:
                     and getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))==ref)
         try:
             if is_c3_trial(self.selection.c_trial):
+                from .active_c_handoff import handoffs,cancel_cooperative_candidate
+                for h in tuple(handoffs(o).values()):
+                    if h.cooperative and cancel_cooperative_candidate(o,h,value):
+                        async def no_input():return None
+                        return no_input()
                 for entry in tuple(self._c3_suspended):
                     proof=getattr(entry.seed,"_kouwen_exact_cancel",None)
                     if (type(proof) is tuple and len(proof)==3 and dict(proof[0])==value
@@ -486,6 +535,8 @@ class DirectOwnerBootstrap:
                 proof=getattr(ps,"_kouwen_exact_cancel",None);pause=getattr(ps,"_c3_user_pause",None)
                 if (pause is not None and type(proof) is tuple and len(proof)==3 and dict(proof[0])==value
                         and proof[1]==pref and proof[2] is pjob):
+                    h=handoffs(o).get((pref.profile_ref,pref.task_id))
+                    if h is not None and h.cooperative:cancel_cooperative_candidate(o,h)
                     stopped=pause.end()
                     if stopped is not None:return stopped
             slot=self._c3_new_goal
@@ -567,6 +618,7 @@ class DirectOwnerBootstrap:
             try:asyncio.create_task(paused)
             except RuntimeError:paused.close()
         self.c1_verified_scroll=None
+        self._clear_speech_hold()
         self.cancel_connection_warm()
         for p in (self.pending,self.executing):
             if p is not None:p.retire("owner Stop")

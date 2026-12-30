@@ -181,6 +181,11 @@ class DirectCScheduler:
                             or goal.state!="paused" or d.goal!=goal.goal_text):
                         return reject("exact paused original goal required for explicit continue","owner_input_unavailable")
             if continuation:
+                if c3 and h["source"]=="voice" and suspended is None:
+                    old=permit.runtime._c2_last_transfer
+                    if (old is not None and old[1]==previous and old[0].header["source"]=="voice"
+                            and old[0].grant.get("c3_voice_generation")!=g.get("c3_voice_generation")):
+                        return reject("old voice activation cannot resume","owner_input_unavailable")
                 if (type(previous) is not NativeCTaskRef or prior_g!=asdict(previous)
                         or x.revision!=previous.revision+1 or b.request_id==previous.request_id
                         or type(claim) is TargetClaim and (x.prior_revision!=previous.revision or x.native_task_id!=previous.native_task_id)
@@ -269,6 +274,12 @@ class DirectCScheduler:
                 if pending_handoff is not None:
                     from .native_handoff_wire import native_channel
                     lane=native_channel(o);hs=pending_handoff
+                    if hs.cooperative:
+                        from .c2_quiescence import new_c_issue
+                        return (hs.phase=="ready" and hs.prior==prior and hs.job.done() and o.job is hs.job
+                                and hs.seed._c3_goal.state=="paused" and hs.seed.action_ledger.ready
+                                and hs.latest_update.matches(b,d.relation,execution=x)
+                                and new_c_issue(permit.runtime,permit) is None)
                     return (hs.phase=="ready" and hs.prior==prior and hs.job.done() and o.job is hs.job
                         and (not c3 or (hs.seed._c3_goal is not None and hs.seed._c3_goal.state=="handoff"
                              and hs.seed.binding.authority_epoch==b.authority_epoch))

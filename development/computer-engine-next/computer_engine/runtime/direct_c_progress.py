@@ -107,6 +107,9 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
         # No late result may label that new revision.
         if ended is not job:return
         try:
+            user_pause=getattr(seed,"_c3_user_pause",None)
+            if user_pause is not None and user_pause.job is ended:
+                return # actual cooperative worker reports release/park/unknown
             previous=handoffs(o).get(key)
             if (previous is not None and previous.job is job and previous.prior==ref
                     and previous.phase!="cancelled"):
@@ -119,9 +122,6 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                                 and _released_settled(slot) and emit("interrupted") is True)
                     seed._c3_interrupted_emit=interrupted
                 emit("handoff");return
-            user_pause=getattr(seed,"_c3_user_pause",None)
-            if user_pause is not None and user_pause.job is ended:
-                return # exact worker alone reports actual release/park or failure
             if ended.cancelled():emit("stopped");return
             if ended.exception() is not None or ref!=o._kouwen_c_native.get(key):
                 if getattr(seed,"_c2",False) and metrics is not None:metrics.count("native","c2QuietTerminalMismatch")

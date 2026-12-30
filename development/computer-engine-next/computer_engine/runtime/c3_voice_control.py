@@ -34,6 +34,8 @@ class UserGoalPause:
     progress:str=field(default="",repr=False)
     state:str="pending"
     terminal:object=field(default=None,repr=False)
+    release_identity:object=field(default=None,repr=False)
+    cooperative:bool=False
     def current(self):
         o=self.runtime.owner;s=self.seed
         return (self.runtime.live() and self.runtime._c2_last_transfer==(self.permit,self.ref,self.job,s)
@@ -75,13 +77,14 @@ async def park_task(owner,task,pause):
     except Exception:pass
     return True
 
-def begin_pause(runtime,value,*,suspending=None):
+def begin_pause(runtime,value,*,suspending=None,revision_handoff=None):
     from .chained_trial import is_c3_trial
     o=runtime.owner;p=runtime.executing;old=runtime._c2_last_transfer
     try:
         if (not is_c3_trial(runtime.selection.c_trial) or C3_PAUSE_CAPABILITY not in o.capabilities
                 or p is None or old is None or old[0] is not p or p.phase!="transferred"
-                or p.binding.source!="voice" or p._transfer_stop is None or not runtime.live()):return None
+                or (p.binding.source!="voice" and suspending is None and revision_handoff is None)
+                or p._transfer_stop is None or not runtime.live()):return None
         expected,ref,job,s=p._transfer_stop
         if (dict(value,op="cancel")!=expected or value.get("v")!=2 or
                 p.native_ref!=ref or old!=(p,ref,job,s) or s.binding is not p.binding
@@ -90,9 +93,11 @@ def begin_pause(runtime,value,*,suspending=None):
                 or s._c3_goal is None or s._c3_goal.state!="running"
                 or getattr(s,"_c3_user_pause",None) is not None
                 or (runtime._c3_new_goal is not None if suspending is None else
-                    (runtime._c3_new_goal is not suspending or suspending.transition!="suspend"
+                    (runtime._c3_new_goal is not suspending or suspending.transition not in ("suspend","replace")
                      or not suspending.live() or (suspending.old_permit,suspending.prior,suspending.job,suspending.seed)!=old))
-                or getattr(o,"_kouwen_c_handoffs",{})):return None
+                or (bool(getattr(o,"_kouwen_c_handoffs",{})) if revision_handoff is None else
+                    (not revision_handoff.cooperative or revision_handoff.seed is not s or revision_handoff.prior!=ref
+                     or revision_handoff.job is not job or getattr(o,"_kouwen_c_handoffs",{}).get((ref.profile_ref,ref.task_id)) is not revision_handoff))):return None
         text=""
         memory=s._c3_progress_memory
         checkpoint=getattr(memory,"_checkpoint",None)
@@ -100,10 +105,11 @@ def begin_pause(runtime,value,*,suspending=None):
             # Store only the existing bounded model-authored cursor context,
             # never raw frames/actions or additional protected contents.
             text=json.dumps(asdict(checkpoint.progress),ensure_ascii=False,separators=(",",":"))
-        pause=UserGoalPause(runtime,p,ref,job,s,time.monotonic_ns(),text,terminal=getattr(s,"_kouwen_c_state_emit",None))
+        pause=UserGoalPause(runtime,p,ref,job,s,time.monotonic_ns(),text,terminal=getattr(s,"_kouwen_c_state_emit",None),
+                            cooperative=suspending is not None or revision_handoff is not None)
         if not callable(pause.terminal):return None
         s._c3_user_pause=pause;s._c3_paused_stop=pause.end;s._c3_goal.state="pause_pending";s._c3_goal.reason="explicit_user_pause"
-        if runtime.metrics is not None:runtime.metrics.count("native","c3UserPauseAccepted")
+        if runtime.metrics is not None:runtime.metrics.count("native","c3CooperativeParkAccepted" if pause.cooperative else "c3UserPauseAccepted")
         s.cancel();p.retire("exact user voice pause")
         job.cancel()
         return finish_pause(pause)
@@ -113,10 +119,21 @@ def begin_suspend(runtime,slot):
     """Existing original pause machinery authorized only by retained exact
     independent suspend claim; never a raw model command."""
     try:
-        if runtime._c3_new_goal is not slot or slot.transition!="suspend" or not slot.live():return None
+        if runtime._c3_new_goal is not slot or slot.transition not in ("suspend","replace") or not slot.live():return None
         original=slot.old_permit._transfer_stop
         if original is None:return None
         return begin_pause(runtime,dict(original[0],op="pause"),suspending=slot)
+    except Exception:return None
+
+def begin_revision_park(runtime,h):
+    """A Host-retained exact correction, with the original parked-job
+    mechanism. No native input lane is frozen, and no input is injected."""
+    try:
+        old=runtime._c2_last_transfer
+        if old is None or not h.cooperative or old[1:]!=(h.prior,h.job,h.seed):return None
+        original=old[0]._transfer_stop
+        if original is None:return None
+        return begin_pause(runtime,dict(original[0],op="pause"),revision_handoff=h)
     except Exception:return None
 
 async def finish_pause(p):
@@ -160,9 +177,10 @@ async def finish_pause(p):
                     if proof is None or not l.observed_settled(proof):break
                     s._proof=proof
                 if l.ready and ledger_issue(s) is None:
+                    p.release_identity=i
                     p.state="paused";s._c3_goal.state="paused";s._c3_goal.reason="user_pause_released"
                     s._c3_paused_stop=p.end
-                    if p.runtime.metrics is not None:p.runtime.metrics.count("native","c3UserPauseConfirmed")
+                    if p.runtime.metrics is not None:p.runtime.metrics.count("native","c3CooperativeParkConfirmed" if p.cooperative else "c3UserPauseConfirmed")
                     p.finish("goal_paused");return
             # Actual captured frame or positive native idle report, no busy loop.
             await asyncio.sleep(.05)
@@ -170,7 +188,7 @@ async def finish_pause(p):
     except Exception:pass
     if p.current() and p.state=="pending":
         if p.runtime.metrics is not None:
-            p.runtime.metrics.count("native","c3UserPauseUnknown")
+            p.runtime.metrics.count("native","c3CooperativeParkUnknown" if p.cooperative else "c3UserPauseUnknown")
             issue=idle_issue(o) or ledger_issue(s)
             p.runtime.metrics.count("native",issue or "c3UserPauseObservationMissing")
         p.state="unknown";s._c3_goal.state="pause_unknown";s._c3_goal.reason="pause_release_unconfirmed"

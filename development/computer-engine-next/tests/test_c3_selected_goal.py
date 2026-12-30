@@ -29,6 +29,8 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
                 if getattr(self,"fixture_pause_capability",True):caps.append(C3_PAUSE_CAPABILITY)
                 from computer_engine.runtime.c3_suspended_goals import C3_SUSPEND_CAPABILITY
                 if getattr(self,"fixture_suspend_capability",True):caps.append(C3_SUSPEND_CAPABILITY)
+                from computer_engine.runtime.c3_voice_generation import C3_VOICE_GENERATION_CAPABILITY
+                if getattr(self,"fixture_voice_generation_capability",True):caps.append(C3_VOICE_GENERATION_CAPABILITY)
                 return await create(owner,dict(data,capabilities=caps))
         with patch.object(ComputerSession,"create",selected_create):
             await fixture.C2Trial.asyncSetUp(self)
@@ -219,7 +221,8 @@ class SelectedPause(SelectedGoal):
                    native_task_id=prior["native_task_id"],context="previous authorized synthetic goal",context_allowed=True)
         env=TargetSet(b,(target,))
         g=direct_grant(CONFIGURATION,None,"selected-display","selected-display",{("A",None)}|set(allowed),
-                       prior_c=prior,target_signature=self.fixture_witness_signature)
+                       prior_c=prior,target_signature=self.fixture_witness_signature,
+                       c3_voice_generation=getattr(self,"fixture_voice_generation",1) if source=="voice" else None)
         h=reserve_message(env,request_seq=seq,clock_ref=CLOCK,direct=g)
         self.first_wire_override=json.dumps(dict(v=2,route="C",target="t1",relation=relation,goal=final,proposal=self.proposal))
         return h,HostTargetTransaction(env,h)
@@ -269,40 +272,29 @@ class SelectedPause(SelectedGoal):
     async def test_active_revision_requires_real_release_fresh_same_final_and_no_replay(self):
         from computer_engine.runtime.native_handoff_wire import KIND
         from computer_engine.runtime.active_c_handoff import handoffs
-        self.s.capabilities.add(KIND)
+        self.s.capabilities.add(KIND) # legacy native freeze available, but selected C3 never uses it
         self.desired=3;self.release_continuation=asyncio.Event()
-        releases=[];resumes=[];send=self.ws.send
-        async def native_event(data_kind,data,at):
-            await self.s.receive(json.dumps(dict(type=data_kind,id="fixture",session=self.s.id,ts=at,data=data)))
+        native_freezes=[];send=self.ws.send
         async def peer(raw):
             m=json.loads(raw)
-            if m["type"]==KIND:
-                data=m["data"]
-                if data["op"]=="release":releases.append(data);return
-                if data["op"]=="resume":
-                    resumes.append(data)
-                    return await native_event(KIND,dict(data,op="resume_receipt"),self.at+.01)
+            if m["type"]==KIND:native_freezes.append(m["data"])
             return await send(raw)
         self.ws.send=peer
         claim=await self.start_c();prior=claim["native_ref"]
         await asyncio.wait_for(self.continuation_started.wait(),2)
         old=self.s._kouwen_active_c_seed;old_job=self.s.job
-        self.assertEqual(len(self.physical()),1);self.assertTrue(old.action_ledger.ready)
         h,tx=self.followup(prior,relation="revise",final="synthetic revised goal")
         _,r=await self.submit(h,tx)
         await self.send(tx.accept(r,now_ns=0,current=lambda *_:True,retained_final="a"*64))
         deferred=await self.event("deferred");self.assertTrue(deferred["local_only"])
-        async with asyncio.timeout(2):
-            while not releases:await asyncio.sleep(.001)
+        await asyncio.gather(old_job,return_exceptions=True)
         self.assertTrue(old_job.done());self.assertEqual(len(self.physical()),1)
-        self.assertEqual(old._c3_goal.state,"handoff")
-        rb=releases[0]["binding"];at=self.at+.1
-        await native_event("computer.input.nack",dict(scope="user-input",released=[],cmd_ids=[],kouwen_handoff=rb),at)
-        await native_event(KIND,dict(v=1,op="release_receipt",binding=rb,receipt=dict(session=self.s.id,
-            handoff_seq=rb["handoff_seq"],handoff_id=rb["handoff_id"],status="released",
-            at=at,frame_floor=self.seq,cancelled_cmd_ids=[],released=[])),at)
-        await self.frame("yellow",at+.1);await self.native_state()
+        self.assertNotIn("goal_paused",self.states)
+        self.assertFalse(native_freezes)
+        await asyncio.sleep(.08);await self.frame("yellow",self.at+.15);await self.native_state()
         ready=await self.event("reobserve");self.assertEqual(ready["status"],"ready")
+        self.assertEqual(old._c3_goal.state,"paused")
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
         self.assertEqual(len(self.physical()),1)
         self.states.clear();self.desired=2;self.release_continuation=None;self.proposal="click 750 500"
         fresh,tx=self.followup(prior,seq=3,relation="revise",final="synthetic revised goal",utterance_id=h["utterance_id"])
@@ -312,9 +304,87 @@ class SelectedPause(SelectedGoal):
         await self.finish()
         self.assertEqual(actual["native_ref"]["revision"],2)
         self.assertEqual(actual["native_ref"]["native_task_id"],prior["native_task_id"])
-        self.assertEqual(len(resumes),1)
+        self.assertFalse(native_freezes)
         self.assertEqual([c["line"] for c in self.physical()],["click 160 90 left","click 240 90 left"])
         self.assertEqual(self.states,["running","verified"]);self.assertFalse(handoffs(self.s))
+
+    async def test_pending_revision_cancel_mute_then_reopen_fresh_same_scope(self):
+        from computer_engine.runtime.active_c_handoff import handoffs
+        from computer_engine.runtime.multi_target_wire import cancel_message
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed
+        h,tx=self.followup(prior,relation="revise",final="synthetic revised goal")
+        reserved,r=await self.submit(h,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True,retained_final="a"*64))
+        await self.event("deferred")
+        # Actual Host mute sends BOTH exact retained correction and old
+        # foreground cancellation. No native freeze is kept.
+        await self.send(cancel_message(h,reserved))
+        await self.send(dict(seed._kouwen_exact_cancel[0]))
+        async with asyncio.timeout(2):
+            while self.states[-1]!="stopped":await asyncio.sleep(.01)
+        self.assertFalse(handoffs(self.s));self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"done")
+        self.fixture_voice_generation=2;self.states.clear();self.desired=2;self.release_continuation=None;self.first_wire_override=None
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        h,tx=self.transaction(3,source="voice",final="synthetic new goal after mic reopen")
+        _,r=await self.submit(h,tx);fresh=await self.accept(h,tx,r);await self.finish()
+        self.assertNotEqual(fresh["native_ref"]["task_id"],prior["task_id"])
+        self.assertEqual(len(self.physical()),2);self.assertEqual(self.states,["running","verified"])
+        # Stale old-generation request cannot use the same durable scope.
+        self.fixture_voice_generation=1
+        old_wire,_=self.transaction(4,source="voice")
+        count=len(self.posts);await self.send(old_wire);await self.event("unavailable")
+        self.assertEqual(len(self.posts),count)
+
+    async def test_new_voice_generation_fences_old_retained_revision_even_without_late_host_cancel(self):
+        from computer_engine.runtime.active_c_handoff import handoffs
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        h,tx=self.followup(prior,relation="revise",final="synthetic stale revision")
+        _,r=await self.submit(h,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True,retained_final="a"*64))
+        await self.event("deferred")
+        self.assertTrue(handoffs(self.s))
+        # Host old cancel intentionally delayed. A-only actual first grant
+        # of a different verified mic activation advances native fence.
+        self.fixture_voice_generation=2;self.first_wire_override=None
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        a,tx=self.transaction(3,source="voice",allowed=frozenset(),final="synthetic ordinary question")
+        _,r=await self.submit(a,tx);self.assertEqual(r["route"],"A")
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        answer=await self.event("claimed");self.assertEqual(answer["route"],"A")
+        async with asyncio.timeout(2):
+            while self.states[-1]!="stopped":await asyncio.sleep(.01)
+        self.assertFalse(handoffs(self.s));self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"done")
+        self.fixture_voice_generation=1
+        stale,_=self.followup(prior,seq=4,relation="revise",final="synthetic stale revision",utterance_id=h["utterance_id"])
+        count=len(self.posts);await self.send(stale);await self.event("unavailable");self.assertEqual(len(self.posts),count)
+        self.fixture_voice_generation=2;self.states.clear();self.desired=2;self.release_continuation=None;self.first_wire_override=None
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        fresh,tx=self.transaction(5,source="voice",final="synthetic fresh independent task")
+        _,r=await self.submit(fresh,tx);actual=await self.accept(fresh,tx,r);await self.finish()
+        self.assertNotEqual(actual["native_ref"]["task_id"],prior["task_id"])
+        self.assertEqual(self.states,["running","verified"]);self.assertEqual(len(self.physical()),2)
+
+    async def test_speech_hint_is_exact_temporary_fence_for_current_voice_goal_only(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        await self.start_c();await asyncio.wait_for(self.continuation_started.wait(),2)
+        rt=self.s._direct_owner_runtime;seed=self.s._kouwen_active_c_seed
+        d=dict(owner_generation=rt.selection.generation,scope_revision=rt.scope_epoch,generation=1,ordinal=23,active=True)
+        self.assertTrue(rt.connection_hint(d));self.assertTrue(rt.speech_hold_active(seed))
+        self.assertFalse(rt.connection_hint(dict(d,ordinal=22,active=False)))
+        self.assertTrue(rt.speech_hold_active(seed))
+        waiter=asyncio.create_task(rt.wait_speech_release(seed))
+        await asyncio.sleep(.02);self.assertFalse(waiter.done())
+        self.assertTrue(rt.connection_hint(dict(d,active=False)))
+        self.assertTrue(await asyncio.wait_for(waiter,1));self.assertFalse(rt.speech_hold_active(seed))
+        self.assertEqual(seed._c3_goal.state,"running");self.assertEqual(len(self.physical()),1)
+        self.release_continuation.set();self.desired=1
+        await self.finish();self.assertEqual(self.states,["running","verified"])
 
     async def test_user_voice_pause_real_job_then_continue_same_task(self):
         self.desired=3;self.release_continuation=asyncio.Event()

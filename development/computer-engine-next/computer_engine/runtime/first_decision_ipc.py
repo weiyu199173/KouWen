@@ -889,7 +889,13 @@ class FirstOwnerIPC:
                         if slot is None or not slot.bind_cancel(e.header,e.reserved):
                             if slot is not None:slot.cancel()
                             return None
-                    else:from .direct_c_handoff import observe_deferred
+                    else:
+                        from .direct_c_handoff import observe_deferred
+                        from .chained_trial import is_c3_trial
+                        rt=getattr(self.session,"_direct_owner_runtime",None)
+                        if is_c3_trial(getattr(getattr(rt,"selection",None),"c_trial",None)):
+                            from .active_c_handoff import bind_cooperative_cancel
+                            if not bind_cooperative_cancel(self.session,e.header,e.reserved):return None
                     def emit(value):
                         if valid_v2_reply(value):self._emit(value)
                     job=asyncio.create_task(observe_deferred(self.session,e.header,base,emit))

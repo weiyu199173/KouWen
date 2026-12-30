@@ -16,7 +16,9 @@ async def retain_and_freeze(o,result,claim,permit,prior):
     if coords is None:return CDispatchReceipt("not_admitted","exact selected C claim required")
     d,b,x=coords;rel=d.relation
     token=permit.accepted.get("retained_final")
-    if not native_required(o) or not hex64(token) or type(prior) is not NativeCTaskRef:
+    from .chained_trial import is_c3_trial
+    selected_c3=is_c3_trial(getattr(getattr(permit.runtime,"selection",None),"c_trial",None))
+    if (not selected_c3 and not native_required(o)) or not hex64(token) or type(prior) is not NativeCTaskRef:
         return CDispatchReceipt("final_not_queued","verified Host retention and native release capability required")
     def exact(r,c,old):
         return (r is result and c is claim and old==prior and permit.request_current()
@@ -61,7 +63,7 @@ async def observe_deferred(o,header,receipt,emit):
                     or receipt.get("execution_ref")!=expected or receipt.get("target_set_hash")!=header["target_set_hash"]
                     or not hex64(receipt.get("receipt_hash"))):return
         h=handoffs(o).get((header["profile_ref"],prior["task_id"]))
-        if (h is None or h.freeze_worker is None or rt is None or not native_required(o)
+        if (h is None or h.freeze_worker is None or rt is None or not h.cooperative and not native_required(o)
                 or header["request_id"] not in h.retired_requests
                 or asdict(h.prior)!=header["direct_grant"].get("prior_c")):return
         def live():
@@ -79,15 +81,23 @@ async def observe_deferred(o,header,receipt,emit):
         async with asyncio.timeout(left):
             await asyncio.shield(h.freeze_worker)
             lane=native_channel(o);f=native_factory(o)
-            if lane is None or lane.evidence is None or f is None or not h.seed.action_ledger.ready:return
+            if f is None or not h.seed.action_ledger.ready:return
+            if not h.cooperative and (lane is None or lane.evidence is None):return
             while live():
                 # Do not allocate another capture/idle polling loop. Register
                 # on actual frame metadata, then recheck before sleeping.
                 o._frame_meta_changed.clear()
                 frame=f.latest_frame;i=f.latest
                 def released(prior,seed,job,observed,identity,owner):
-                    return (live() and owner is o and prior==h.prior and seed is h.seed and job is h.job
-                        and lane.release_current(h,observed,identity))
+                    if not (live() and owner is o and prior==h.prior and seed is h.seed and job is h.job):return False
+                    if h.cooperative:
+                        from .c2_quiescence import idle_issue,ledger_issue
+                        pause=getattr(seed,"_c3_user_pause",None);floor=getattr(pause,"release_identity",None)
+                        return (pause is not None and pause.state=="paused" and floor is not None
+                                and identity.epoch==floor.epoch and identity.mapping==floor.mapping
+                                and identity.frame_seq>=floor.frame_seq and identity.captured_ns>=floor.captured_ns
+                                and h.job.done() and h.seed.action_ledger.ready and idle_issue(o) is None and ledger_issue(seed) is None)
+                    return lane.release_current(h,observed,identity)
                 def fresh(prior,seed,job,observed,identity,owner):
                     return (released(prior,seed,job,observed,identity,owner) and native_factory(o) is f
                         and f.latest_frame is observed and f.identity_for(observed,o)==identity
