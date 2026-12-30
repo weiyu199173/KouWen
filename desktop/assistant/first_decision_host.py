@@ -418,7 +418,9 @@ class HostFirstIngress:
                         r=="C" and rel in ("continue","revise") for r,rel in sel.allowed)) else None,
                     target_signature=getattr(scope,"target_signature",None),
                     **({"c3_new_goal":True} if transition and resume_new is None else {}),
-                    **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}))
+                    **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}),
+                    **({"c3_resume_suspended":sel.target.suspended_resume.token}
+                       if getattr(sel.target,"suspended_resume",None) is not None else {}))
             tx=None
             if sel.targets is not None:
                 from computer_engine.runtime.multi_target_route import TargetSet
@@ -643,7 +645,7 @@ class HostFirstIngress:
     def _cancel_retained_new(self,k):
         # A retained new goal owns no physical input yet. Cancel its exact
         # original native reservation, never a previous task's reference.
-        if k.transition not in ("replace","queue") or k.cancelled:return False
+        if k.transition not in ("replace","queue","suspend") or k.cancelled:return False
         k.cancelled=True
         message=dict(v=2,op="cancel",request_id=k.request_id,nonce=k.nonce,
                      header_hash=k.header_hash,target_set_hash=k.target_set_hash)
@@ -695,7 +697,7 @@ class HostFirstIngress:
             # The first decision has only selected a *new* logical TaskID,
             # and explicitly requested replacement or queue. It may wait
             # beyond that first model TTL, bounded by reviewed C3 scope.
-            if (transition not in ("replace","queue") or t.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+            if (transition not in ("replace","queue","suspend") or t.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS
                     or receipt["relation"]!="new" or target.alias!="new" or self.pending_c3_new() is not None
                     or t.header["direct_grant"].get("c3_new_goal") is not True
                     or (x.task_id,x.revision,x.prior_revision,x.native_task_id)!=(b.task_id,1,None,None)
@@ -1027,7 +1029,11 @@ class HostFirstIngress:
                     kept=self._retain_c_multi(t,receipt,env,target)
                     if kept is None:return None
                     return (kept.token,kept.deadline) if transition is not None else kept.token
-                message=tx.accept(receipt,now_ns=self._now(),current=authorize,retain=retain)
+                # A true parked restore is already quiescent: no new
+                # retained_final, no second first planning admission. The
+                # private grant names exact old top token and t1 identity.
+                restored="c3_resume_suspended" in t.header["direct_grant"]
+                message=tx.accept(receipt,now_ns=self._now(),current=authorize,retain=None if restored else retain)
                 if message is None:
                     self._mark(t,"rejected")
                     self._status(t,"route_not_authorized");return False
@@ -1036,8 +1042,8 @@ class HostFirstIngress:
             reply=await self._next(t)
             with self.host.lock:
                 from .native_c_trial import native_focus_trial
-                if (route=="C" and rel=="new" and receipt.get("target_alias")=="new"
-                        and native_focus_trial(tkt.scope.c_trial)
+                if (route=="C" and ((rel=="new" and receipt.get("target_alias")=="new" and native_focus_trial(tkt.scope.c_trial))
+                        or (restored and rel=="continue" and receipt.get("target_alias")=="t1" and tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS))
                         and reply.get("v")==2 and reply.get("op")=="retired" and reply.get("local_only") is True
                         and reply.get("request_id")==tkt.binding.request_id and reply.get("nonce")==reserved["nonce"]
                         and reply.get("header_hash")==reserved["header_hash"]
