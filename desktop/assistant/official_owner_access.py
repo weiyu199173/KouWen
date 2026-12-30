@@ -150,6 +150,26 @@ class OfficialOwnerAccess:
             s["stop"].set();listener,peer=s["listener"],s["peer"]
         _close(listener);_close(peer)
         return True
+
+    def yield_d_observation(self,current):
+        """An exact already-selected lazy D claim gets the original lane.
+
+        Only its existing read-only D observation may be retired. Never
+        preempt an actual D submission, explicit Stop, metadata setup or
+        unknown owner. No retry/proof substitution and no media action.
+        """
+        if not self._d_only or self._reviewed_d is None or not self._d_only_current() or current() is not True:return False
+        if self._lane.acquire(blocking=False):
+            self._lane.release()
+            return current() is True
+        with self._state_lock:s=self._state
+        if s is not None:
+            if s["op"]!="d-status":return False
+            if not self.retire(s["request"],op="d-status"):return False
+        if not self._lane.acquire(timeout=.35):return False
+        self._lane.release()
+        return current() is True
+
     def _wire(self,op,payload,request_id,current,admit,sent,terminal,stop=None):
         link=self.link
         if (op not in _OPS or not callable(current) or not callable(admit) or not callable(sent)

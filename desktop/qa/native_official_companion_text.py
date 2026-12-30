@@ -79,13 +79,17 @@ class NativeFirstInputBinding:
     audio_enabled:bool=True
     audio_transport:str="paired"
     c_trial:str|None=None
+    dsh_goal_digest:str|None=None
     def __post_init__(self):
-        from desktop.assistant.native_c_trial import valid_c_trial
+        from desktop.assistant.native_c_trial import valid_c_trial,C_TRIAL_GOAL_CONTINUOUS
+        from desktop.assistant.dsh_reviewed_descriptor import D_HEX
         prep=(self.preflight,self.prepare,self.retire_preparation,self.preparation_released)
         lifecycle=(self.revoke_owner,self.owner_released)
         if (type(self.audio_enabled) is not bool or not self.audio_enabled and self.prepare is None
                 or self.audio_transport not in ("paired","direct") or self.audio_transport=="direct" and (not self.audio_enabled or self.prepare is None)
                 or not valid_c_trial(self.c_trial) or self.c_trial is not None and self.audio_transport!="direct"
+                or self.dsh_goal_digest is not None and (self.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+                    or type(self.dsh_goal_digest) is not str or not D_HEX.fullmatch(self.dsh_goal_digest))
                 or not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit))
                 or self.capture_hint is not None and not callable(self.capture_hint)
                 or any(x is not None for x in prep) and not all(callable(x) for x in prep)
@@ -603,25 +607,27 @@ class CompanionHost(Host):
             retire_preparation=binding.retire_preparation,preparation_released=binding.preparation_released,
             revoke_owner=binding.revoke_owner,owner_released=binding.owner_released,
             current_ready_scope=binding.current_ready_scope,current_preflight_scope=binding.current_preflight_scope,
-            audio_enabled=binding.audio_enabled,audio_transport=binding.audio_transport,c_trial=binding.c_trial)
+            audio_enabled=binding.audio_enabled,audio_transport=binding.audio_transport,c_trial=binding.c_trial,
+            dsh_goal_digest=binding.dsh_goal_digest)
 
     def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real,capture_hint=None,
                                  preflight=None,prepare=None,retire_preparation=None,preparation_released=None,
                                  revoke_owner=None,owner_released=None,current_ready_scope=None,current_preflight_scope=None,
-                                 audio_enabled=True,audio_transport="paired",c_trial=None):
+                                 audio_enabled=True,audio_transport="paired",c_trial=None,dsh_goal_digest=None):
         # One explicit private NativeInteractionConsent -> original ordered
         # Capture -> paired signed ASR -> exact original Host admission.
         from desktop.assistant.continuous_listening import ListeningFixtureController
         from desktop.assistant.official_desktop_speech import OfficialListeningAsrAccess
         from desktop.assistant.ordinary_audio_consent import activated_listening_fixture,activated_listening_native,activated_listening_direct
         from desktop.assistant.direct_listening_asr import direct_recipient,DirectListeningAsrAccess
-        from desktop.assistant.native_c_trial import valid_c_trial,direct_input_matches
+        from desktop.assistant.native_c_trial import valid_c_trial,direct_input_matches,C_TRIAL_GOAL_CONTINUOUS
         from computer_engine.runtime.direct_first_provider import KEY_SLOT
         from desktop.voice.mic import Capture
         link=self.dsh
         direct=audio_transport=="direct"
         if (audio_transport not in ("direct","paired") or direct!=(self._native_direct_only and link is None)
                 or not valid_c_trial(c_trial) or c_trial is not None and not direct
+                or dsh_goal_digest is not None and (not direct or c_trial!=C_TRIAL_GOAL_CONTINUOUS)
                 or direct and (not real or not audio_enabled or prepare is None)
                 or not direct and (type(link) is not OfficialDesktopLink or link.is_loopback_fixture is real
                     or link.voice_preview or link.listening_native is not real)
@@ -634,7 +640,8 @@ class CompanionHost(Host):
                 # A configured fixed local receiver is not remote service
                 # availability or an audio grant. Only the explicit native
                 # activation admits a sealed utterance to the actual API.
-                return (scope.audio_receiver==direct_recipient() and scope.dsh_receiver is None
+                return (scope.audio_receiver==direct_recipient()
+                        and scope.dsh_goal_digest==dsh_goal_digest and (scope.dsh_receiver is None)==(dsh_goal_digest is None)
                         and scope.c_trial==c_trial and direct_input_matches(c_trial,scope.screen,scope.input,scope.target_signature,scope.target_label)
                         and bool(os.environ.get(KEY_SLOT)))
             return scope.audio_receiver is not None and OfficialListeningAsrAccess.native_recipient(link)==scope.audio_receiver
@@ -654,7 +661,7 @@ class CompanionHost(Host):
             if not audio_enabled or activation.scope.audio_receiver is None or not activation.authority_current():return False
             if direct:
                 if not audio_matches(activation.scope):return False
-                approval=activated_listening_direct(owner,activation,c_trial=c_trial)
+                approval=activated_listening_direct(owner,activation,c_trial=c_trial,dsh_goal_digest=dsh_goal_digest)
                 key=os.environ.get(KEY_SLOT)
                 if not key:return False
                 try:access=DirectListeningAsrAccess(approval,owner,key)

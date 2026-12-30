@@ -53,6 +53,11 @@ def peer_loop():
                 if not hmac.compare_digest(obj["proof"],mac(["kouwen-owner-admit-v3",nonce,req,op,g["payloadHash"]])) or sha(p)!=g["payloadHash"]:continue
                 record(op,"payload",taskId=p.get("scope",{}).get("taskId"),
                        revision=p.get("scope",{}).get("revision"),sessionId=p.get("scope",{}).get("sessionId"))
+                if (mode,op) in (("hold_observe","d-status"),("hold_d","d")):
+                    # Test only: keep the actual synthetic signed socket in
+                    # flight until the owning Host lets that operation end.
+                    s.recv(1)
+                    continue
                 if op=="status":
                     data=dict(first=None,dService=True,dReceiver={k:descriptor[k] for k in ("provider","model","reasoningEffort","endpoint","configuration")})
                     kind="status"

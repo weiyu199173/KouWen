@@ -13,7 +13,7 @@ from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
 from .first_decision import FIRST_VERBS,FirstDecisionAttempt
 from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,is_scroll_trial,scroll_trial_source_allowed)
 from .chained_trial import C2_FOCUS_CAPABILITY,C3_POINTER_CAPABILITY,is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,valid_c3_budget
-from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
+from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,hex64,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
 from freefall.commands import NORM1000
@@ -25,6 +25,8 @@ CAP_SLOT="KOUWEN_DIRECT_MAX_TOKENS"
 TRIAL_SLOT="KOUWEN_DIRECT_C_TRIAL"
 C3_ACTION_SLOT="KOUWEN_DIRECT_C3_MAX_ACTIONS"
 C3_SECONDS_SLOT="KOUWEN_DIRECT_C3_MAX_SECONDS"
+C3_D_SCOPE_SLOT="KOUWEN_DIRECT_C3_D_SCOPE"
+C3_D_CONFIG_SLOT="KOUWEN_DIRECT_C3_D_CONFIGURATION"
 MAX_FRAME_AGE_NS=3_000_000_000
 
 @dataclass(frozen=True,slots=True)
@@ -35,6 +37,8 @@ class DirectOwnerSelection:
     c_trial:str|None=None
     c3_max_actions:int|None=None
     c3_max_seconds:int|None=None
+    dsh_scope_sha256:str|None=None
+    dsh_configuration:str|None=None
     def __post_init__(self):
         if (type(self.generation) is not int or not 0<self.generation<2**63
                 or not self.clock_ref or self.clock_ref!=local_clock_ref() or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384):
@@ -46,6 +50,9 @@ class DirectOwnerSelection:
                 raise ValueError("explicit bounded reviewed C3 goal resources required")
         elif self.c3_max_actions is not None or self.c3_max_seconds is not None:
             raise ValueError("C3 resources only on selected C3 owner")
+        if (self.dsh_scope_sha256 is None)!=(self.dsh_configuration is None) or self.dsh_scope_sha256 is not None and (
+                not is_c3_trial(self.c_trial) or not hex64(self.dsh_scope_sha256) or not hex64(self.dsh_configuration)):
+            raise ValueError("exact separately reviewed C3 D-only scope required")
 
 def selection_from_environment():
     mode=os.environ.get(DIRECT_MARKER)
@@ -56,7 +63,8 @@ def selection_from_environment():
         has_budget=C3_ACTION_SLOT in os.environ or C3_SECONDS_SLOT in os.environ
         if is_c3_trial(trial)!=has_budget:raise ValueError("C3 resource selection mismatch")
         return DirectOwnerSelection(int(os.environ[GENERATION_SLOT]),os.environ[CLOCK_SLOT],int(os.environ[CAP_SLOT]),trial,
-            int(os.environ[C3_ACTION_SLOT]) if has_budget else None,int(os.environ[C3_SECONDS_SLOT]) if has_budget else None)
+            int(os.environ[C3_ACTION_SLOT]) if has_budget else None,int(os.environ[C3_SECONDS_SLOT]) if has_budget else None,
+            os.environ.get(C3_D_SCOPE_SLOT),os.environ.get(C3_D_CONFIG_SLOT))
     except (KeyError,ValueError,TypeError):raise ValueError("direct owner selection unavailable") from None
 
 def configure_direct_owner(cfg,selection):
@@ -235,7 +243,8 @@ class DirectOwnerBootstrap:
                 and (g["input"]!="selected-display" or self.owner.mode=="drive" and self.owner.consent is True))
     @staticmethod
     def key(h,g):
-        return (h["profile_ref"],h["project_ref"],g["configuration"],g["dsh_configuration"],g["screen"],g["input"],g.get("target_signature"))
+        return (h["profile_ref"],h["project_ref"],g["configuration"],g["dsh_configuration"],g["screen"],g["input"],g.get("target_signature"))+(
+            (g["dsh_scope_sha256"],) if "dsh_scope_sha256" in g else ())
     def channel_current(self):return self.live()
     def cancel_connection_warm(self):
         task=self._cold_warm_task
@@ -281,16 +290,21 @@ class DirectOwnerBootstrap:
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
-        if {"c3_new_goal","c3_reobserve_new"}&set(g) and not is_c3_trial(self.selection.c_trial):return None
+        if {"c3_new_goal","c3_reobserve_new","dsh_scope_sha256"}&set(g) and not is_c3_trial(self.selection.c_trial):return None
         if is_direct_trial(self.selection.c_trial):
             grants={tuple(row) for row in g["allowed"]}
             c3=is_c3_trial(self.selection.c_trial)
             permitted={("A",None)}
+            d_enabled=c3 and self.selection.dsh_scope_sha256 is not None
+            if d_enabled:
+                if (g.get("dsh_scope_sha256"),g["dsh_configuration"])!=(self.selection.dsh_scope_sha256,self.selection.dsh_configuration):return None
+                permitted.update({("D","new"),("D","continue"),("D","revise")})
+            elif g.get("dsh_scope_sha256") is not None or g["dsh_configuration"] is not None:return None
             if direct_trial_source_allowed(self.selection.c_trial,header["source"]):
                 permitted.add(("C","new"))
                 if c3:permitted.update({("C","continue"),("C","revise")})
             if (not multi or g["screen"]!="selected-display" or g["input"]!="selected-display"
-                    or not g.get("target_signature") or g["dsh_configuration"] is not None
+                    or not g.get("target_signature")
                     or not {("A",None)}<=grants<=permitted
                     or is_chain_trial(self.selection.c_trial) and any(r=="C" for r,_ in grants)
                        and (C3_POINTER_CAPABILITY if c3 else C2_FOCUS_CAPABILITY) not in self.owner.capabilities):
@@ -299,9 +313,12 @@ class DirectOwnerBootstrap:
                 if ("prior_c" in g or any(t["alias"]!="new" or t["allowed"]!=[["C","new"]] for t in header["targets"])):
                     return None
             else:
-                if any((t["alias"]=="new" and t["allowed"]!=[["C","new"]])
-                       or (t["alias"]!="new" and (t["alias"]!="t1" or not {tuple(a) for a in t["allowed"]}<=
-                           {("C","continue"),("C","revise")})) for t in header["targets"]):return None
+                def exact_target(t):
+                    pairs={tuple(a) for a in t["allowed"]}
+                    if t["alias"]=="new":return bool(pairs) and pairs<=({("C","new"),("D","new")} if d_enabled else {("C","new")})
+                    if any(r=="C" for r,_ in pairs):return t["alias"]=="t1" and pairs<={("C","continue"),("C","revise")}
+                    return d_enabled and bool(pairs) and pairs<={("D","continue"),("D","revise")}
+                if not all(exact_target(t) for t in header["targets"]):return None
                 previous=self._c2_last_transfer
                 old_goal=getattr(previous[3],"_c3_goal",None) if previous is not None else None
                 # Do not orphan an independent unfinished logical goal by
@@ -312,10 +329,10 @@ class DirectOwnerBootstrap:
                     if slot is None or not slot.matches_fresh(header):return None
                 elif initial:
                     if slot is not None:return None
-                elif (any(t["alias"]=="new" for t in header["targets"]) and
+                elif (any(t["alias"]=="new" and ["C","new"] in t["allowed"] for t in header["targets"]) and
                       (slot is not None or old_goal is not None and old_goal.state not in ("completed","stopped"))):
                     return None
-                if not fresh and any(t["alias"]=="t1" for t in header["targets"])!=("prior_c" in g):return None
+                if not fresh and any(t["native_task_id"] is not None for t in header["targets"])!=("prior_c" in g):return None
                 if "prior_c" in g:
                     from dataclasses import asdict
                     if previous is None:return None
@@ -401,7 +418,8 @@ class DirectOwnerBootstrap:
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
                     on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial,
                     prior_verified_scroll=prior_scroll,allow_new_transition=g.get("c3_new_goal") is True,
-                    retained_goal=self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else None)
+                    retained_goal=self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else None,
+                    c3_d_enabled=is_c3_trial(self.selection.c_trial) and self.selection.dsh_scope_sha256 is not None)
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return None

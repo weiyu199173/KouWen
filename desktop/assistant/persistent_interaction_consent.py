@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from .session import Assistant
 from . import delegation
+from .dsh_reviewed_descriptor import DshGoalReview,D_ENDPOINT
 from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,C3_ACTION_PROFILE,goal_budget_valid,valid_c_trial
 
 _SCHEMA=1
@@ -21,6 +22,8 @@ _TRIAL_SCHEMA=5
 _VOICE_TRIAL_SCHEMA=6
 _MULTIACTION_TRIAL_SCHEMA=7
 _GOAL_TRIAL_SCHEMA=8
+_GOAL_D_SCHEMA=9
+_GOAL_D_PURPOSE="continuous-goal-dsh-execution"
 _NATIVE_REVIEW_MINT=object()
 _PURPOSE="ordinary-continuous-interaction"
 _MATCH=re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
@@ -67,6 +70,8 @@ class InteractionScope:
     c_trial:str|None=None
     c3_max_actions:int|None=None
     c3_max_seconds:int|None=None
+    dsh_goal_digest:str|None=None
+    dsh_goal_review:DshGoalReview|None=field(default=None,compare=False,repr=False)
     def __post_init__(self):
         if (self.audio_receiver is not None and type(self.audio_receiver) is not InteractionReceiver
                 or self.audio_receiver is None and (self.input!="none" or self.dsh_receiver is not None)
@@ -78,7 +83,15 @@ class InteractionScope:
                 or not valid_c_trial(self.c_trial)
                 or not goal_budget_valid(self.c_trial,self.c3_max_actions,self.c3_max_seconds)
                 or self.c_trial is not None and (self.screen!="selected-display" or self.input!="selected-display"
-                    or self.target_signature is None or self.audio_receiver is None or self.dsh_receiver is not None)
+                    or self.target_signature is None or self.audio_receiver is None
+                    or self.dsh_receiver is not None and self.dsh_goal_digest is None)
+                or self.dsh_goal_digest is not None and (self.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+                    or type(self.dsh_goal_digest) is not str or not _HASH.fullmatch(self.dsh_goal_digest)
+                    or self.dsh_receiver is None or self.dsh_receiver.provider not in ("deepseek-official","deepseek-account")
+                    or self.dsh_receiver.endpoint!=D_ENDPOINT)
+                or self.dsh_goal_review is not None and (type(self.dsh_goal_review) is not DshGoalReview
+                    or self.dsh_goal_review.digest()!=self.dsh_goal_digest or self.dsh_receiver is None
+                    or self.dsh_receiver.value()!={k:self.dsh_goal_review.value()[k] for k in ("provider","endpoint","configuration")})
                 or self.target_signature is not None and (self.screen!="selected-display"
                     or type(self.target_signature) is not str or not _HASH.fullmatch(self.target_signature))
                 or self.target_label is not None and (self.target_signature is None or type(self.target_label) is not str
@@ -108,7 +121,10 @@ class InteractionScope:
                     else _MULTIACTION_TRIAL_SCHEMA if self.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION
                     else _VOICE_TRIAL_SCHEMA if self.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL else _TRIAL_SCHEMA)
             value.update(schema=schema,c_trial=self.c_trial)
-            if schema==_GOAL_TRIAL_SCHEMA:value.update(c3_max_actions=self.c3_max_actions,c3_max_seconds=self.c3_max_seconds,action_profile=C3_ACTION_PROFILE)
+            if schema==_GOAL_TRIAL_SCHEMA:
+                value.update(c3_max_actions=self.c3_max_actions,c3_max_seconds=self.c3_max_seconds,action_profile=C3_ACTION_PROFILE)
+                if self.dsh_goal_digest is not None:
+                    value.update(schema=_GOAL_D_SCHEMA,purpose=_GOAL_D_PURPOSE,dsh_goal_digest=self.dsh_goal_digest)
         body=json.dumps(value,ensure_ascii=True,sort_keys=True,separators=(",",":"))
         if len(body)>2048:raise ValueError("oversize interaction scope")
         return body
@@ -119,14 +135,15 @@ class InteractionScope:
         common={"schema","purpose","microphone","audio_receiver","model_receiver","screen","input"}
         if type(v) is not dict or type(v.get("schema")) is not int:raise ValueError("scope policy changed")
         schema=v["schema"]
-        if schema not in (_SCHEMA,_SPLIT_SCHEMA,_TARGET_SCHEMA,_KEYBOARD_SCHEMA,_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA,_MULTIACTION_TRIAL_SCHEMA,_GOAL_TRIAL_SCHEMA):raise ValueError("scope policy changed")
-        split=schema==_SPLIT_SCHEMA or schema==_TARGET_SCHEMA and "dsh_receiver" in v
+        if schema not in (_SCHEMA,_SPLIT_SCHEMA,_TARGET_SCHEMA,_KEYBOARD_SCHEMA,_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA,_MULTIACTION_TRIAL_SCHEMA,_GOAL_TRIAL_SCHEMA,_GOAL_D_SCHEMA):raise ValueError("scope policy changed")
+        split=schema in (_SPLIT_SCHEMA,_GOAL_D_SCHEMA) or schema==_TARGET_SCHEMA and "dsh_receiver" in v
         keyboard=schema==_KEYBOARD_SCHEMA
-        trial=schema in (_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA,_MULTIACTION_TRIAL_SCHEMA,_GOAL_TRIAL_SCHEMA)
+        trial=schema in (_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA,_MULTIACTION_TRIAL_SCHEMA,_GOAL_TRIAL_SCHEMA,_GOAL_D_SCHEMA)
         targeted=trial or schema==_TARGET_SCHEMA or keyboard and "target_signature" in v
         expected=(common|({"dsh_receiver","dsh_media"} if split else set())|({"target_signature"} if targeted else set())
-                  |({"c_trial"} if trial else set())|({"c3_max_actions","c3_max_seconds","action_profile"} if schema==_GOAL_TRIAL_SCHEMA else set()))
-        if (set(v)!=expected or v["purpose"]!=_PURPOSE or v["microphone"]!=("none" if keyboard else "complete-final-only")
+                  |({"c_trial"} if trial else set())|({"c3_max_actions","c3_max_seconds","action_profile"} if schema in (_GOAL_TRIAL_SCHEMA,_GOAL_D_SCHEMA) else set())
+                  |({"dsh_goal_digest"} if schema==_GOAL_D_SCHEMA else set()))
+        if (set(v)!=expected or v["purpose"]!=(_GOAL_D_PURPOSE if schema==_GOAL_D_SCHEMA else _PURPOSE) or v["microphone"]!=("none" if keyboard else "complete-final-only")
                 or keyboard and v["audio_receiver"] is not None
                 or split and v["dsh_media"]!="approved-goal-text-only"
                 or targeted and (type(v["target_signature"]) is not str or not _HASH.fullmatch(v["target_signature"]))):
@@ -137,7 +154,7 @@ class InteractionScope:
         scope=cls(None if keyboard else receiver(v["audio_receiver"]),receiver(v["model_receiver"]),v["screen"],v["input"],
                   receiver(v["dsh_receiver"]) if split else None,
                   target_signature=v["target_signature"] if targeted else None,c_trial=v["c_trial"] if trial else None,
-                  c3_max_actions=v.get("c3_max_actions"),c3_max_seconds=v.get("c3_max_seconds"))
+                  c3_max_actions=v.get("c3_max_actions"),c3_max_seconds=v.get("c3_max_seconds"),dsh_goal_digest=v.get("dsh_goal_digest"))
         if scope.canonical()!=text:raise ValueError("noncanonical saved scope")
         return scope
 
@@ -367,6 +384,9 @@ def native_interaction_review_text(scope):
                 "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
                 "\n屏幕范围："+ranges[scope.screen]+selected_target+"\n系统许可、选取目标、停止和撤权仍有效；服务可能计费。")
     if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+        if scope.dsh_goal_digest is not None:
+            if type(scope.dsh_goal_review) is not DshGoalReview:raise ValueError("actual reviewed D descriptor required")
+            dsh+="\n"+scope.dsh_goal_review.summary()+"\n仅首次专业委托时准备官方工作台；普通问答、电脑操作和开麦不启用或查询 DSH。"
         return ("持续目标操作范围：开麦到关麦为一次语音控制会话；键盘主动发送独立。"
                 "既有范围内明确指令可发起、接续或改口同一任务，不逐动作重复确认。"
                 "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
@@ -374,7 +394,8 @@ def native_interaction_review_text(scope):
                 "\n首脑仅使用主动文字、完整有效语段、必要任务上下文及选定显示器最新压缩画面。"
                 "当前原生输入范围：指针移动、单双击、有限拖动与滚轮、非安全真实焦点内短文本及经核实导航回车。"
                 f"本次运行资源预算 {scope.c3_max_actions} 个动作、{scope.c3_max_seconds//60} 分钟；预算不足暂停并保留同一目标，不视为任务完成。"
-                "不允许后台输入、密码字段、任意快捷键、系统命令或越权对外操作；本独立原生候选不启用 DSH。"
+                "不允许后台输入、密码字段、任意快捷键、系统命令或越权对外操作。"+
+                (dsh if scope.dsh_goal_digest is not None else "本独立原生候选不启用 DSH。")+
                 "每步真实核验与目标完成分离；未知动作不重放。关麦结束语音控制，停止（Stop）、撤权与系统许可有效。"
                 "\n屏幕范围："+ranges[scope.screen]+"\n输入范围："+ranges[scope.input]+selected_target+
                 "\n已有旧范围不自动继承此目标范围；不会发送本机焦点字段内容或窗口身份，服务可能计费。")

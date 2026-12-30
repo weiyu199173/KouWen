@@ -32,7 +32,7 @@ from desktop.qa import native_official_companion_text as companion
 from desktop.qa.test_direct_native_launcher import CLOCK, Process, Writer
 
 
-def config_at(root,*,c_trial=None):
+def config_at(root,*,c_trial=None,d_only_candidate=None):
     p=root/"verified-python"
     n=root/"verified-owner"
     p.write_bytes(b"synthetic installed interpreter")
@@ -40,10 +40,12 @@ def config_at(root,*,c_trial=None):
     engine=root/"engine"
     engine.mkdir(mode=0o700)
     sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
-    return InstalledDirectSelection(p,sha(p),n,sha(n),engine,8765,None,None,None,
+    cfg=None if d_only_candidate is None else d_only_candidate.config
+    return InstalledDirectSelection(p,sha(p),n,sha(n),engine,8765,
+        None if cfg is None else cfg.workspace_id,None if cfg is None else cfg.workspace_path,None if cfg is None else cfg.agent_preset,
         screen="selected-display",input="none" if c_trial is None else "selected-display",display=2,target_signature="c"*64,
-        target_label="Synthetic selected display",dsh_enabled=False,audio_enabled=True,
-        audio_transport="direct",c_trial=c_trial)
+        target_label="Synthetic selected display",dsh_enabled=cfg is not None,audio_enabled=True,
+        audio_transport="direct",c_trial=c_trial,d_only_candidate=d_only_candidate)
 
 
 class AOnlyWriter(Writer):
@@ -103,9 +105,11 @@ class AOnlyWriter(Writer):
 class StandaloneIntegration(unittest.TestCase):
     c_trial=None
     capture_with_driver=False
+    d_only_candidate=None
+    def d_only_launcher(self,root):return None
     def setUp(self):
         root=Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.config=config_at(root,c_trial=self.c_trial)
+        self.config=config_at(root,c_trial=self.c_trial,d_only_candidate=getattr(self,"d_only_candidate",None))
         self.h=companion.CompanionHost(Assistant(root/"profile.sqlite3"),dsh=None,dsh_text_only=True,
                                        native_direct_only=True)
         self.enterContext(patch.dict(os.environ,{KEY_SLOT:"synthetic-not-a-real-key"}))
@@ -154,7 +158,7 @@ class StandaloneIntegration(unittest.TestCase):
                 drive_selected=kw["drive_selected"],direct_review=kw["direct_review"],display=kw["display"])
             p=Process(reader,writer,pipe);self.processes.append(p);return p
         self.enterContext(patch("desktop.assistant.direct_native_launcher.OwnerGeneration.launch",side_effect=launch))
-        self.launcher=DirectNativeLauncher(self.h,None,self.config)
+        self.launcher=DirectNativeLauncher(self.h,None,self.config,d_only_launcher=getattr(self,"d_only_launcher",lambda _root:None)(root))
         self.addCleanup(self.launcher.close)
         self.addCleanup(self.h.begin_shutdown)
         self.binding=self.launcher.binding()

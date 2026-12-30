@@ -13,6 +13,8 @@ from .persistent_interaction_consent import InteractionReceiver, InteractionScop
 from .official_desktop_speech import OfficialListeningAsrAccess
 from .official_owner_access import OfficialOwnerAccess
 from .official_first_dsh import OfficialDshConfiguration
+from .direct_dsh_lazy import DOnlyPairLauncher,DshSetupCandidate,LazyDshOwner
+from .dsh_reviewed_descriptor import DshGoalReview
 from .native_first_application import NativeFirstApplication, NativeFirstCapability
 from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,C3_ACTION_PROFILE,C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS,native_review_matches,valid_c_trial,direct_input_matches
 from computer_engine.runtime.direct_first_provider import DirectFirstReceiver, KEY_SLOT, NAME
@@ -28,7 +30,8 @@ def direct_keyboard_scope(screen,signature=None,label=None):
                             target_signature=signature,target_label=label)
 
 
-def direct_voice_scope(screen,signature=None,label=None,*,c_trial=None,c3_max_actions=None,c3_max_seconds=None):
+def direct_voice_scope(screen,signature=None,label=None,*,c_trial=None,c3_max_actions=None,c3_max_seconds=None,
+                       d_only_candidate=None):
     """Independent voice + text; C1 range requires a fresh exact scope."""
     if c_trial==C_TRIAL_GOAL_CONTINUOUS and c3_max_actions is None and c3_max_seconds is None:
         c3_max_actions,c3_max_seconds=C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS
@@ -36,9 +39,15 @@ def direct_voice_scope(screen,signature=None,label=None,*,c_trial=None,c3_max_ac
     if not direct_input_matches(c_trial,screen,input_range,signature,label):
         raise ValueError("exact explicit direct interaction range required")
     from .direct_listening_asr import direct_recipient
-    r=DirectFirstReceiver()
+    r=DirectFirstReceiver();extra={}
+    if d_only_candidate is not None:
+        if type(d_only_candidate) is not DshSetupCandidate or c_trial!=C_TRIAL_GOAL_CONTINUOUS:
+            raise ValueError("explicit C3 D-only reviewed candidate required")
+        d=d_only_candidate.config
+        extra=dict(dsh_receiver=InteractionReceiver(d.provider,d.endpoint,d.configuration),
+                   dsh_goal_digest=d_only_candidate.digest,dsh_goal_review=DshGoalReview.from_descriptor(d_only_candidate.descriptor()))
     return InteractionScope(direct_recipient(),InteractionReceiver(r.provider,r.endpoint,r.configuration),screen,input_range,
-                            target_signature=signature,target_label=label,c_trial=c_trial,c3_max_actions=c3_max_actions,c3_max_seconds=c3_max_seconds)
+                            target_signature=signature,target_label=label,c_trial=c_trial,c3_max_actions=c3_max_actions,c3_max_seconds=c3_max_seconds,**extra)
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -62,6 +71,7 @@ class InstalledDirectSelection:
     audio_enabled:bool=True
     audio_transport:str="paired"
     c_trial:str|None=None
+    d_only_candidate:DshSetupCandidate|None=field(default=None,repr=False)
     def __post_init__(self):
         # Explicit installed paths/digests and user-selected official workspace.
         # No search for a running brain, key, private DSH files or workspace.
@@ -73,8 +83,13 @@ class InstalledDirectSelection:
                 or self.audio_transport not in ("paired","direct")
                 or not valid_c_trial(self.c_trial)
                 or self.c_trial is not None and (self.audio_transport!="direct" or self.display is None)
-                or self.audio_transport=="direct" and (not self.audio_enabled or self.dsh_enabled
+                or self.audio_transport=="direct" and (not self.audio_enabled
+                    or self.dsh_enabled!=(self.d_only_candidate is not None)
                     or not direct_input_matches(self.c_trial,self.screen,self.input,self.target_signature,self.target_label))
+                or self.d_only_candidate is not None and (type(self.d_only_candidate) is not DshSetupCandidate
+                    or self.c_trial!=C_TRIAL_GOAL_CONTINUOUS or self.audio_transport!="direct"
+                    or not self.dsh_enabled or (self.workspace_id,self.workspace_path,self.agent_preset)!=
+                        (self.d_only_candidate.config.workspace_id,self.d_only_candidate.config.workspace_path,self.d_only_candidate.config.agent_preset))
                 or not self.audio_enabled and (self.dsh_enabled or self.input!="none")
                 or type(self.tokens) is not int or not 1<=self.tokens<=16384
                 or not ((not self.dsh_enabled and (self.workspace_id,self.workspace_path,self.agent_preset)==(None,None,None))
@@ -114,13 +129,16 @@ class DirectNativeLauncher:
     # Metadata refresh is local authenticated official IPC only, never a
     # model call or media. All UI and Host hot paths use the immutable sample.
     METADATA_TTL=80.
-    def __init__(self,host,gateway,config:InstalledDirectSelection):
+    def __init__(self,host,gateway,config:InstalledDirectSelection,*,d_only_launcher=None):
         if (type(config) is not InstalledDirectSelection or host.dsh is not gateway
                 or config.runtime_home==host.assistant.path.parent.resolve()):
             raise ValueError("installed original paired Host required")
         direct=config.audio_transport=="direct"
         if direct!=(gateway is None and getattr(host,"_native_direct_only",False) is True):
             raise ValueError("exact direct-only or paired Host required")
+        if (config.d_only_candidate is None)!=(d_only_launcher is None) or d_only_launcher is not None and type(d_only_launcher) is not DOnlyPairLauncher:
+            raise ValueError("exact private D-only launcher requires explicit candidate")
+        self._d_only_launcher=d_only_launcher
         self.host,self.gateway,self.config=host,gateway,config
         self.official_process=None if direct else gateway.process
         self.profile=host.assistant;self.project=host.dsh_project
@@ -185,7 +203,7 @@ class DirectNativeLauncher:
         return OfficialDshConfiguration(d["workspaceId"],d["workspacePath"],d["agentPreset"],d["provider"],d["model"],
             d["reasoningEffort"],d["configuration"],d["endpoint"])
     async def _metadata_loop(self):
-        if not self.config.dsh_enabled:return
+        if not self.config.dsh_enabled or self.config.audio_transport=="direct":return
         while self._base_current():
             try:
                 m=await asyncio.to_thread(self._read_metadata)
@@ -197,14 +215,14 @@ class DirectNativeLauncher:
             except Exception:pass # absence/expiry is not a grant
             await asyncio.sleep(15. if self._meta is not None else 2.)
     def describe_d(self):
-        if not self.config.dsh_enabled:return None
+        if not self.config.dsh_enabled or self.config.audio_transport=="direct":return None
         with self.lock:
             return self._meta if self._base_current() and time.monotonic()-self._meta_at<self.METADATA_TTL else None
     def selected(self):
         if not self._base_current() or not os.environ.get(KEY_SLOT) or not local_clock_ref():return None
         if self.config.audio_transport=="direct":
             return direct_voice_scope(self.config.screen,self.config.target_signature,self.config.target_label,
-                                      c_trial=self.config.c_trial)
+                                      c_trial=self.config.c_trial,d_only_candidate=self.config.d_only_candidate)
         asr=OfficialListeningAsrAccess.native_recipient(self.gateway) if self.config.audio_enabled else None
         # Scope preserves the last *actual positively verified* recipient;
         # describe_d() separately expires authorization for D submissions.
@@ -247,7 +265,8 @@ class DirectNativeLauncher:
             True,self.config.tokens,dsh_receiver=s.scope.dsh_receiver,
             target_signature=s.scope.target_signature,target_label=s.scope.target_label,
             context_allowed=True,multi_target=True,audio_enabled=self.config.audio_enabled,audio_transport=self.config.audio_transport,
-            c_trial=self.config.c_trial, **({"c3_max_actions":s.scope.c3_max_actions,"c3_max_seconds":s.scope.c3_max_seconds} if s.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}))
+            c_trial=self.config.c_trial,dsh_goal_digest=s.scope.dsh_goal_digest,dsh_goal_review=s.scope.dsh_goal_review,
+            **({"c3_max_actions":s.scope.c3_max_actions,"c3_max_seconds":s.scope.c3_max_seconds} if s.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}))
     def _current_capability(self,s,value):
         return value is not None and self._capability(s)==value and value.selection is s.selection
     def _authorize(self,s,ticket,proposal,reserved,c_prior,d_prior):
@@ -330,7 +349,8 @@ class DirectNativeLauncher:
                 clock=local_clock_ref()
                 selected=DirectOwnerSelection(s.generation,clock,self.config.tokens,
                     **({"c_trial":self.config.c_trial} if self.config.c_trial is not None else {}),
-                    **({"c3_max_actions":a.scope.c3_max_actions,"c3_max_seconds":a.scope.c3_max_seconds} if a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}))
+                    **({"c3_max_actions":a.scope.c3_max_actions,"c3_max_seconds":a.scope.c3_max_seconds} if a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}),
+                    **({"dsh_scope_sha256":a.scope.dsh_goal_digest,"dsh_configuration":a.scope.dsh_receiver.configuration} if a.scope.dsh_goal_digest is not None else {}))
                 receiver=DirectFirstReceiver()
                 review=dict(receiver=dict(provider=receiver.provider,provider_name=receiver.provider_name,
                     endpoint=receiver.endpoint,configuration=receiver.configuration,owner_generation=s.generation),
@@ -390,15 +410,24 @@ class DirectNativeLauncher:
             if not await asyncio.wait_for(await_ready(),60.) or not a.starting_current():return failed("ownerGateRejected")
             if metric is not None:metric.owner_ready()
             stage="attach"
+            paired_d=self.config.dsh_enabled and self.config.audio_transport!="direct"
+            lazy=None
+            if self._d_only_launcher is not None:
+                candidate=self.config.d_only_candidate
+                def reviewed(c):
+                    # Durable owner authority, independent of transient mic.
+                    return (c==candidate and self.state is s and not s.retiring and self._base_current()
+                            and s.scope.dsh_goal_digest==c.digest and a.owner_scope_current())
+                lazy=LazyDshOwner(candidate,review_current=reviewed,launch=self._d_only_launcher.launch)
             app=NativeFirstApplication(self.host,self.gateway,pipe=pipe,loop=self.loop,owner_generation=s.generation,
                 clock_ref=clock,ttl_ns=60_000_000_000,capability=lambda:self._capability(s),
                 capability_current=lambda c:self._current_capability(s,c),os_permission=self.os_permission,
                 authorize_owner=lambda *args:self._authorize(s,*args),claimed_c_current=lambda *args:self._claimed(s,*args),
                 retire_input=lambda selection,reason:None,stop_c=lambda *args:self._stop_c(s,*args),
                 close_owner=lambda:self._release(s),
-                dsh_describe=self.describe_d if self.config.dsh_enabled else None,
-                dsh_dispatch=self.access.dispatch if self.config.dsh_enabled else None,
-                dsh_owner_access=self.access if self.config.dsh_enabled else None)
+                dsh_describe=self.describe_d if paired_d else None,
+                dsh_dispatch=self.access.dispatch if paired_d else None,
+                dsh_owner_access=self.access if paired_d else None,lazy_dsh_owner=lazy)
             s.application=app
             if not self.host.attach_prepared_native_first_application(self.owner,a,app):return failed("ownerAttachRejected")
             s.poller=asyncio.create_task(self._poll(s));s.monitor=asyncio.create_task(self._monitor(s))
@@ -535,9 +564,10 @@ class DirectNativeLauncher:
             # preflight() independently checks exactly the same selection.
             # Only periodic authoritative reads use these combined checks.
             current_ready_scope=self.ready,current_preflight_scope=self.preflight,audio_enabled=self.config.audio_enabled,
-            audio_transport=self.config.audio_transport,c_trial=self.config.c_trial),self.close)
+            audio_transport=self.config.audio_transport,c_trial=self.config.c_trial,
+            dsh_goal_digest=None if self.config.d_only_candidate is None else self.config.d_only_candidate.digest),self.close)
 
-def installed_factory(config):
+def installed_factory(config,*,d_only_launcher=None):
     if type(config) is not InstalledDirectSelection:raise ValueError("installed configuration required")
-    def create(host,gateway):return DirectNativeLauncher(host,gateway,config).binding()
+    def create(host,gateway):return DirectNativeLauncher(host,gateway,config,d_only_launcher=d_only_launcher).binding()
     return create

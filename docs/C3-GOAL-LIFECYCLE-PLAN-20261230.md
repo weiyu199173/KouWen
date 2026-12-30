@@ -81,3 +81,5 @@ D-only完整官方RC1源代码候选：沿ec71136必要工作区资源适配及�
 - 当前无叩问或DSH应用启动，不采集用户屏幕/麦克风、不做预设脚本/坐标或固定话术。由负责人下次自然下达未知持续目标；真正验收整体目标、连续观测/规划/执行、自然改口/Stop、真实反馈和A不被破坏，不将单个动作完成视为整个任务。
 
 07:59 最后10秒圈选exact原native回归3/3通过，正面10000ms/错误旧2500ms拒绝并清理/Stop/范围确认；此前完整原native core27/27及Linux helper11/11，最终release与独立安装SHA一致。C3-only固定候选已通知负责人等待其自定未知任务，仍不启动应用。旧2.5秒候选与旧C1/C2原样保留。
+
+08:00 D-only 主脑原Host独立源码推进：schema9必须真实选定工作区/模型/preset/接收端及正审核descriptor digest，旧C3-only schema8不继承、不开放D；一次主脑首决策严格A/C/D（D完整结尾），实际已接纳D transfer到同一个原Host独立有界派发槽，冷D不占A/C FIFO，不启动无关DSH；原签名IPC现在只允许已确认自己的在途只读状态观察退让给新的D review，不抢占已经发送的D，原2秒owner heartbeat边界保持不变。原官方完整Session CAS、新建与同Task/Session revise、exact冷启动Stop不发goal、完整语段已接纳D不因后续关麦误撤权。新旧Host/transport回归53/53，engine选择/原V2 wire26/26（合成私有进程/MockTransport，无真实用户DSH/模型/物理设备）。独立CLI、真正metadata setup/官方正常退出证明仍须由用户实际配置后另验收；默认C3-only仍禁D。此次源提交后固定C3盲测工作树和已安装包保持4c49113/fd09dce9完全不变，不要求真人小里程碑。

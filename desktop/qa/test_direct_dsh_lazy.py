@@ -115,6 +115,31 @@ class DOnlyWire(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(admitted,[scope]);self.assertEqual(payload_ops(link),["d"])
         self.assertFalse((link.root/"grant.json").exists());self.assertFalse((link.root/"bridge.sock").exists())
 
+    async def test_selected_review_yields_only_own_existing_read_only_observation(self):
+        from desktop.assistant.official_dsh_observation import SCOPE_FIELDS
+        link=peer(self,CANDIDATE.digest,mode="hold_observe");access=link.native_owner_access()
+        raw=dict(submission_scope(),endpoint=D_ENDPOINT,createdAt=12345,messageId="fixture-owned-original",insertionSeq=1)
+        scope={k:raw[k] for k in SCOPE_FIELDS}
+        task=asyncio.create_task(access.observe_d(scope,lambda:True))
+        self.addCleanup(task.cancel)
+        async with asyncio.timeout(4):
+            while "d-status" not in payload_ops(link):await asyncio.sleep(.02)
+        self.assertTrue(await asyncio.to_thread(access.yield_d_observation,lambda:True))
+        self.assertEqual((await task)["status"],"unavailable")
+        self.assertIsNotNone(await asyncio.to_thread(access.status,lambda:True))
+        self.assertEqual(payload_ops(link),["d-status","status"])
+        # Actual already-sent synthetic D is never displaced by another
+        # review. No fake second Session, receipt or repeated dispatch.
+        link2=peer(self,CANDIDATE.digest,mode="hold_d");access2=link2.native_owner_access()
+        task=asyncio.create_task(access2.dispatch(submission_scope(),"fictional goal",lambda:True,admit=lambda _:True))
+        async with asyncio.timeout(4):
+            while "d" not in payload_ops(link2):await asyncio.sleep(.02)
+        self.assertFalse(await asyncio.to_thread(access2.yield_d_observation,lambda:True))
+        self.assertFalse(task.done())
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):await task
+        self.assertEqual(payload_ops(link2),["d"])
+
     async def test_candidate_is_not_permission_or_live_status(self):
         calls=[]
         owner=LazyDshOwner(CANDIDATE,review_current=lambda _:True,launch=lambda *a:calls.append(a))

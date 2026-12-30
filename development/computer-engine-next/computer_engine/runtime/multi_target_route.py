@@ -200,6 +200,19 @@ class TargetClaim:
         return ExecutionRef(b.profile_ref,b.project_ref,t.task_id,t.revision,b.owner_generation,
                             b.request_id,t.prior_revision,t.native_task_id,t.dsh_session_ref)
 
+def exact_c3_targets(targets,d_enabled=False):
+    # Original C3 physical targets remain new/t1 only. Professional D
+    # aliases are independent exact Session targets, never native C refs.
+    if not any(r=="C" for t in targets for r,_ in t.allowed):return False
+    for t in targets:
+        pairs=t.allowed
+        if t.alias=="new":
+            if not pairs<=(frozenset({("C","new"),("D","new")}) if d_enabled else frozenset({("C","new")})):return False
+        elif any(r=="C" for r,_ in pairs):
+            if t.alias!="t1" or not pairs<=frozenset({("C","continue"),("C","revise")}):return False
+        elif not d_enabled or not pairs<=frozenset({("D","continue"),("D","revise")}):return False
+    return True
+
 class MultiTargetDecisionTurn:
     """Reuse the original strict *one* DecisionTurn stream/terminal validator.
 
@@ -208,10 +221,11 @@ class MultiTargetDecisionTurn:
     content to the original strict parser. No additional model call, no
     post-output Binding substitution, no fallback to an unbound target.
     """
-    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None,allow_new_transition=False):
+    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None,allow_new_transition=False,c3_d_enabled=False):
         from .chained_trial import is_direct_trial,direct_trial_source_allowed,is_c3_trial
         if (type(envelope) is not TargetSet or type(allow_c_object_end) is not bool
-                or scroll_trial is not None and (not allow_c_object_end or not is_direct_trial(scroll_trial))):
+                or scroll_trial is not None and (not allow_c_object_end or not is_direct_trial(scroll_trial))
+                or type(c3_d_enabled) is not bool or c3_d_enabled and scroll_trial is not None and not is_c3_trial(scroll_trial)):
             raise ValueError("authenticated v2 envelope required")
         source_allowed=(envelope.request.source=="text" if scroll_trial is None
                         else direct_trial_source_allowed(scroll_trial,envelope.request.source))
@@ -220,15 +234,12 @@ class MultiTargetDecisionTurn:
                 raise ValueError("current reviewed computer source and frame required")
             exact_new=(len(envelope.targets)==1 and envelope.targets[0].alias=="new"
                        and envelope.targets[0].allowed==frozenset({("C","new")}))
-            exact_c3=(is_c3_trial(scroll_trial) and 1<=len(envelope.targets)<=2
-                      and all((t.alias=="new" and t.allowed==frozenset({("C","new")}))
-                        or (t.alias=="t1" and t.allowed<=frozenset({("C","continue"),("C","revise")}))
-                        for t in envelope.targets))
+            exact_c3=(is_c3_trial(scroll_trial) and exact_c3_targets(envelope.targets,c3_d_enabled))
             if not exact_new and not exact_c3:
                 raise ValueError("exact reviewed computer target required")
         if (type(allow_new_transition) is not bool or allow_new_transition and
                 (not is_c3_trial(scroll_trial) or not allow_c_object_end or
-                 {t.alias for t in envelope.targets}!={"new","t1"})):
+                 {t.alias for t in envelope.targets if any(r=="C" for r,_ in t.allowed)}!={"new","t1"})):
             raise ValueError("C3 exact old plus distinct new goal required")
         self._allow_new_transition=allow_new_transition;self._transition=None
         self._allow_c_object_end=allow_c_object_end

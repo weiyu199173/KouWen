@@ -107,7 +107,7 @@ def valid_header(value):
         TargetSet(base,targets)  # uniqueness, exact candidate, one old C owner
         g=value["direct_grant"]
         grant_keys={"configuration","dsh_configuration","screen","input","allowed"}
-        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new"}
+        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","dsh_scope_sha256"}
                 or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
                 or not hex64(g["configuration"])
                 or g["dsh_configuration"] is not None and not hex64(g["dsh_configuration"])
@@ -136,7 +136,7 @@ def valid_header(value):
                 if (r["task_id"],r["revision"],r["native_task_id"],r["profile_ref"],r["project_ref"],r["owner_generation"])!=(
                     t.task_id,t.prior_revision,t.native_task_id,base.profile_ref,base.project_ref,base.owner_generation):
                     return False
-                if "c3_new_goal" in g and {t.alias for t in targets}!={"new","t1"}:return False
+                if "c3_new_goal" in g and {t.alias for t in targets if any(r=="C" for r,_ in t.allowed)}!={"new","t1"}:return False
         elif prior:return False  # no old native target from bare ID
         return value["target_set_hash"]==_manifest_digest(value)
     except (ValueError,TypeError,UnicodeError,KeyError,AttributeError,RecursionError):return False

@@ -331,8 +331,12 @@ class LazyDshOwner:
             access=self._current_access(attested=False)
             if access is None or not _current(current):return False
             c=self.candidate.config
-            actual=await asyncio.to_thread(_actual_candidate,access,DshSetupSelection(c.workspace_id,c.workspace_path,c.agent_preset),
-                lambda:self._current_access(attested=False) is access and _current(current) and self._review_current())
+            check=lambda:self._current_access(attested=False) is access and _current(current) and self._review_current()
+            # Give the actual selected D priority over an existing remote
+            # read-only Session observation, without interrupting Stop or
+            # another D submission. Read-only attestation is still real.
+            if not await asyncio.to_thread(access.yield_d_observation,check):return False
+            actual=await asyncio.to_thread(_actual_candidate,access,DshSetupSelection(c.workspace_id,c.workspace_path,c.agent_preset),check)
             valid=(actual==self.candidate and _current(current) and self._review_current()
                    and self._current_access(attested=False) is access)
             with self._guard:

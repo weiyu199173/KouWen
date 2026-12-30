@@ -219,21 +219,22 @@ class Installed:
                 "--native-direct-asr" if self.audio_transport=="direct" else "--native-keyboard-only",
                 *(["--local-aggregate-timings"] if timings else [])]
 
-def guide_scope(transport,display,*,c_trial=None):
+def guide_scope(transport,display,*,c_trial=None,d_only_candidate=None):
     """The same recipient/range object as the actual native Host."""
     from desktop.assistant.persistent_interaction_consent import InteractionScope
-    if type(display) is not Display or not valid_c_trial(c_trial) or c_trial is not None and transport!="direct":
+    if (type(display) is not Display or not valid_c_trial(c_trial) or c_trial is not None and transport!="direct"
+            or d_only_candidate is not None and (c_trial!=C_TRIAL_GOAL_CONTINUOUS or transport!="direct")):
         raise ValueError("exact native display and trial required")
     if transport=="direct":
         from desktop.assistant.direct_native_launcher import direct_voice_scope
-        scope=direct_voice_scope("selected-display",display.signature,display.label,c_trial=c_trial)
+        scope=direct_voice_scope("selected-display",display.signature,display.label,c_trial=c_trial,d_only_candidate=d_only_candidate)
     elif transport=="keyboard-only":
         from desktop.assistant.direct_native_launcher import direct_keyboard_scope
         scope=direct_keyboard_scope("selected-display",display.signature,display.label)
     else:raise ValueError("unknown native guide audio transport")
     if (type(scope) is not InteractionScope or scope.screen!="selected-display"
             or not direct_input_matches(c_trial,scope.screen,scope.input,scope.target_signature,scope.target_label)
-            or scope.dsh_receiver is not None or scope.c_trial!=c_trial
+            or (scope.dsh_receiver is None)!=(d_only_candidate is None) or scope.c_trial!=c_trial
             or scope.target_signature!=display.signature or scope.target_label!=display.label
             or (scope.audio_receiver is not None)!=(transport=="direct")):
         raise ValueError("native P0 scope changed")
@@ -252,7 +253,13 @@ def guide_scope_text(scope):
         lines.extend(("开麦至关麦为同一语音控制会话；明确指令可发起、继续或改口同一目标。键盘独立，不需逐动作授权。",
                       "当前原生范围：指针移动、单双击、有限拖动与滚轮、真实非安全焦点短文本、导航回车及已核实文档换行、临时透明圈选（仅展示不输入）。每步等待实际输入释放与新画面；目标未完成则重新观察规划。输入本身未知时不盲目重发。",
                       f"运行资源：{scope.c3_max_actions} 动作 / {scope.c3_max_seconds//60} 分钟；资源用尽暂停保留目标，绝不是任务完成。",
-                      "系统许可、Stop、撤权始终有效。旧C2范围不继承；本原生候选不启用DSH，不允许后台输入、密码或任意命令。"))
+                      ("系统许可、Stop、撤权始终有效。旧C2范围不继承；本原生候选不启用DSH，不允许后台输入、密码或任意命令。"
+                       if scope.dsh_goal_digest is None else "系统许可、Stop、撤权始终有效。旧C3范围不继承；不允许后台输入、密码或任意命令。")))
+        if scope.dsh_goal_digest is not None:
+            if scope.dsh_goal_review is None:raise ValueError("actual D review descriptor required")
+            lines.extend(("专业 DSH 接收端："+scope.dsh_receiver.provider+" / "+scope.dsh_receiver.endpoint,
+                          scope.dsh_goal_review.summary(),
+                          "仅经明确专业目标判路后发送获准委托文字，不送语音原音、当前画面或叩问首脑 API。A/C 与开麦不启动或查询 DSH。"))
     elif scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and scope.input=="selected-display":
         lines.extend(("C2 可逆网页连续操作是新授权，旧C1不继承。键盘或完整语音终稿可发起新任务，每项最多四个原生动作：普通左键、单刻度滚轮、最多128字符/512 UTF-8字节的短文本和回车。",
                       "真实同屏非安全输入焦点、每步实际效果须核实。不能输入密码或系统命令、任意快捷键、后台输入、旧任务改口或 DSH；位置/焦点变化或未知结果不重试。停止、静音与撤权有效。完整能力仍需另行验收。"))
@@ -279,14 +286,15 @@ class _NativeGuideReview:
         self.display=display
         self.transport=installed.audio_transport if transport is None else transport
         self.c_trial=getattr(installed,"c_trial",None)
-        self.scope=guide_scope(self.transport,display,c_trial=self.c_trial)
+        self.d_only_candidate=getattr(installed,"d_only_candidate",None)
+        self.scope=guide_scope(self.transport,display,c_trial=self.c_trial,d_only_candidate=self.d_only_candidate)
         self.store=InteractionScopeStore(Assistant(installed.profile))
         self.observed=self.store.observe();self.used=False
     def commit(self,display,*,confirmed):
         from desktop.assistant.persistent_interaction_consent import _NATIVE_REVIEW_MINT
         if self.used or confirmed is not True or display!=self.display:return False
         self.used=True
-        if guide_scope(self.transport,display,c_trial=self.c_trial)!=self.scope or self.store.observe()!=self.observed:return False
+        if guide_scope(self.transport,display,c_trial=self.c_trial,d_only_candidate=self.d_only_candidate)!=self.scope or self.store.observe()!=self.observed:return False
         if self.store.matches(self.observed,self.scope):
             return self.store.current(self.scope,self.observed.row.revision)
         return self.store._approve(_NATIVE_REVIEW_MINT,self.scope,self.observed) is not None

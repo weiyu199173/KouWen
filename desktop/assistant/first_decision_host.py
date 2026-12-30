@@ -173,6 +173,16 @@ class _Turn:
     queued:bool=False
     metrics:object=None  # only local monotonic marks, not a receipt
     expiry:asyncio.TimerHandle | None=None
+    d_transferred:bool=False
+
+
+@dataclass(slots=True,repr=False)
+class _AcceptedD:
+    # The original *already authenticated* local D claim, not a new
+    # first model reservation or alternate Session registry. One official
+    # D submission lane owns the original admission until it resolves.
+    turn:_Turn
+    deadline_ns:int
 
 
 @dataclass(slots=True,repr=False)
@@ -226,7 +236,7 @@ class HostFirstIngress:
 
     def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
                  selected,provider_ready,os_permission,bind_input,current,authorize,
-                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None,report_retained=None,report_c_state=None,dsh_target_executor=None):
+                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None,report_retained=None,report_c_state=None,dsh_target_executor=None,defer_d_dispatch=False):
         import time
         if (host.dsh is not gateway or type(pipe) is not NativePipeOwner
                 or type(owner_generation) is not int or owner_generation<0
@@ -236,6 +246,7 @@ class HostFirstIngress:
                     bind_input,current,authorize,publish_answer,report,finish_input))
                 or dsh_executor is not None and type(dsh_executor) is not OfficialDshExecutionAdapter
                 or dsh_target_executor is not None and not callable(dsh_target_executor)
+                or type(defer_d_dispatch) is not bool or defer_d_dispatch and not callable(dsh_target_executor)
                 or report_retained is not None and not callable(report_retained)
                 or report_c_state is not None and not callable(report_c_state)):
             raise ValueError("original Host, provider reservation and private native owner required")
@@ -245,6 +256,9 @@ class HostFirstIngress:
         self._bind,self._current,self._authorize=bind_input,current,authorize
         self._answer,self._report,self._finish,self._dsh=publish_answer,report,finish_input,dsh_executor
         self._dsh_target=dsh_target_executor
+        self._defer_d=defer_d_dispatch
+        self._accepted_d={}  # exact FIFO D claims only; original D Session owner still owns actual work
+        self._d_worker=None
         self._now=now_ns or time.monotonic_ns
         self._seq=0
         self._last_audio=None
@@ -414,7 +428,8 @@ class HostFirstIngress:
                         r=="C" and rel in ("continue","revise") for r,rel in sel.allowed)) else None,
                     target_signature=getattr(scope,"target_signature",None),
                     **({"c3_new_goal":True} if transition and resume_new is None else {}),
-                    **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}))
+                    **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}),
+                    **({"dsh_scope_sha256":scope.dsh_goal_digest} if scope.dsh_goal_digest is not None else {}))
             tx=None
             if sel.targets is not None:
                 from computer_engine.runtime.multi_target_route import TargetSet
@@ -458,8 +473,38 @@ class HostFirstIngress:
                     and self._now()<ticket.binding.deadline_ns and self._current(ticket) is True)
         except Exception:return False
 
+    def _d_lease_live_locked(self,lease):
+        # Exact retained lease only; never execution authority. Candidate
+        # and execution callbacks independently verify durable grant,
+        # exact target and creator before service boundaries. Re-entering
+        # _current here repeated DB checks under the same Host lock and
+        # could starve the existing original D creator's 2s pulse.
+        t=lease.turn;k=t.ticket
+        try:
+            return (self._accepted_d.get(k.binding.request_id) is lease and not t.veto.is_set()
+                    and not self._closed and not self.host._closing and self.host.dsh is self.gateway
+                    and self.host.assistant is k.profile and self.host.dsh_project==k.project
+                    and self._now()<lease.deadline_ns)
+        except Exception:return False
+
+    def claimed_d_turn(self,ticket,claim=None):
+        # Exact original accepted D claim may now be outside first FIFO.
+        with self.host.lock:
+            lease=self._accepted_d.get(ticket.binding.request_id)
+            if lease is None:return None
+            t=lease.turn
+            if (t.ticket is not ticket or not self._d_lease_live_locked(lease)
+                    or claim is not None and t.target_claim is not claim):return None
+            return t
+
+    def pending_d_turns(self):
+        with self.host.lock:return tuple(x.turn for x in self._accepted_d.values() if self._d_lease_live_locked(x))
+
     def _task_live(self,t):
         with self.host.lock:
+            if t.d_transferred:
+                lease=self._accepted_d.get(t.ticket.binding.request_id)
+                return lease is not None and lease.turn is t and self._d_lease_live_locked(lease)
             return (self._turns.get(t.ticket.binding.request_id) is t and not t.veto.is_set()
                     and self._ticket_current_locked(t.ticket))
 
@@ -751,7 +796,10 @@ class HostFirstIngress:
                 if ad.voice_activation is not activation or t.ticket.scope!=activation.scope:continue
                 if getattr(p,"route",None) not in (None,"C"):continue
                 aliases={x.alias for x in (t.ticket.selection.targets or ())
-                         if any(r=="C" for r,_ in x.allowed)}
+                         if any(r=="C" for r,_ in x.allowed) and not any(r=="D" for r,_ in x.allowed)}
+                # Shared new A/C/D candidate may still choose D after the
+                # captured final; actual C authorization independently
+                # tests the original voice generation and rejects mute.
                 t.target_veto.update(aliases)
                 if ad.retained_new is not None:
                     # This is already a retained C goal, not an ordinary
@@ -784,6 +832,10 @@ class HostFirstIngress:
                 if (task_id==ref.task_id and
                         (revision==ref.revision if k.transition is not None else revision in (k.prior.revision,ref.revision))):
                     cancelled=self._drop_kept(k,"computer_update_stopped") or cancelled
+            for lease in tuple(self._accepted_d.values()):
+                t=lease.turn;f=t.target_claim
+                if f is not None and f.route=="D" and f.execution is not None and (f.execution.task_id,f.execution.revision)==(task_id,revision):
+                    t.veto.set();cancelled=True
             matches=[]
             for t in self._turns.values():
                 b=t.ticket.binding;p=t.ticket.selection.target
@@ -986,10 +1038,11 @@ class HostFirstIngress:
                     try:
                         if self._turns.get(t.ticket.binding.request_id) is t:
                             self._turns.pop(t.ticket.binding.request_id,None)
-                            self._finish(t.ticket.input,t.ticket.selection,
-                                         "deferred" if t.deferred else "declined" if t.c3_declined else
-                                         "claimed" if final and t.accepted else
-                                         "accepted_unknown" if t.accepted else "retired")
+                            if not t.d_transferred:
+                                self._finish(t.ticket.input,t.ticket.selection,
+                                             "deferred" if t.deferred else "declined" if t.c3_declined else
+                                             "claimed" if final and t.accepted else
+                                             "accepted_unknown" if t.accepted else "retired")
                     finally:
                         if self._active_turn is t:self._active_turn=None
                         resume=t.ticket.input.retained_new
@@ -1000,6 +1053,64 @@ class HostFirstIngress:
                             if not (final and t.deferred and kept.confirmed):self._drop_kept(kept)
                             elif kept.observation is not None:self.loop.call_soon(self._observe_kept,kept)
                         self._advance_locked()
+
+    def _transfer_d_locked(self,t,fact):
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        # Initial model/claim remains within its original binding TTL.
+        # Accepted professional dispatch may wait on actual cold D startup
+        # without holding the first-model lane, up to this bounded local
+        # lifetime. This does not bound or complete an already-sent D task.
+        if (not self._defer_d or t is not self._active_turn or not self._task_live(t)
+                or type(fact) is not VerifiedTargetReceipt or t.target_claim is not fact
+                or fact.route!="D" or fact.deferred or fact.execution is None
+                or len(self._accepted_d)>=4):return False
+        rid=t.ticket.binding.request_id
+        if rid in self._accepted_d:return False
+        self._accepted_d[rid]=_AcceptedD(t,self._now()+180_000_000_000)
+        t.d_transferred=True
+        if self._d_worker is None or self._d_worker.done():
+            self._d_worker=asyncio.create_task(self._dispatch_accepted_d())
+        return True
+
+    def _finish_accepted_d_locked(self,lease,result):
+        t=lease.turn;rid=t.ticket.binding.request_id
+        if self._accepted_d.get(rid) is not lease:return
+        self._mark(t,{"submitted":"submittedD","unknown":"unknownD","not_admitted":"deniedD"}[result.status])
+        try:
+            # The first FIFO may have admitted many further A/C turns; the
+            # transient three-item projection could have evicted this D.
+            # Restore only the same already authenticated execution ref,
+            # never the first request candidate ID for a revision.
+            self._status(t,"target_claimed",t.target_claim,allow_retired=True,after_claim=True)
+            self._status(t,"dsh_"+result.status,result.session_ref,allow_retired=True,after_claim=True)
+        finally:
+            self._accepted_d.pop(rid,None)
+            self._finish(t.ticket.input,t.ticket.selection,"claimed" if result.status=="submitted" else
+                         "accepted_unknown" if result.status=="unknown" else "retired")
+
+    async def _dispatch_accepted_d(self):
+        # One bounded original official submission lane. First A/C turns
+        # can advance while D setup/Session enqueue awaits actual service.
+        while True:
+            with self.host.lock:
+                lease=next(iter(self._accepted_d.values()),None)
+                if lease is None:
+                    self._d_worker=None
+                    return
+                t=lease.turn
+                live=self._d_lease_live_locked(lease)
+            if not live:
+                with self.host.lock:self._finish_accepted_d_locked(lease,DshDispatchReceipt("not_admitted"))
+                continue
+            result=DshDispatchReceipt("unknown")
+            try:
+                r=await self._dsh_target(t.ticket,t.target_claim,lambda:self._task_live(t))
+                if type(r) is DshDispatchReceipt and r.status in ("submitted","unknown","not_admitted"):result=r
+            except asyncio.CancelledError:
+                with self.host.lock:self._finish_accepted_d_locked(lease,result)
+                raise
+            except Exception:pass  # no repeated submission on unknown
+            with self.host.lock:self._finish_accepted_d_locked(lease,result)
 
     async def _complete_multi(self,t,reserved,receipt):
         """Use same first lane and real Host authority; no second brain."""
@@ -1082,6 +1193,12 @@ class HostFirstIngress:
             # with durable CAS on original delegation ledger. No v1 slot,
             # no Session ref from base candidate, and no automatic retry.
             self._mark(t,"claimedD")
+            if self._defer_d:
+                with self.host.lock:
+                    if not self._transfer_d_locked(t,fact):
+                        self._mark(t,"deniedD")
+                        self._status(t,"dsh_not_admitted",after_claim=True)
+                return True
             result=await self._dsh_target(tkt,fact,lambda:self._task_live(t))
             if type(result) is not DshDispatchReceipt:raise RuntimeError("unconfirmed official receipt")
             self._mark(t,{"submitted":"submittedD","unknown":"unknownD","not_admitted":"deniedD"}[result.status])
@@ -1102,6 +1219,9 @@ class HostFirstIngress:
             self._last_audio=None
             for k in tuple(self._kept_c.values()):self._drop_kept(k)
             turns=list(self._turns.values())
+            for lease in self._accepted_d.values():lease.turn.veto.set()
+            worker=self._d_worker
+            if worker is not None:worker.cancel()
             for t in turns:
                 t.veto.set()
                 if t is not self._active_turn:
@@ -1109,6 +1229,11 @@ class HostFirstIngress:
                     except Exception:pass
         await asyncio.gather(*(self._cancel(t) for t in turns if t.task is not None),return_exceptions=True)
         await asyncio.gather(*(t.task for t in turns if t.task is not None),return_exceptions=True)
+        if worker is not None:await asyncio.gather(worker,return_exceptions=True)
+        with self.host.lock:
+            for lease in tuple(self._accepted_d.values()):
+                self._finish_accepted_d_locked(lease,DshDispatchReceipt("not_admitted"))
+            self._d_worker=None
 
 
 CONVERSATION_LIMIT=100

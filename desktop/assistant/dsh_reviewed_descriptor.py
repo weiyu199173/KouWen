@@ -5,6 +5,7 @@ credential, provider-ready signal, interaction permission or Session.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 import re
@@ -63,3 +64,37 @@ def scope_d_descriptor_sha256(scope,*,execution=False):
         else:d["endpoint"]=scope["endpoint"]
         return reviewed_d_descriptor_sha256(d)
     except (TypeError,KeyError,ValueError):return None
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class DshGoalReview:
+    """Actual nonsecret selected metadata displayed at native consent.
+
+    The durable interaction scope stores only the canonical digest plus
+    receiver. An opaque restored digest alone cannot be presented as an
+    explicit new workspace/preset review.
+    """
+    workspace_id:str
+    workspace_path:str
+    agent_preset:str
+    provider:str
+    model:str
+    reasoning_effort:str|None
+    endpoint:str
+    configuration:str
+    def __post_init__(self):
+        if self.digest() is None:raise ValueError("exact D-only review descriptor required")
+    @classmethod
+    def from_descriptor(cls,d):
+        if reviewed_d_descriptor_sha256(d) is None:raise ValueError("invalid original D descriptor")
+        return cls(*(d[k] for k in D_FIELDS))
+    def value(self):
+        return dict(zip(D_FIELDS,(self.workspace_id,self.workspace_path,self.agent_preset,self.provider,
+                                  self.model,self.reasoning_effort,self.endpoint,self.configuration)))
+    def digest(self):return reviewed_d_descriptor_sha256(self.value())
+    def summary(self):
+        # Quote the entire selected real path; never silently elide its
+        # name or infer authority from the receiver hash alone.
+        return ("专业工作区："+json.dumps(self.workspace_path,ensure_ascii=False)+
+                "\n原官方角色："+self.agent_preset+"；模型："+self.model+
+                ("；推理："+self.reasoning_effort if self.reasoning_effort is not None else ""))

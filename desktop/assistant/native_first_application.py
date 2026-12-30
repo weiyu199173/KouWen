@@ -16,6 +16,8 @@ from .official_desktop_link import OfficialDesktopLink
 from .official_desktop_speech import OfficialListeningAsrAccess
 from .persistent_interaction_consent import InteractionReceiver,InteractionScope,NativeInteractionConsent
 from .official_first_dsh import OfficialFirstDshOwner
+from .dsh_reviewed_descriptor import DshGoalReview
+from .direct_dsh_lazy import LazyDshOwner
 from .native_c_trial import (C_TRIAL_VOICE_KEYBOARD_MULTIACTION,C_TRIAL_GOAL_CONTINUOUS,valid_c_trial,
     direct_input_matches,c_trial_source_allowed,native_focus_trial,native_review_matches,voice_control_trial)
 from computer_engine.runtime.c_scheduler import NativeCTaskRef
@@ -45,6 +47,8 @@ class NativeFirstCapability:
     c_trial:str|None=None
     c3_max_actions:int|None=None
     c3_max_seconds:int|None=None
+    dsh_goal_digest:str|None=None
+    dsh_goal_review:DshGoalReview|None=field(default=None,compare=False,repr=False)
     def __post_init__(self):
         if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
                 or type(self.receiver) is not InteractionReceiver
@@ -56,7 +60,9 @@ class NativeFirstCapability:
                 or self.audio_transport not in ("direct","paired")
                 or not valid_c_trial(self.c_trial)
                 or self.c_trial is not None and (self.audio_transport!="direct" or not self.multi_target or not self.inline_image)
-                or self.audio_transport=="direct" and (not self.audio_enabled or self.dsh_receiver is not None
+                or self.dsh_goal_digest is not None and self.audio_transport!="direct"
+                or self.audio_transport=="direct" and (not self.audio_enabled
+                    or (self.dsh_receiver is None)!=(self.dsh_goal_digest is None)
                     or not direct_input_matches(self.c_trial,self.screen,self.input,self.target_signature,self.target_label))
                 or type(self.multi_target) is not bool or self.multi_target and self.receiver.provider!="deepseek-direct"
                 or len(self.context.encode())>4096 or "\x00" in self.context
@@ -70,7 +76,8 @@ class NativeFirstCapability:
         # never inferred from the direct first brain provider/key.
         InteractionScope(self.receiver,self.receiver,self.screen,self.input,dsh_receiver=self.dsh_receiver,
                          target_signature=self.target_signature,target_label=self.target_label,c_trial=self.c_trial,
-                         c3_max_actions=self.c3_max_actions,c3_max_seconds=self.c3_max_seconds)
+                         c3_max_actions=self.c3_max_actions,c3_max_seconds=self.c3_max_seconds,
+                         dsh_goal_digest=self.dsh_goal_digest,dsh_goal_review=self.dsh_goal_review)
 
 @dataclass(slots=True,repr=False)
 class _Permit:
@@ -112,12 +119,13 @@ class NativeFirstApplication:
     def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
         capability,capability_current,os_permission,authorize_owner,claimed_c_current,
         retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,dsh_target_current=None,
-        dsh_owner_access=None,
+        dsh_owner_access=None,lazy_dsh_owner=None,
         now_ns=None):
         standalone=(gateway is None and getattr(host,"_native_direct_only",False) is True)
         if ((not standalone and (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
                 or gateway.listening_native is not True)) or host.dsh is not gateway
                 or standalone and any(x is not None for x in (dsh_describe,dsh_dispatch,dsh_owner_access,first_provider_access,dsh_target_current))
+                or lazy_dsh_owner is not None and (not standalone or type(lazy_dsh_owner) is not LazyDshOwner)
                 or not host._dsh_text_only or type(pipe) is not NativePipeOwner
                 or not all(callable(x) for x in (capability,capability_current,os_permission,
                     authorize_owner,claimed_c_current,retire_input,stop_c,close_owner))
@@ -148,13 +156,18 @@ class NativeFirstApplication:
                         stop=None if access is None else access.stop_d,
                         observation_current=None if access is None else self.dsh_observation_current,
                         schedule=None if access is None else schedule)
+        self._lazy_dsh=lazy_dsh_owner
+        if lazy_dsh_owner is not None:
+            self.dsh=lazy_dsh_owner.original_owner(host,grant_current=self.grant_current,target_current=self.target_current,
+                        observation_current=self.dsh_observation_current,schedule=schedule)
         self._dsh_watch=None
         self.ingress=HostFirstIngress(host,gateway,pipe=pipe,loop=loop,owner_generation=owner_generation,
            clock_ref=clock_ref,ttl_ns=ttl_ns,selected=self.selected,provider_ready=self.ready,
            os_permission=self.os_permission,bind_input=self.bind_input,current=self.current,
            authorize=self.authorize,finish_input=self.finish_input,publish_answer=self.publish_answer,
            report=self.report,report_retained=self.report_retained,report_c_state=self.report_c_state,dsh_executor=None if self.dsh is None else self.dsh.adapter(),
-           dsh_target_executor=None if self.dsh is None else self.dsh.run_target,now_ns=now_ns)
+           dsh_target_executor=(None if self.dsh is None else self._run_lazy_d if self._lazy_dsh is not None else self.dsh.run_target),
+           defer_d_dispatch=self._lazy_dsh is not None,now_ns=now_ns)
         # Keep the original native process/owner's event callback. No
         # second pipe poller or competing native owner.
         if first_provider_access is not None and not self.ingress.bind_official_first_provider(first_provider_access):
@@ -171,6 +184,9 @@ class NativeFirstApplication:
         try:
             c=self._capability()
             if (type(c) is not NativeFirstCapability or c.owner_generation!=self.generation
+                    or (c.dsh_goal_digest is None)!=(self._lazy_dsh is None)
+                    or self._lazy_dsh is not None and (c.dsh_goal_digest!=self._lazy_dsh.candidate.digest
+                        or c.dsh_receiver is None or not self._lazy_dsh.candidate.config.receiver_matches(c))
                     or self._cap_current(c) is not True or c.screen!="none" and not c.inline_image
                     or c.provider_name=="dsh-official:deepseek-flash" and self.ingress._provider_relay is None):
                 return None
@@ -203,7 +219,8 @@ class NativeFirstApplication:
         if c.audio_enabled and audio is None:return None
         scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver,
                                target_signature=c.target_signature,target_label=c.target_label,c_trial=c.c_trial,
-                               c3_max_actions=c.c3_max_actions,c3_max_seconds=c.c3_max_seconds)
+                               c3_max_actions=c.c3_max_actions,c3_max_seconds=c.c3_max_seconds,
+                               dsh_goal_digest=c.dsh_goal_digest,dsh_goal_review=c.dsh_goal_review)
         self._last_selected=scope
         return c,scope
 
@@ -243,9 +260,14 @@ class NativeFirstApplication:
             return None
         except Exception:return None
 
-    def _dsh_scope(self,scope):
-        c=self.dsh.configuration() if self.dsh is not None else None
-        return c is not None and c.receiver_matches(scope)
+    def _dsh_config(self,*,candidate=False):
+        if candidate and self._lazy_dsh is not None:return self._lazy_dsh.candidate_configuration()
+        return self.dsh.configuration() if self.dsh is not None else None
+
+    def _dsh_scope(self,scope,*,candidate=False):
+        c=self._dsh_config(candidate=candidate)
+        return (c is not None and c.receiver_matches(scope) and
+                (self._lazy_dsh is None or scope.dsh_goal_digest==self._lazy_dsh.candidate.digest))
 
     def bind_input(self,admission,scope):
         h=self.host
@@ -383,7 +405,9 @@ class NativeFirstApplication:
                 targets.append(ExecutionTarget("t1",c_prior.task_id,c_prior.revision+1,
                     frozenset({("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
                     native_task_id=c_prior.native_task_id,context=context,context_allowed=cap.context_allowed))
-        config=self.dsh.configuration() if self.dsh is not None and cap.c_trial is None else None
+        config=(self._dsh_config(candidate=True) if self.dsh is not None and
+                (cap.c_trial is None or self._lazy_dsh is not None and scope.dsh_goal_digest==self._lazy_dsh.candidate.digest)
+                and admission.retained_new is None else None)
         if config is not None and config.receiver_matches(scope):
             fresh.add(("D","new"))
             # Existing exact owned targets only. The list bound is per
@@ -470,10 +494,17 @@ class NativeFirstApplication:
         entry=self._c_observed
         return (actual==prior and entry is not None and entry[6]==prior and self._trial_terminal_releases(entry,c_trial))
 
-    def _dsh_target_live(self,ticket,target,task=None,*,before=False):
+    def _dsh_target_live(self,ticket,target,task=None,*,before=False,candidate=False):
         h=self.host;p=ticket.selection.target
-        if type(p) is not _Permit or p.targets is None or target is None or self.dsh is None or not self._dsh_scope(p.scope):
-            return False
+        if type(p) is not _Permit or p.targets is None or target is None or self.dsh is None:return False
+        if candidate and self._lazy_dsh is not None:
+            # Immutable candidate metadata only, not another live transport
+            # lookup. Callers already recheck the original exact grant; the
+            # lazy carrier separately checks the positive owner review
+            # before every actual setup/dispatch boundary.
+            c=self._lazy_dsh.candidate
+            if p.scope.dsh_goal_digest!=c.digest or not c.config.receiver_matches(p.scope):return False
+        elif not self._dsh_scope(p.scope):return False
         prior=next((v for alias,v in p.d_priors if alias==target.alias),None)
         actual=delegation.native_owned(h.assistant,h.dsh_project,target.task_id)
         if task is not None:
@@ -482,7 +513,7 @@ class NativeFirstApplication:
         if not before and actual is not None and actual.revision==target.revision:return True
         if target.alias=="new":
             return actual is None and target.prior_revision is None and target.revision==1 and target.dsh_session_ref is None
-        return (prior is not None and self.dsh.prior_task(target.task_id)==prior
+        return (prior is not None and actual==prior.task and self.dsh._prior(actual)==prior
                 and target.prior_revision==prior.task.revision and target.revision==prior.task.revision+1
                 and target.dsh_session_ref==prior.session_ref)
 
@@ -491,13 +522,30 @@ class NativeFirstApplication:
         # in-process fixture's matching ID or a model-provided task string.
         from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
         with self.host.lock:
-            t=self.ingress._turns.get(ticket.binding.request_id)
+            t=(self.ingress.claimed_d_turn(ticket,claim) if self._lazy_dsh is not None else self.ingress._turns.get(ticket.binding.request_id))
             p=ticket.selection.target
-            return (type(claim) is VerifiedTargetReceipt and t is self.ingress._active_turn and t is not None
+            return (type(claim) is VerifiedTargetReceipt and t is not None and
+                    (self._lazy_dsh is not None or t is self.ingress._active_turn)
                     and t.ticket is ticket and t.target_claim is claim and not t.veto.is_set()
                     and p.route=="D" and p.relation==claim.relation and p.selected_target is claim.target
                     and claim.request_binding is ticket.binding and claim.target.alias not in t.target_veto
                     and self.grant_current(ticket) and self._dsh_target_live(ticket,claim.target,task,before=task is None))
+
+    def _lazy_candidate_current(self,ticket,claim):
+        # Strict already-transferred original local D claim; no service
+        # readiness lookup before the explicit lazy prepare begins.
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        with self.host.lock:
+            t=self.ingress.claimed_d_turn(ticket,claim);p=ticket.selection.target
+            return (self._lazy_dsh is not None and type(claim) is VerifiedTargetReceipt and t is not None
+                    and t.ticket is ticket and t.target_claim is claim and claim.route=="D" and not claim.deferred
+                    and claim.request_binding is ticket.binding and p.route=="D" and p.selected_target is claim.target
+                    and claim.target.alias not in t.target_veto and self.grant_current(ticket)
+                    and self._dsh_target_live(ticket,claim.target,candidate=True))
+
+    async def _run_lazy_d(self,ticket,claim,current):
+        return await self._lazy_dsh.run_claimed_target(self.dsh,ticket,claim,current,
+                                                       candidate_current=self._lazy_candidate_current)
 
     def dsh_observation_current(self,scope,stop=False):
         # An admitted D task is independent of capture/mic readiness. Read
@@ -520,6 +568,7 @@ class NativeFirstApplication:
                 # original pending input even after the microphone was
                 # muted/revoked. It gives no new model/data send capability.
                 return True
+            if self._lazy_dsh is not None and self.ingress._accepted_d:return False
             selected=self.selected() or self._last_selected
             if selected is None or not config.receiver_matches(selected):return False
             g=self._consent(selected)
@@ -530,7 +579,9 @@ class NativeFirstApplication:
         # submitted Sessions. Never poll during an active first decision;
         # actual D/Stop takes priority over any in-flight observation.
         while not self._closing:
-            if not self.ingress._turns and self.dsh is not None:
+            if (not self.ingress._turns and self.dsh is not None
+                    and (self._lazy_dsh is None or not self.ingress._accepted_d and
+                         self._lazy_dsh.live_configuration() is not None)):
                 await self.dsh.observe_one()
             await asyncio.sleep(.9)
 
@@ -553,7 +604,7 @@ class NativeFirstApplication:
             # retirement does not revoke the exact accepted direct reply.
             return True
         if p.route=="D":
-            if p.targets is not None:return self._dsh_target_live(ticket,p.selected_target)
+            if p.targets is not None:return self._dsh_target_live(ticket,p.selected_target,candidate=self._lazy_dsh is not None)
             # Actual D owner checks its own selected config and durable task;
             # the old native pipe is not a D Session lifetime.
             t=h._dsh_task
@@ -585,7 +636,12 @@ class NativeFirstApplication:
                 or (r,rel) not in p.allowed):return False
         if r=="C" and (not self._voice_c_live(ticket.input,p.scope,p.consent) or reserved["frame_hash"] is None or p.scope.input=="none"
                 or not p.capability.inline_image):return False
-        if p.capability.c_trial is not None and r!="A":
+        if r=="D" and p.capability.c_trial is not None:
+            if (self._lazy_dsh is None or p.capability.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+                    or p.scope.dsh_goal_digest!=self._lazy_dsh.candidate.digest
+                    or ticket.input.retained_new is not None or p.targets is None or h._dsh_task is not None
+                    or ticket.binding.source!=ticket.input.source):return False
+        if p.capability.c_trial is not None and r=="C":
             trial=p.capability.c_trial
             if (r!="C" or not c_trial_source_allowed(trial,ticket.input.source)
                     or ticket.binding.source!=ticket.input.source or ticket.scope.c_trial!=trial
@@ -627,8 +683,8 @@ class NativeFirstApplication:
                             or selected.revision!=p.c_prior.revision+1):return False
                 elif r=="D":
                     d_prior=next((v for alias,v in p.d_priors if alias==selected.alias),None)
-                    if (not self._dsh_target_live(ticket,selected,before=True)
-                            or not self.dsh.can_select_target(d_prior)):return False
+                    if (not self._dsh_target_live(ticket,selected,before=True,candidate=self._lazy_dsh is not None)
+                            or self._lazy_dsh is None and not self.dsh.can_select_target(d_prior)):return False
         elif r=="D" and (not self._dsh_scope(p.scope) or not self.dsh.can_select(p.d_prior)):return False
         # This actual authenticated owner callback updates its original
         # reservation authority. Neither the model relation nor a local
@@ -880,23 +936,27 @@ class NativeFirstApplication:
         """Exact local D accept before/while the official submission is known."""
         from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
         with self.host.lock:
-            t=self.ingress._active_turn
-            if (t is None or not t.accepted or t.veto.is_set() or not self.current(t.ticket)):return ()
-            p=t.ticket.selection.target;b=t.ticket.binding
-            if type(p) is not _Permit or p.route!="D":return ()
-            if p.targets is None:return ((b.task_id,b.revision),)
-            target=p.selected_target
-            if (target is None or t.accepted_alias!=target.alias or target.alias in t.target_veto
-                    or target is not next((x for x in t.ticket.selection.targets if x.alias==target.alias),None)
-                    or ("D",p.relation) not in target.allowed):
+            turns=(self.ingress._active_turn,*self.ingress.pending_d_turns())
+            return tuple(dict.fromkeys(x for t in turns for x in self._pending_d_turn(t)))
+
+    def _pending_d_turn(self,t):
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        if (t is None or not t.accepted or t.veto.is_set() or not self.current(t.ticket)):return ()
+        p=t.ticket.selection.target;b=t.ticket.binding
+        if type(p) is not _Permit or p.route!="D":return ()
+        if p.targets is None:return ((b.task_id,b.revision),)
+        target=p.selected_target
+        if (target is None or t.accepted_alias!=target.alias or target.alias in t.target_veto
+                or target is not next((x for x in t.ticket.selection.targets if x.alias==target.alias),None)
+                or ("D",p.relation) not in target.allowed):
+            return ()
+        if t.target_claim is not None:
+            fact=t.target_claim
+            if (type(fact) is not VerifiedTargetReceipt or fact.request_binding is not b
+                    or fact.target is not target or fact.route!="D" or fact.deferred or fact.execution is None
+                    or (fact.execution.task_id,fact.execution.revision)!=(target.task_id,target.revision)):
                 return ()
-            if t.target_claim is not None:
-                fact=t.target_claim
-                if (type(fact) is not VerifiedTargetReceipt or fact.request_binding is not b
-                        or fact.target is not target or fact.route!="D" or fact.deferred or fact.execution is None
-                        or (fact.execution.task_id,fact.execution.revision)!=(target.task_id,target.revision)):
-                    return ()
-            return ((target.task_id,target.revision),)
+        return ((target.task_id,target.revision),)
 
     def stoppable_d_target(self,task_id,revision):
         with self.host.lock:
@@ -961,6 +1021,7 @@ class NativeFirstApplication:
                 async def close():
                     try:await self.ingress.close()
                     finally:
+                        if self._lazy_dsh is not None:self._lazy_dsh.close()
                         if self.pipe.on_event is self._event:self.pipe.on_event=self._previous_event
                         released=await self._close_owner()
                     return released is True
