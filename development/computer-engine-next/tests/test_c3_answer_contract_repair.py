@@ -122,7 +122,7 @@ class ActualA(fixture.SelectedGoal):
         self.assertTrue(c["overlay_presented"])
         self.assertEqual(len(self.commands),1)
         self.assertIn("text18",self.commands[0]["line"])
-        self.assertIn('"answer":"完整解答与过程"',self.posts[0]["messages"][0]["content"])
+        self.assertIn('"answer":"解答和过程"',self.posts[0]["messages"][0]["content"])
     async def test_no_physical_candidate_still_one_a_overlay(self):
         h,tx=self.transaction(final="synthetic ordinary question",allowed=frozenset())
         _,r=await self.submit(h,tx)
@@ -136,6 +136,15 @@ class ActualA(fixture.SelectedGoal):
         self.assertNotIn("首行必须为完整JSON对象，随后换行",prompt)
         self.assertIn("本轮没有 C 候选，只允许 A 对象",prompt)
 
+    async def test_actual_structured_model_layout_no_lf_real_native_mark_ack(self):
+        self.first_wire_override=json.dumps(a(overlay=[dict(kind="clear"),
+            dict(kind="text",x=100,y=200,size=18,text="7 × 8 = 56")]),ensure_ascii=False)
+        r,c=await self.answer()
+        self.assertTrue(c["overlay_presented"])
+        self.assertEqual(len(self.commands),1)
+        self.assertEqual(json.loads(self.commands[0]["line"].split(" ",1)[1]),
+            ["clear",'text18 32 36 "7 × 8 = 56"'])
+        self.assertIn("A ready 必须同时给完整 answer 和 overlay 数组",self.posts[0]["messages"][0]["content"])
     async def test_native_failure_preserves_full_answer(self):
         self.bad_ack=True
         r,c=await self.answer()

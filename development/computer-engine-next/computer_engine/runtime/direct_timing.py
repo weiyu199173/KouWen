@@ -35,8 +35,9 @@ VISUAL_LEASE_COUNTS={
 }
 VISUAL_FAILURE_COUNTS=(*VISUAL_LEASE_COUNTS.values(),"firstVisualActionInvalid",
     "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified","firstVisualC2TargetBound","firstVisualC2TargetUnavailable","c3FirstMarkProposed","c3FirstPointerProposed","c3FirstKeyProposed")
-FIRST_FAILURE_COUNTS=("aInkPlan","aInkOmitted","aInkMalformed","firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
-    "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS
+from .answer_overlay import PLAN_SHAPE_COUNTS
+FIRST_FAILURE_COUNTS=("aInkPlan","aInkOmitted","aInkMalformed","aInkNonReady","aInkReadyUndeclared","firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
+    "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS+PLAN_SHAPE_COUNTS
 
 C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",
     "c2TargetRejected","c2PlanAdmitted","c3PlanRecovery","c3PlainActionAccepted","c3FocusCapabilityAbsent","c3FocusReceiptMissing","c3FocusReceiptMismatch","c3FocusAnchorMissing","c3DesktopKeyboardScopeCurrent","c3DesktopKeyboardScopeUnavailable")

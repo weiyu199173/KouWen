@@ -239,7 +239,7 @@ class MultiTargetDecisionTurn:
                              and t1 is not None and t1.native_task_id is not None)
         self._goal_control=None
         self._allow_answer_overlay=allow_answer_overlay is True and envelope.request.frame_identity is not None
-        self._answer_overlay=();self.answer_overlay_declared=False
+        self._answer_overlay=();self.answer_overlay_declared=False;self.answer_overlay_shape=None
         self._allow_c_object_end=allow_c_object_end
         self.c_object_without_newline=False
         self.envelope=envelope;self._legacy=DecisionTurn(envelope.request)
@@ -282,12 +282,15 @@ class MultiTargetDecisionTurn:
         if route=="A":
             extra="overlay" in obj
             if extra:
-                if not self._allow_answer_overlay or obj.get("disposition")!="ready":
+                if not self._allow_answer_overlay:
                     raise ValueError("answer overlay not negotiated")
-                from .answer_overlay import plan_lines
+                raw_overlay=obj.pop("overlay")
+                if obj.get("disposition")!="ready" and raw_overlay!=[]:
+                    raise ValueError("nonready A cannot present")
+                from .answer_overlay import inspect_plan
                 # A valid answer remains usable if presentation proposal is malformed.
                 self.answer_overlay_declared=True
-                self._answer_overlay=plan_lines(obj.pop("overlay"))
+                self._answer_overlay,self.answer_overlay_shape=inspect_plan(raw_overlay)
             if set(obj)!={"v","route","disposition"}:raise ValueError("A has no execution target")
             if obj["disposition"] in ("pause","end"):
                 if not self._allow_control:raise ValueError("no exact C3 voice goal control target")

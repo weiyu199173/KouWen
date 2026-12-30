@@ -15,20 +15,25 @@ TEXT={"text","text18","text24"}
 VERBS=ANNOTATION_VERBS|TEXT
 MAX_LINES=8
 MAX_BYTES=6000
+# Fixed numeric diagnostic names; no model text, coordinates or image retained.
+PLAN_SHAPE_COUNTS=("aInkPlanStructured","aInkPlanLegacy","aInkExplicitEmpty",
+    "aInkShapeType","aInkShapeCount","aInkShapeFields","aInkShapeBounds",
+    "aInkShapeLine","aInkShapeNoText","aInkShapeClearOrder","aInkShapeBytes")
 MODEL_PROMPT=(
-    '\n本轮唯一最终输出格式：恰好一个 JSON 对象，不要 Markdown、围栏、前言或在对象外追加文字。'
-    '独立的屏幕讲解层可用，普通问答、理解或解释画面默认直接写屏，走 A，不启动 C，不打开应用。'
-    'A 示例 '+json.dumps(dict(v=2,route="A",disposition="ready",
-        answer="完整解答与过程",overlay=['text18 X Y "精简内容"']),ensure_ascii=False,separators=(",",":"))+
-    '。answer 必须是完整自然语言答案的 JSON 字符串（供详情与失败回退）；overlay 是可选的视觉布局命令数组。'
-    '无需另起一行写答案；只有一个对象。普通澄清、暂停和结束也使用 answer 字符串，但不带 overlay。'
-    'X Y 换成本图左上角起算的 0–1000 横纵独立整数坐标，代表文字左上角。'
-    '你决定留白、行距、布局和内容，每行用 text、text18、text24 选择 13、18、24 磅。'
-    '用简短 Unicode 文字和公式，每行不超过120字，至多8条；可加 arrow、stroke、line、highlight。'
-    '默认保留旧字，需要清除时把 clear 放在数组开头。不要覆盖题目、重要控件或超出屏幕。'
-    '无适合留白或用户要求不写时省略 overlay；澄清、暂停、结束不写屏。'
-    '在本次响应预算内完整结束 JSON，先写 answer，overlay 只写必要的短行，不重复全文，不宣称已显示。'
-    '若选择 C，严格按上述 C 格式输出一个对象，不带 answer 或 overlay。'
+    '\n本轮恰好一个 JSON 对象，禁止在对象外追加文字。'
+    '用户已选择屏幕书写作为 A 的默认回答方式：普通问答、解释画面、试卷答案和解题过程都是 A 屏幕书写，'
+    '不是打开应用、键盘输入或 C 电脑操作。即使用户没重复说“写屏”，也默认写屏。'
+    'A ready 必须同时给完整 answer 和 overlay 数组。首选结构对象而非命令字符串。格式示例：'
+    +json.dumps(dict(v=2,route="A",disposition="ready",answer="解答和过程",
+        overlay=[dict(kind="text",x=120,y=320,size=18,text="解答第一步")]),ensure_ascii=False,separators=(",",":"))+
+    '。示例坐标仅说明格式，你必须根据本次画面选择真实位置。x,y 是图像左上起算0–1000的整数，分别按横纵归一化，'
+    'size 只选13、18、24磅，text 是一行实际精简内容（不超过120字）；需要多行自行给不同 x,y，最多8条。'
+    '需要保留旧字就直接加文字，需要清空则第一个对象为 {"kind":"clear"}。'
+    '可以辅助用现有 arrow/line/stroke/highlight 字符串指令，至少一个 text 对象。'
+    '只有用户明确不写屏、确实没有安全留白，或者澄清/暂停/结束时，才能让 overlay 为 []（澄清/控制也可以省略）；'
+    '不要为了默认气泡而省略 ready 的 overlay。不要遮挡题目/重要控件或超出屏幕。'
+    'answer 供详情与失败回退，overlay 只写真实必要的解答短行；在本次预算内结束完整 JSON，不宣称已显示。'
+    '若选择真正的 C 操作或独立画图目标，严格按 C 格式，不能带 answer 或 overlay。'
 )
 
 
@@ -44,19 +49,90 @@ def offered(owner):
     except (AttributeError,TypeError):return False
 
 
-def plan_lines(raw):
-    """Bound untrusted model header; reject only presentation on malformed plans."""
-    try:
-        if (type(raw) is not list or not 1<=len(raw)<=MAX_LINES
-                or any(type(s) is not str or not s or s.strip()!=s or not s.isprintable()
-                    or s.split(" ",1)[0] not in VERBS or len(s.encode())>2048 for s in raw)
-                or not any(s.partition(" ")[0] in TEXT for s in raw)
-                or "clear" in raw[1:]
-                or len(json.dumps(raw,ensure_ascii=False,separators=(",",":")).encode())>MAX_BYTES):
-            return ()
-        return tuple(raw)
-    except (ValueError,UnicodeError):return ()
+def _structured_line(mark):
+    """Lossless serialization of model-chosen presentation only.
 
+    No local layout/coordinate inference, clipping, rounding, text rewrite,
+    or physical command. Native parser and renderer still independently
+    validate the resulting exact annotation as before.
+    """
+    from freefall.commands import quote
+    from freefall.draw import asks_for_secret
+    kind=mark.get("kind")
+    if type(kind) is not str or kind not in VERBS:return None,"aInkShapeFields"
+    def number(v):return type(v) is int and 0<=v<=1000
+    def exact(keys):return set(mark)=={"kind",*keys}
+    if kind in TEXT:
+        fields={"x","y","text"}
+        if kind=="text" and "size" in mark:fields.add("size")
+        if not exact(fields):return None,"aInkShapeFields"
+        x,y,size,t=mark["x"],mark["y"],mark.get("size",13),mark["text"]
+        if kind=="text18":size=18
+        if kind=="text24":size=24
+        if (not number(x) or not number(y) or type(size) is not int or size not in (13,18,24)
+                or type(t) is not str or not t.strip() or not t.isprintable()
+                or len(t)>120 or len(t.encode("utf-8"))>480 or asks_for_secret(t)):
+            return None,"aInkShapeBounds"
+        verb={13:"text",18:"text18",24:"text24"}[size]
+        return f"{verb} {x} {y} {quote(t)}",None
+    if kind=="clear":
+        return ("clear",None) if exact(()) else (None,"aInkShapeFields")
+    if kind=="erase" and exact(("id",)):
+        return ("erase @last",None) if mark["id"]=="last" else (None,"aInkShapeFields")
+    if kind=="stroke":
+        if not exact(("pts",)):return None,"aInkShapeFields"
+        pts=mark["pts"]
+        if (type(pts) is not list or not 2<=len(pts)<=48
+                or any(type(p) is not list or len(p)!=2 or not all(map(number,p)) for p in pts)
+                or all(p==pts[0] for p in pts)):
+            return None,"aInkShapeBounds"
+        return "stroke "+" ".join(str(n) for p in pts for n in p),None
+    keys=("x1","y1","x2","y2") if kind in ("line","arrow") else ("x","y","w","h")
+    if not exact(keys):return None,"aInkShapeFields"
+    args=[mark[k] for k in keys]
+    if not all(map(number,args)):return None,"aInkShapeBounds"
+    if kind in ("line","arrow") and args[:2]==args[2:]:return None,"aInkShapeBounds"
+    if kind in ("highlight","erase") and (min(args[2:])<1 or args[0]+args[2]>1000 or args[1]+args[3]>1000):
+        return None,"aInkShapeBounds"
+    return kind+" "+" ".join(map(str,args)),None
+
+
+def inspect_plan(raw):
+    """Bound the untrusted plan; return only canonical lines and one fixed category.
+
+    Common one-item structured/object or string forms are equivalent to a
+    single-element array. Never guess absent content or position. Explicit []
+    is a model-presented choice, not malformed or an invented layout.
+    """
+    try:
+        if type(raw) in (dict,str):raw=[raw]
+        if type(raw) is not list:return (),"aInkShapeType"
+        if not raw:return (),"aInkExplicitEmpty"
+        if len(raw)>MAX_LINES:return (),"aInkShapeCount"
+        if len(json.dumps(raw,ensure_ascii=False,separators=(",",":")).encode())>MAX_BYTES:
+            return (),"aInkShapeBytes"
+        lines=[];structured=False
+        for item in raw:
+            if type(item) is dict:
+                structured=True
+                line,issue=_structured_line(item)
+                if issue:return (),issue
+            elif type(item) is str:
+                line=item.strip()
+            else:return (),"aInkShapeType"
+            if (not line or not line.isprintable() or line.partition(" ")[0] not in VERBS
+                    or len(line.encode())>2048):return (),"aInkShapeLine"
+            lines.append(line)
+        if not any(line.partition(" ")[0] in TEXT for line in lines):return (),"aInkShapeNoText"
+        if "clear" in lines[1:]:return (),"aInkShapeClearOrder"
+        if len(json.dumps(lines,ensure_ascii=False,separators=(",",":")).encode())>MAX_BYTES:
+            return (),"aInkShapeBytes"
+        return tuple(lines),"aInkPlanStructured" if structured else "aInkPlanLegacy"
+    except (TypeError,ValueError,UnicodeError,RecursionError):return (),"aInkShapeType"
+
+
+def plan_lines(raw):
+    return inspect_plan(raw)[0]
 
 def commands(lines,frame,space,capabilities):
     from freefall.commands import Command,LineParser

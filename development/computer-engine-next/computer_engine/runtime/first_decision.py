@@ -449,7 +449,9 @@ class FirstDecisionAttempt:
                                "圆需完整处于选定画面，禁标签或其他绘图。圈选仍须真实呈现后核对完整用户目标。")
             annotation=[g for v,g in ANNOTATION_GRAMMAR.items() if v in verbs]
             if annotation:
-                self._prompt+=("\nC 路明确批注或绘图请求可选择独立显示图层操作。不可移动或点击鼠标来绘制。"
+                annotation_route=("C 仅独立图形目标（如单纯圈选、绘图），不是回答或解题；A 答案与过程按下方默认屏幕书写协议。"
+                                  if self._answer_overlay else "C 路明确批注或绘图请求可选择独立显示图层操作。")
+                self._prompt+=("\n"+annotation_route+"不可移动或点击鼠标来绘制。"
                     "每次一条；原位置应留在可见画面内，已画内容保留到清除或到时。"
                     "文字为普通 Unicode（数学公式可写 x², √, ∑），非 LaTeX 或网页输入。\n"+"\n".join(annotation))
             if self._allow_new_transition:
@@ -693,7 +695,13 @@ class FirstDecisionAttempt:
                                                    target_proposal=proposal)
                     if self._answer_overlay and proposal is not None and proposal.route=="A":
                         self._first_failure_count("aInkPlan" if proposal.answer_overlay else "aInkOmitted")
-                        if turn.answer_overlay_declared and not proposal.answer_overlay:self._first_failure_count("aInkMalformed")
+                        from .answer_overlay import PLAN_SHAPE_COUNTS
+                        shape=turn.answer_overlay_shape
+                        if shape in PLAN_SHAPE_COUNTS:self._first_failure_count(shape)
+                        if turn.answer_overlay_declared and not proposal.answer_overlay and shape!="aInkExplicitEmpty":
+                            self._first_failure_count("aInkMalformed")
+                        if proposal.decision.disposition!="ready":self._first_failure_count("aInkNonReady")
+                        elif not turn.answer_overlay_declared:self._first_failure_count("aInkReadyUndeclared")
                     if proposal is not None and proposal.answer_overlay:
                         # Keep the exact observed source until the original Host A claim.
                         # No C adoption, physical task or second model plan.
