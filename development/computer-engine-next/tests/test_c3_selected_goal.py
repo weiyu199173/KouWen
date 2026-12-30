@@ -351,6 +351,37 @@ class SelectedPause(SelectedGoal):
         self.assertEqual(self.seed()._c3_goal.earlier_observed,1)
         self.assertEqual(self.seed()._c3_goal.earlier_verified,0)
 
+    async def test_user_pause_during_an_inflight_command_requires_exact_late_ack(self):
+        receive=self.s.receive;held=[];posted=asyncio.Event()
+        async def retain_first_actual_reply(msg):
+            if not isinstance(msg,bytes):
+                m=json.loads(msg)
+                if m.get("type")=="computer.command.results" and not held:
+                    held.append(msg);posted.set();return
+            return await receive(msg)
+        self.s.receive=retain_first_actual_reply
+        self.desired=3
+        old=await self.start_c()
+        await asyncio.wait_for(posted.wait(),2)
+        seed=self.s._kouwen_active_c_seed
+        self.assertFalse(seed.action_ledger.ready)
+        await self.send(dict(seed._kouwen_exact_cancel[0],op="pause"))
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08)
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        self.assertNotIn("goal_paused",self.states)
+        # Original correlated command result arriving after the cancelled
+        # await must still reach the same old exact command ledger.
+        await receive(held[0])
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertEqual(len(self.physical()),1)
+        self.assertTrue(seed.action_ledger.ready)
+        self.assertEqual(seed.action_ledger.verified_effect_count,0)
+        self.assertEqual(seed.action_ledger.actions[0].observed_state.frame_seq,self.seq)
+        self.assertEqual(self.s.tasks.get(old["native_ref"]["native_task_id"]).status,"queued")
+
     async def test_user_voice_pause_requires_actual_new_state_then_end(self):
         self.desired=3;self.release_continuation=asyncio.Event()
         old=await self.start_c();await asyncio.wait_for(self.continuation_started.wait(),2)
