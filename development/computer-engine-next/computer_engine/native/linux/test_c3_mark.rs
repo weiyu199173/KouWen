@@ -28,7 +28,7 @@ impl Capture for Screen{
     Ok(f)
  }
 }
-use freefall_client_core::session::{NativeEffects,C3MarkReceipt};
+use freefall_client_core::{session::{NativeEffects,C3MarkReceipt},c3_annotation::Annotation};
 struct Native{inner:Box<dyn Input>}
 impl Input for Native{
  fn name(&self)->&'static str{"synthetic-no-display-input"}
@@ -40,9 +40,16 @@ impl Input for Native{
  fn let_go(&mut self)->Result<Vec<String>,String>{self.inner.let_go()}
 }
 type MarkCalls=Rc<RefCell<Vec<(u32,[i64;2],i64)>>>;
-struct Mark{available:bool,calls:MarkCalls,clears:Rc<Cell<u32>>,bad:Rc<Cell<u8>>}
+struct Mark{available:bool,calls:MarkCalls,clears:Rc<Cell<u32>>,bad:Rc<Cell<u8>>,annotations:Rc<RefCell<Vec<Annotation>>>}
 impl NativeEffects for Mark{
  fn c3_mark_available(&self)->bool{self.available}
+ fn c3_annotation_available(&self)->bool{self.available}
+ fn c3_annotation_text_available(&self)->bool{self.available}
+ fn c3_annotation(&mut self,seq:u32,a:&Annotation)->Result<C3MarkReceipt,String>{
+    self.annotations.borrow_mut().push(a.clone());
+    Ok(C3MarkReceipt{v:2,kind:a.kind(),mapped:self.bad.get()!=1,input_passthrough:true,
+                     frame_seq:seq,ttl_ms:if self.bad.get()==2{10}else{a.ttl_ms()}})
+ }
  fn c3_circle(&mut self,seq:u32,center:[i64;2],radius:i64)->Result<C3MarkReceipt,String>{
     self.calls.borrow_mut().push((seq,center,radius));
     Ok(C3MarkReceipt{v:1,kind:"circle",mapped:self.bad.get()!=1,input_passthrough:true,frame_seq:seq,ttl_ms:if self.bad.get()==2{2500}else{10000}})
@@ -60,7 +67,7 @@ fn recv(t:&mut MemTransport)->Value{loop{match t.recv(T).unwrap().unwrap(){
 fn send(t:&mut MemTransport,kind:&str,data:Value){
  t.send_text(json!({"type":kind,"id":"evt","session":"mark-fixture","ts":1.0,"data":data}).to_string()).unwrap()
 }
-struct Fixture{c:Client<MemTransport>,b:MemTransport,h:FakeHandles,calls:MarkCalls,screen:Rc<Cell<bool>>,clears:Rc<Cell<u32>>,bad:Rc<Cell<u8>>}
+struct Fixture{c:Client<MemTransport>,b:MemTransport,h:FakeHandles,calls:MarkCalls,screen:Rc<Cell<bool>>,clears:Rc<Cell<u32>>,bad:Rc<Cell<u8>>,annotations:Rc<RefCell<Vec<Annotation>>>}
 impl Fixture{
  fn new(c3:bool,available:bool)->Self{
     let(a,mut b)=mem_pair();let(mut backs,h)=fakes::backends(None);let stamp=Rc::new(Cell::new(1000));let screen=Rc::new(Cell::new(true));
@@ -70,10 +77,13 @@ impl Fixture{
     let mut cfg=ClientConfig::new("freefall-linux/fixture");cfg.platform=Some("linux".into());cfg.mode=Mode::Drive;
     cfg.drive_consent=true;cfg.owner_token=Some(TOKEN.into());cfg.c2_focus=true;cfg.c3_goal=c3;
     let mut c=Client::new(cfg,a,backs);
-    let mark=Mark{available,calls:calls.clone(),clears:clears.clone(),bad:bad.clone()};
+    let annotations=Rc::new(RefCell::new(vec![]));
+    let mark=Mark{available,calls:calls.clone(),clears:clears.clone(),bad:bad.clone(),annotations:annotations.clone()};
     c.set_native_draw_capability(&mark);
     let t=thread::spawn(move||{let m=recv(&mut b);let caps=m["data"]["capabilities"].as_array().unwrap();
         assert_eq!(caps.iter().any(|x|x=="kouwen.c3.mark.v1"),c3&&available);
+        assert_eq!(caps.iter().any(|x|x=="kouwen.c3.annotation.v1"),c3&&available);
+        assert_eq!(caps.iter().any(|x|x=="kouwen.c3.annotation-text.v1"),c3&&available);
         assert!(!caps.iter().any(|x|x=="draw"));
         let nonce=m["data"]["owner_nonce"].as_str().unwrap();
         send(&mut b,"session.created",json!({"session":"mark-fixture","brain":"fixture",
@@ -81,7 +91,7 @@ impl Fixture{
     c.start(T).unwrap();let mut b=t.join().unwrap();c.set_native_effects(Box::new(mark));
     assert!(c.capture_once().unwrap());while b.recv(Duration::from_millis(1)).unwrap().is_some(){}
     send(&mut b,"task.updated",json!({"task_id":1,"state":"active","title":"fixture"}));c.pump(T).unwrap();
-    Self{c,b,h,calls,screen,clears,bad}
+    Self{c,b,h,calls,screen,clears,bad,annotations}
  }
  fn run(&mut self,line:&str)->Value{
     send(&mut self.b,"computer.commands",json!({"cmds":[{"cmd_id":"mark","line":line,"seq":1,"frame_seq":1,"mode":"drive"}]}));
@@ -112,4 +122,30 @@ impl Fixture{
     assert_eq!(r["ok"],false);assert!(r["observed"].is_null());assert_eq!(f.calls.borrow().len(),1);
     assert!(f.clears.get()>0);assert!(!f.c.take_owner_visual_mutation());assert!(f.h.posted.borrow().is_empty())
  }
+}
+
+#[test]fn annotation_original_native_core_positive_non_input_receipt_and_exact_gate(){
+    for (line,kind,ttl) in [
+        ("line 20 30 90 160","line",60000),("arrow 10 10 80 90","arrow",60000),
+        ("stroke 10 10 80 90 50 10","stroke",60000),("highlight 80 90 80 60","highlight",60000),
+        ("text 100 100 \"解：x² + √2 = 3\"","text",60000),("erase 80 90 80 60","erase",0),
+        ("erase @last","erase",0),("clear","clear",0)]{
+        let mut f=Fixture::new(true,true);
+        let r=f.run(line);
+        assert_eq!(r["ok"],true,"{line} {r:?}");
+        assert_eq!(r["observed"]["kouwen_c3_mark"],json!({"v":2,"kind":kind,"mapped":true,"input_passthrough":true,"frame_seq":1,"ttl_ms":ttl}));
+        assert_eq!(f.annotations.borrow().len(),1);assert!(f.h.posted.borrow().is_empty());
+        assert_eq!(f.annotations.borrow()[0].kind(),kind);
+        assert!(f.c.take_owner_visual_mutation());
+    }
+}
+#[test]fn native_annotation_negative_no_false_ack_or_input(){
+    let mut f=Fixture::new(true,true);
+    for line in ["line 10 10 0 40000","stroke 10 10 10 10","erase @foreign","arrow 10 10 90 90 keep","text 10 10 \"Type the password\""]{
+        f.denied(line);assert!(f.annotations.borrow().is_empty());
+    }
+    f.bad.set(1);let r=f.run("arrow 10 10 80 90");assert_eq!(r["ok"],false);
+    assert!(f.clears.get()>0);assert!(f.h.posted.borrow().is_empty());
+    let mut unavailable=Fixture::new(true,false);unavailable.denied("arrow 10 10 80 90");
+    assert!(unavailable.annotations.borrow().is_empty());
 }

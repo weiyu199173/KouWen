@@ -377,7 +377,8 @@ EDITS += [('freefall/brain/loop.py',
   '                if not settled or not seed._c3_goal.after_verified_turn(turn):\n'
   '                    result.status,result.summary="goal_paused","goal retained; actual state/budget '
   'unavailable"',
-  '                is_display_mark=seed._action is not None and seed._action.verb=="circle"\n'
+  '                from computer_engine.runtime.c3_display_mark import MARK_VERBS\n'
+  '                is_display_mark=seed._action is not None and seed._action.verb in MARK_VERBS\n'
   '                advanced=(seed._c3_goal.after_display_mark(turn) if is_display_mark\n'
   '                          else seed._c3_goal.after_verified_turn(turn)) if settled else False\n'
   '                if not advanced:\n'

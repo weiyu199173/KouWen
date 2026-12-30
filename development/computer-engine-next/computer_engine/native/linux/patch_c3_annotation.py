@@ -1,0 +1,78 @@
+"""Layer explicit C3 annotation capability over the original native X11 circle."""
+from pathlib import Path
+from .patch_c3_x11_mark import once
+
+def core(s):
+    s=once(s,'    fn c3_mark_available(&self)->bool{false}', '''    fn c3_mark_available(&self)->bool{false}
+    fn c3_annotation_available(&self)->bool{false}
+    fn c3_annotation_text_available(&self)->bool{false}
+    fn c3_annotation(&mut self,_seq:u32,_shape:&crate::c3_annotation::Annotation)->Result<C3MarkReceipt,String>{Err("native C3 annotation unavailable".into())}''')
+    s=once(s,'    native_c3_mark_capable:bool,','    native_c3_mark_capable:bool,\n    native_c3_annotation_capable:bool,\n    native_c3_annotation_text_capable:bool,')
+    s=once(s,'native_c3_mark_capable:false,','native_c3_mark_capable:false,native_c3_annotation_capable:false,native_c3_annotation_text_capable:false,')
+    s=once(s,'        self.native_c3_mark_capable=scoped&&self.cfg.c3_goal&&effects.c3_mark_available();','''        self.native_c3_mark_capable=scoped&&self.cfg.c3_goal&&effects.c3_mark_available();
+        self.native_c3_annotation_capable=self.native_c3_mark_capable&&effects.c3_annotation_available();
+        self.native_c3_annotation_text_capable=self.native_c3_annotation_capable&&effects.c3_annotation_text_available();''')
+    s=once(s,'            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}', '''            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}
+            if self.native_c3_annotation_capable{capabilities.push("kouwen.c3.annotation.v1".into());}
+            if self.native_c3_annotation_text_capable{capabilities.push("kouwen.c3.annotation-text.v1".into());}''')
+    s=once(s,'    fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{','''    fn run_c3_annotation(&mut self,c:&WireCommand)->Result<Value,String>{
+        use crate::c3_annotation::{self,Annotation};
+        let err=||"actual reviewed C3 annotation unavailable".to_string();
+        if !self.owner_verified||!self.c3_pointer_capable()||!self.native_c3_annotation_capable||self.stopped
+           ||self.input_blocked()||self.guard.tripped().is_some()||self.frames_held.is_some()
+           ||c.mode!=Some(self.cfg.mode)||c.confirmed.is_some()||c.activate.is_some()||c.target.is_some()
+           ||c.element.is_some()||c.kouwen_focus.is_some()||c.kouwen_document_focus.is_some()
+           ||c.kouwen_key_nav.is_some()||c.kouwen_detail.is_some()||self.handoff_active_tasks.len()!=1
+           ||self.native_detail_main_geometry_seq.is_none()||self.native_detail_main_geometry_seq!=self.native_frame_seq()
+           ||self.selected_display_witness_current()!=self.native_display_signature{return Err(err())}
+        let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
+        let m=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m).ok_or_else(err)?;
+        let (_,latest)=self.frames.back().ok_or_else(err)?;
+        if m!=*latest||self.b.capture.display_bounds(self.cfg.scope.display())!=Some(m.region)
+          ||!self.geometry_key.as_ref().is_some_and(|g|g.scope==self.cfg.scope&&g.hide==self.cfg.hide_password_managers){
+            return Err(err())
+        }
+        let shape=c3_annotation::parse(&c.line,m.frame).ok_or_else(err)?;
+        if matches!(shape,Annotation::Text(..))&&!self.native_c3_annotation_text_capable{return Err(err())}
+        if self.cfg.hide_password_managers&&!matches!(shape,Annotation::Clear){
+            let hidden=privacy::hidden_rects(&self.b.capture.password_manager_windows_for(None),m.region);
+            // The actual text footprint depends on native glyph metrics. Do
+            // not admit it near protected windows; native also checks raster.
+            if matches!(shape,Annotation::Text(..))&&!hidden.is_empty(){return Err(err())}
+            if let Some([x,y,right,bottom])=shape.bounds(){
+                let (gx,gy)=m.to_global(x,y)?;let (gr,gb)=m.to_global(right,bottom)?;
+                // Conservative margin for ink width and native arrow head.
+                let pad=20.;
+                if hidden.iter().any(|r|gx-pad<r[0]+r[2]&&r[0]<gr+pad&&gy-pad<r[1]+r[3]&&r[1]<gb+pad){return Err(err())}
+            }
+        }
+        if self.poll_user()?!=Decision::Ignore||self.stopped||self.input_blocked(){return Err(err())}
+        let kind=shape.kind();let ttl=shape.ttl_ms();
+        let receipt=self.native_effects.as_mut().filter(|e|e.c3_annotation_available()).ok_or_else(err)?.c3_annotation(seq,&shape)?;
+        if receipt.v!=2||receipt.kind!=kind||!receipt.mapped||!receipt.input_passthrough
+            ||receipt.frame_seq!=seq||receipt.ttl_ms!=ttl{
+            if let Some(e)=self.native_effects.as_mut(){e.clear();}
+            return Err(err())
+        }
+        self.mark_owner_visual_mutation();
+        Ok(json!({"kouwen_c3_mark":receipt}))
+    }
+    fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{''')
+    s=once(s,'        // Legacy drawings post no OS input: Guide mode may draw.', '''        if self.cfg.c3_goal&&crate::c3_annotation::is_annotation(&c.line){
+            return self.run_c3_annotation(c);
+        }
+        // Legacy drawings post no OS input: Guide mode may draw.''')
+    return s
+
+def prepare_c3_annotation(stage:Path):
+    c=stage/'clients/core'
+    p=c/'src/session.rs';p.write_text(core(p.read_text()))
+    p=c/'src/lib.rs';p.write_text(once(p.read_text(),'pub mod session;','pub mod session;\npub mod c3_annotation;'))
+    p=c/'Cargo.toml'
+    s=p.read_text();s=once(s,'[dev-dependencies]\n# Test only: the key alias table here must match the Rust brain\'s\n# (`key_aliases_match_the_brain` in src/lines.rs). Not linked into the clients.\nfreefall-lines.workspace = true','freefall-lines.workspace = true')
+    p.write_text(s)
+    src=Path(__file__).parent
+    (c/'src/c3_annotation.rs').write_text((src/'c3_annotation_core.rs').read_text())
+    l=stage/'clients/linux'
+    p=l/'src/lib.rs';p.write_text(once(p.read_text(),'mod c3_x11_mark;','mod c3_x11_mark;\n#[cfg(target_os="linux")]\nmod c3_text_raster;'))
+    (l/'src/c3_text_raster.rs').write_text((src/'c3_text_raster.rs').read_text())

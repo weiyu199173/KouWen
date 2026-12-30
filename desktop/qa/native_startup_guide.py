@@ -250,8 +250,8 @@ def guide_scope_text(scope):
         lines.append("仅键盘诊断：禁用麦克风与 ASR。请先正常退出已打开的 DSH。")
     lines.append("显示器："+str(scope.target_label))
     if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and scope.input=="selected-display":
-        lines.extend(("开麦至关麦为同一语音控制会话；明确指令可发起、继续或改口同一目标。键盘独立，不需逐动作授权。",
-                      "当前原生范围：指针移动、单双击、有限拖动与滚轮、真实非安全焦点短文本及经核实回车、临时透明圈选。有限键盘导航：Esc、Tab/Shift+Tab、方向键、Home/End、PageUp/PageDown、Super、Alt+Tab、Ctrl+L；每步等待实际输入释放与新画面。目标未完成继续观察规划，未知动作不盲目重发。",
+        lines.extend(("开麦至关麦为同一语音控制会话；云端首脑决定暂停、继续、改口或替换旧目标。键盘使用同一意图逻辑，不需逐动作授权。",
+                      "当前原生范围：指针移动、单双击、有限拖动与滚轮、真实非安全焦点短文本及经核实回车。独立透明屏幕绘制：圈选、线条、箭头、自由笔触、高亮边框、中文及 Unicode 数学公式文字、区域擦除、撤销与清空（圈选10秒、其他绘制最多60秒，不抢占鼠标、不修改应用）。有限键盘导航：Esc、Tab/Shift+Tab、方向键、Home/End、PageUp/PageDown、Super、Alt+Tab、Ctrl+L；每步等待实际输入释放与新画面。目标未完成继续观察规划，未知动作不盲目重发。",
                       f"运行资源：{scope.c3_max_actions} 动作 / {scope.c3_max_seconds//60} 分钟；资源用尽暂停保留目标，绝不是任务完成。",
                       "系统许可、Stop、撤权始终有效。旧C2及旧C3范围不继承；本原生候选不启用DSH，不允许后台输入、密码、未列出的快捷键或任意命令。"))
     elif scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and scope.input=="selected-display":

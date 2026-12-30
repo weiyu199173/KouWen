@@ -26,7 +26,8 @@ from .multi_target_route import TargetSet,TargetProposal,MultiTargetDecisionTurn
 
 # Shared with the isolated prepared-C experiment: no second pointer model,
 # hidden tool, memory/task mutation, held input or model-declared completion.
-FIRST_VERBS = frozenset(("click", "double", "drag", "open", "scroll", "press", "type", "move", "circle"))
+from .c3_display_mark import MARK_VERBS,ANNOTATION_GRAMMAR
+FIRST_VERBS = frozenset(("click", "double", "drag", "open", "scroll", "press", "type", "move")) | MARK_VERBS
 CONTEXT_BYTES = 4096
 AUTHORITY_POLL = 0.025
 from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,
@@ -92,6 +93,8 @@ def _grammar(space, platform, app_client, verbs):
         if part.count(legacy) != 1:
             raise ValueError("original circle grammar changed")
         entries["circle"].append(legacy)
+    for verb,grammar in ANNOTATION_GRAMMAR.items():
+        if verb in entries:entries[verb]=[grammar]
     if "press" in entries and "type" not in entries and "open" not in entries:
         from .native_key_nav import KEY_NAV_KEYS
         entries["press"]=["press "+"+".join(keys) for keys in sorted(KEY_NAV_KEYS)]
@@ -136,7 +139,7 @@ def _proposal_check(decision, frame, space, verbs, *, c_trial=None):
              is_c2_trial(c_trial) and c2_command_allowed(parsed[0],first=True)
              or is_c3_trial(c_trial) and c3_command_allowed(parsed[0],first=True))):
         return "firstVisualActionTrialMismatch",None
-    if parsed[0].verb=="circle":
+    if parsed[0].verb in MARK_VERBS:
         from .c3_display_mark import mark_command
         if not is_c3_trial(c_trial) or not mark_command(parsed[0],frame):return "firstVisualActionTrialMismatch",None
     return None,parsed[0]
@@ -272,7 +275,7 @@ class FirstDecisionAttempt:
                 or target_set is None or len(target_set.targets)!=1
                 or target_set.targets[0].alias!="new" or target_set.targets[0].allowed!=frozenset({("C","new")})):
             raise ValueError("bounded previous verified scroll fact requires exact C1 target")
-        if {"move","circle"}&verbs and not is_c3_trial(c_trial):raise ValueError("selected C3 capability required")
+        if ({"move"}|MARK_VERBS)&verbs and not is_c3_trial(c_trial):raise ValueError("selected C3 capability required")
         if (type(allow_new_transition) is not bool or allow_new_transition and
                 (not is_c3_trial(c_trial) or target_set is None or {t.alias for t in target_set.targets}!={"new","t1"})):
             raise ValueError("C3 authenticated exact new transition candidates required")
@@ -417,6 +420,11 @@ class FirstDecisionAttempt:
             if "circle" in verbs:
                 self._prompt+=("\n实际 native display-only 圈选能力可用：circle X Y R，仅围绕真实目标，不点击、不移动鼠标；"
                                "圆需完整处于选定画面，禁标签或其他绘图。圈选仍须真实呈现后核对完整用户目标。")
+            annotation=[g for v,g in ANNOTATION_GRAMMAR.items() if v in verbs]
+            if annotation:
+                self._prompt+=("\n仅在用户要求屏幕讲解、批注或绘图时选择可用的独立显示图层操作。不可移动或点击鼠标来绘制。"
+                    "每次一条；原位置应留在可见画面内，已画内容保留到清除或到时。"
+                    "文字为普通 Unicode（数学公式可写 x², √, ∑），非 LaTeX 或网页输入。\n"+"\n".join(annotation))
             if self._allow_new_transition:
                 self._prompt+=(
                     '\n同时有独立新目标 new 和原未完目标 t1。仅同一目标改口/继续用 t1；新的独立目标用 new，'

@@ -581,12 +581,13 @@ class NativeFrameFactory:
         from .chained_trial import c3_command_allowed,C3_POINTER_VERBS
         try:
             if not self._c3_source_allowed(binding) or not c3_command_allowed(cmd,first=True):return None
-            if cmd.verb=="circle":
-                from .c3_display_mark import C3_MARK_CAPABILITY,mark_command
-                if C3_MARK_CAPABILITY not in self.owner.capabilities or not mark_command(cmd,frame):return None
-                a=cmd.args;x,y,r=a["x"],a["y"],a["r"]
-                return self._create_point_witness(binding,frame,(x-r,y-r),c2=True,
-                    source_identity=identity,max_age_ns=max_age_ns,extra_point=(x+r,y+r),clip_c3=True)
+            from .c3_display_mark import MARK_VERBS,available_verbs,mark_bounds
+            if cmd.verb in MARK_VERBS:
+                b=mark_bounds(cmd,frame)
+                if cmd.verb not in available_verbs(self.owner.capabilities) or b is None:return None
+                a,z=b[:2],b[2:]
+                return self._create_point_witness(binding,frame,a,c2=True,
+                    source_identity=identity,max_age_ns=max_age_ns,extra_point=z if z!=a else None,clip_c3=True)
             from .native_key_nav import key_nav_command
             if key_nav_command(cmd):
                 return self.create_c3_key_nav_witness(binding,frame,cmd,identity=identity,max_age_ns=max_age_ns)

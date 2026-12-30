@@ -429,7 +429,7 @@ class SettledFrameReadback(VerifiedReadback):
                 return None
             if mark_receipt is not None:
                 from .c3_display_mark import NativeMappedMark,parse_mark_receipt
-                if not native_ok or type(mark_receipt) is not NativeMappedMark or parse_mark_receipt(native_reply,source_identity.frame_seq)!=mark_receipt:
+                if not native_ok or type(mark_receipt) is not NativeMappedMark or parse_mark_receipt(native_reply,source_identity.frame_seq,mark_receipt.kind)!=mark_receipt:
                     return None
             ok,stamp=command_clock(native_reply,source_identity,required=True)
             if not ok or stamp is None or not readback_after_ack(source_identity,identity,frame,native_reply,required=True):return None

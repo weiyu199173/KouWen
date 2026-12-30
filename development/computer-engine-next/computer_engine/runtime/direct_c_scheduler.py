@@ -21,6 +21,7 @@ from .native_frame_factory import NativeFrameFactory, native_factory
 from .unified_route import Binding, ClaimedDecision
 from .direct_first_provider import CONFIGURATION, DirectFirstDeepSeekProvider
 from .direct_action_effect import ActionEffectWitness
+from .c3_display_mark import MARK_VERBS,available_verbs,mark_bounds,ANNOTATION_GRAMMAR
 
 COORD = {"click":("x","y"),"double":("x","y"),"move":("x","y"),
          "drag":("x1","y1","x2","y2"),"scroll":("x","y"),
@@ -431,15 +432,14 @@ class DirectCScheduler:
                 elif single_scroll and result.lease.scroll_target_bound:
                     if ident!=i or not result.lease.scroll_target_current(frame,cmd):return False
                 elif f.exact_target_current(ident,latest) is not True:return False
-                if cmd.verb in COORD:
+                if cmd.verb in MARK_VERBS:
+                    bounds=mark_bounds(cmd,frame)
+                    if (not c3 or cmd.verb not in available_verbs(o.capabilities) or bounds is None):return False
+                    ident.mapping.to_region(*bounds[:2]);ident.mapping.to_region(*bounds[2:])
+                elif cmd.verb in COORD:
                     fields=COORD[cmd.verb]
                     for x,y in zip(fields[::2],fields[1::2]):
                         ident.mapping.to_region(cmd.args[x],cmd.args[y])
-                    if cmd.verb=="circle":
-                        from .c3_display_mark import mark_command,C3_MARK_CAPABILITY
-                        if (not c3 or C3_MARK_CAPABILITY not in o.capabilities or not mark_command(cmd,frame)):return False
-                        x0,y0,r=cmd.args["x"],cmd.args["y"],cmd.args["r"]
-                        ident.mapping.to_region(x0-r,y0-r);ident.mapping.to_region(x0+r,y0+r)
                     if cmd.verb=="inspect":
                         w,h=cmd.args["w"],cmd.args["h"]
                         if type(w) is not int or type(h) is not int or w<1 or h<1:return False
@@ -537,7 +537,12 @@ class DirectCScheduler:
                     if C3_MARK_CAPABILITY in o.capabilities:
                         permit.provider._kouwen_c3_prompt+=(
                             "\nDisplay-only mark available in action field: circle X Y R, actual target only, full ring within frame. "
-                            "No pointer move/click, labels or arbitrary draw. Observe actual presentation and whole goal.")
+                            "No pointer move/click for painting. Observe actual presentation and whole goal.")
+                    annotation=[g for v,g in ANNOTATION_GRAMMAR.items() if v in available_verbs(o.capabilities)]
+                    if annotation:
+                        brain.cfg.draw=True
+                        permit.provider._kouwen_c3_prompt+=("\nDisplay-only native overlay tools (not application input): "
+                            +" ; ".join(annotation)+" . Use for explanation and handwriting. One command per turn; visually check output.")
                     permit.provider._kouwen_c3_open_progress=seed.open_c3_progress
                     permit.provider._kouwen_c3_discard_progress=seed.discard_c3_progress
                 permit.provider._kouwen_c2_continuation=seed.prepare_c2_continuation

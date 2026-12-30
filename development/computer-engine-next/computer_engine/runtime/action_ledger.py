@@ -5,6 +5,7 @@ A sent/acknowledged command is NOT an independently verified visual effect.
 Only the same authenticated owner may feed native receipts and exact readbacks.
 """
 from __future__ import annotations
+from .c3_display_mark import MARK_VERBS
 from dataclasses import dataclass,field,replace
 import hmac,hashlib,re,secrets,time,weakref
 from .frame_contract import FrameIdentity
@@ -143,7 +144,7 @@ class ActionLedger:
     @property
     def ready(self):return not self.incomplete and not self.unresolved
     def record(self,cmd_id,verb,line,identity,*,owner,cleanup=False):
-        display_only=verb=="circle"
+        display_only=verb in MARK_VERBS
         if not display_only and verb not in ACTING:return True
         try:
             if display_only and (cleanup or not self.seed.c3_mark_profile() or not self.seed._c3_goal.permits_mark()):
@@ -192,7 +193,7 @@ class ActionLedger:
             # invalidates the goal ledger rather than evading its old id.
             raw=reply.get(COMMAND_CLOCK_FIELD) if type(reply) is dict else None
             from .c3_display_mark import parse_mark_receipt
-            mark=(parse_mark_receipt(reply,old.mark_receipt.frame_seq)
+            mark=(parse_mark_receipt(reply,old.mark_receipt.frame_seq,old.mark_receipt.kind)
                   if old.display_only and old.mark_receipt is not None and self.seed.c3_mark_profile() else None)
             good=(type(reply) is dict and reply.get("cmd_id")==cmd_id and reply.get("ok") is old.native_ok
                   and failure==old.pointer_failure and mark==old.mark_receipt
@@ -208,7 +209,7 @@ class ActionLedger:
             return False
         ok=reply["ok"];at=float(reply["at"])
         from .c3_display_mark import parse_mark_receipt
-        mark=parse_mark_receipt(reply,a.source.frame_seq) if a.display_only and self.seed.c3_mark_profile() else None
+        mark=parse_mark_receipt(reply,a.source.frame_seq,a.verb) if a.display_only and self.seed.c3_mark_profile() else None
         if a.display_only:failure=None
         if failure is not None and a.native_ok is None:
             posted=getattr(self.seed,"_action",None);command=getattr(self.seed,"_c2_action_cmd",None)

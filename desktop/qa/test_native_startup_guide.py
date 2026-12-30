@@ -350,19 +350,24 @@ class GuideTests(unittest.TestCase):
             d=display_choices(json.dumps([self.row()]))[0]
             prior=_NativeGuideReview(old,d);self.assertTrue(prior.commit(d,confirmed=True))
             review=_NativeGuideReview(new,d);row=json.loads(review.scope.canonical())
-            self.assertEqual(row["schema"],8);self.assertEqual((row["c3_max_actions"],row["c3_max_seconds"]),(C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS))
+            self.assertEqual(row["schema"],9);self.assertEqual((row["c3_max_actions"],row["c3_max_seconds"]),(C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS))
             self.assertEqual(row["action_profile"],"c3-goal-v2-nav")
+            self.assertEqual(row["presentation_profile"],"x11-annotation-v1")
+            # Old C3 scope explicitly disclosed circle only: no silent
+            # inheritance of text/freehand/erase presentation authority.
+            old_c3=dict(row,schema=8);old_c3.pop("presentation_profile")
+            with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(old_c3,sort_keys=True,separators=(",",":")))
             self.assertFalse(store.matches(store.observe(),review.scope));self.assertFalse(review.commit(d,confirmed=False))
             self.assertTrue(store.matches(store.observe(),prior.scope))
             self.assertEqual(InteractionScope.parse(review.scope.canonical()),review.scope)
-            for changes in (dict(schema=7),dict(c_trial=C_TRIAL_VOICE_KEYBOARD_MULTIACTION),dict(c3_max_actions=1025),dict(c3_max_actions=True),dict(c3_max_seconds=0),dict(action_profile="unknown")):
+            for changes in (dict(schema=7),dict(c_trial=C_TRIAL_VOICE_KEYBOARD_MULTIACTION),dict(c3_max_actions=1025),dict(c3_max_actions=True),dict(c3_max_seconds=0),dict(action_profile="unknown"),dict(presentation_profile="unknown")):
                 bad=dict(row,**changes)
                 with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(bad,sort_keys=True,separators=(",",":")))
-            for key in ("c3_max_actions","c3_max_seconds","action_profile"):
+            for key in ("c3_max_actions","c3_max_seconds","action_profile","presentation_profile"):
                 bad=dict(row);bad.pop(key)
                 with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(bad,sort_keys=True,separators=(",",":")))
             for content in (guide_scope_text(review.scope),native_interaction_review_text(review.scope)):
-                for word in ("开麦","关麦","改口","暂停","完成","Stop","撤权"):
+                for word in ("开麦","关麦","改口","暂停","完成","Stop","撤权","透明","笔触","公式","清空"):
                     self.assertIn(word,content)
             self.assertTrue(review.commit(d,confirmed=True))
             self.assertTrue(store.matches(store.observe(),review.scope));self.assertFalse(store.matches(store.observe(),prior.scope))

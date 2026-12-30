@@ -158,7 +158,7 @@ class GoalHost(unittest.TestCase):
             c_trial=C_TRIAL_VOICE_KEYBOARD_MULTIACTION),d)
         self.assertTrue(guide.commit(d,confirmed=True))
         self.assertFalse(self.consent.store.matches(self.consent.store.observe(),self.launcher.selected()))
-        self.assertEqual(json.loads(self.launcher.selected().canonical())["schema"],8)
+        self.assertEqual(json.loads(self.launcher.selected().canonical())["schema"],9)
         # The new reviewed grant is explicit, rather than a second launch.
         self.warm();ref=self.start_goal()
         self.assertEqual(self.latest_header()["targets"][0]["alias"],"new")
