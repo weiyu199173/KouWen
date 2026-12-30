@@ -389,7 +389,7 @@ class GoalHost(unittest.TestCase):
         self.app.capture_hint(generation,412,True);time.sleep(.07)
         self.assertFalse(any(e["ordinal"]==412 for e in hints()))
 
-    def test_c3_terminal_claim_gap_does_not_block_next_voice_model_or_cancel_on_a(self):
+    def test_c3_terminal_claim_gap_does_not_block_next_voice_and_old_plan_is_cancelled(self):
         from desktop.voice.test_continuous import Driver
         self.warm();driver=Driver(self,ordered=True)
         first="old goal has no claim receipt";question="independent ordinary question";new="new distinct goal"
@@ -404,8 +404,8 @@ class GoalHost(unittest.TestCase):
             self.assertIsNone(self.app.ingress._active_turn)
             driver.utterance(3700,voiced=10,quiet=33)
             self.eventually(lambda:self.answered(question),timeout=3)
-            self.assertIn(rid,self.app.ingress._turns) # old ACK still absent
-            self.assertFalse(any(c["request_id"]==rid for c in self.writer.cancelled))
+            self.eventually(lambda:rid not in self.app.ingress._turns) # old ACK is historical only
+            self.eventually(lambda:any(c["request_id"]==rid for c in self.writer.cancelled))
             self.assertIsNone(self.app.native_c_prior())
             driver.utterance(3700,voiced=10,quiet=33)
             newer=self.eventually(lambda:self.app.native_c_prior(),timeout=3)
@@ -583,8 +583,8 @@ class GoalHost(unittest.TestCase):
             self.assertTrue(self.latest_header()["direct_grant"]["c3_new_goal"])
             self.assertEqual(self.latest_header()["direct_grant"]["prior_c"],asdict(old))
             self.assertEqual(self.latest_header()["targets"][1]["allowed"],[["C","continue"],["C","revise"]])
-            self.native_send("independent question")
-            self.eventually(lambda:self.answered("independent question"))
+            # No newer completed final: this is still the latest sealed
+            # intent, so physical reobservation may plan the retained goal.
             self.assertEqual(self.app.native_c_prior(),old)
             self.send_peer(self.writer.reobservations[text])
             now=self.eventually(lambda:(r if (r:=self.app.native_c_prior()) and r.revision==2 else None))
@@ -726,7 +726,6 @@ class GoalHost(unittest.TestCase):
         ready=self.writer.reobservations["now open paper"]
         self.send_peer(dict(ready,retained_goal_deadline_ns=k.deadline+1))
         self.send_peer(dict(ready,transition="queue"))
-        self.native_send("A while old still active");self.eventually(lambda:self.answered("A while old still active"))
         self.assertIs(self.app.ingress.pending_c3_new(),k);self.assertEqual(self.app.native_c_prior(),old)
         self.assertEqual([t["alias"] for t in self.latest_header()["targets"]],["new","t1"])
         self.send_peer(self.writer.state(old.request_id,"interrupted"));self.eventually(lambda:self.app._c_observed[9]=="interrupted")
@@ -760,7 +759,8 @@ class GoalHost(unittest.TestCase):
             k=self.eventually(lambda:(v if (v:=self.app.ingress.pending_c3_new()) is not None and v.confirmed else None))
             self.assertEqual(k.transition,"replace");self.assertIs(k.voice_activation,activation)
             self.assertEqual(self.app.native_c_prior(),old)
-            self.native_send("independent A during replacement");self.eventually(lambda:self.answered("independent A during replacement"))
+            # The newest final remains retained while actual release is
+            # pending. No newer complete final is inserted into this case.
             self.assertEqual(self.app.native_c_prior(),old)
             self.send_peer(self.writer.state(old.request_id,"verified"));self.eventually(lambda:self.app._c_observed[9]=="verified")
             self.assertTrue(self.h.snapshot(native=True)["voice"]["active"]);self.assertIs(self.consent._active,activation)
@@ -831,7 +831,7 @@ class GoalHost(unittest.TestCase):
         self.eventually(lambda:any(c["request_id"]==k.request_id for c in self.writer.cancelled))
         self.assertEqual(self.app.native_c_prior(),newer)
         self.assertEqual(len([m for m in self.writer.model_requests if m["text"]=="another goal"]),1)
-        self.assertTrue(any(r["taskId"]==k.execution_ref.task_id and r["status"]=="computer_update_unverified"
+        self.assertTrue(any(r["taskId"]==k.execution_ref.task_id and r["status"]=="computer_update_stopped"
                             for r in self.app.projection.conversation()))
 
     def test_ready_without_exact_old_release_refuses_new_input(self):
@@ -852,9 +852,8 @@ class GoalHost(unittest.TestCase):
         self.assertNotEqual(first.request_id,second.request_id)
         self.assertEqual(self.app.ingress.pending_c3_new(),second)
         self.assertNotIn(first.request_id,self.app.ingress._kept_c)
-        self.assertFalse(any(c["request_id"]==first.request_id for c in self.writer.cancelled))
+        self.eventually(lambda:any(c["request_id"]==first.request_id for c in self.writer.cancelled))
         self.send_peer(self.writer.reobservations["first new goal"])
-        self.native_send("ordinary while replacing");self.eventually(lambda:self.answered("ordinary while replacing"))
         self.assertEqual(self.app.native_c_prior(),old)
         self.assertIs(self.app.ingress.pending_c3_new(),second)
         self.send_peer(self.writer.state(old.request_id,"interrupted"))
@@ -894,7 +893,7 @@ class GoalHost(unittest.TestCase):
         self.warm();self.writer.technical_c=True
         self.writer.plans["first attempt"]=("C","new","goal")
         self.native_send("first attempt")
-        self.eventually(lambda:any(r["status"]=="blocked_owner_input" for r in self.app.projection._items.values()))
+        self.eventually(lambda:self.app.ingress._intent_wait is not None and any(r["status"]=="computer_deferred" for r in self.app.projection._items.values()))
         self.eventually(lambda:self.app.ingress._active_turn is None)
         self.assertIsNone(self.app.native_c_prior())
         self.writer.technical_c=False

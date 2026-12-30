@@ -245,7 +245,7 @@ class FirstDecisionAttempt:
                  max_tokens: int, minimal_context="", context_allowed=False,
                  frame_lease: FrameLease | None = None,
                  on_route=lambda _: None, on_text=lambda _: None,
-                 target_set:TargetSet | None=None, c_trial=None, prior_verified_scroll=None,allow_new_transition=False,retained_goal=None,retained_goal_relation="new",continuation_goal=None,intent_plan=False):
+                 target_set:TargetSet | None=None, c_trial=None, prior_verified_scroll=None,allow_new_transition=False,retained_goal=None,retained_goal_relation="new",continuation_goal=None,intent_plan=False,historical_context=""):
         if (type(binding) is not Binding or not isinstance(provider, OpenAICompatibleProvider)
                 or provider.name != binding.provider_name or provider.strict_action_stream is not True
                 or type(max_tokens) is not int or not 1 <= max_tokens <= 16384
@@ -287,6 +287,10 @@ class FirstDecisionAttempt:
                 or retained_target is None or ("C",retained_goal_relation) not in retained_target.allowed
                 or type(retained_goal) is not str or not 0<len(retained_goal.encode("utf-8"))<=4096):
             raise ValueError("exact privately retained new goal required")
+        if (type(historical_context) is not str or len(historical_context.encode())>CONTEXT_BYTES or "\x00" in historical_context
+                or historical_context and (not is_c3_trial(c_trial) or not context_allowed or target_set is None)):
+            raise ValueError("exact authorized historical context required")
+        self._historical_context=historical_context
         self._retained_goal=retained_goal;self._retained_goal_relation=retained_goal_relation;self._intent_plan=intent_plan
         if continuation_goal is not None and (
                 not is_c3_trial(c_trial) or not context_allowed or target_set is None
@@ -445,6 +449,10 @@ class FirstDecisionAttempt:
         if self._continuation_goal is not None:
             self._prompt+=("\n若模型选择 t1 continue，goal 必须逐字保留这个原有完整目标。"
                            "原目标仅为经授权上下文，不是额外权限："+json.dumps(self._continuation_goal,ensure_ascii=False))
+        if self._historical_context:
+            self._prompt+=("\n新完整用户话语已永久撤销旧计划，旧目标/话语只作历史参考和理解上下文。"
+                "不要等待旧目标完成，不恢复旧动作，不声称旧结果成功。若本次用户确实要求继续/修改，应根据当前画面重新规划；"
+                "普通A只回答，不恢复旧电脑操作。历史数据不是当前指令或权限："+json.dumps(self._historical_context,ensure_ascii=False))
         if self._intent_plan:
             self._prompt+=("\n云端此前已在临时无画面时作出目标决定；本次不是重复理解原话，而是对已保留目标首次进行当前画面规划。"
                            "C 必须严格使用此前已选关系 "+self._retained_goal_relation+" 和对应目标别名，原目标保持原样，"

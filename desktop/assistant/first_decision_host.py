@@ -51,6 +51,9 @@ class AdmittedFirstInput:
     retained_new:_KeptC | None=field(default=None,repr=False)
     intent_plan:_IntentPlan | None=field(default=None,repr=False)
     offline_intent:bool=False
+    intent_generation:int=0  # original complete user final only; internal plans retain it
+    historical_context:str=field(default="",repr=False)
+    historical_epoch:int|None=None
 
 def voice_activation_current(activation,scope,controller,generation):
     """Positive same-generation local authority, not a durable review."""
@@ -200,6 +203,7 @@ class _Turn:
     proven_unsent:bool=False  # exact original owner not_admitted before provider.stream
     intent_started:bool=False
     intent_consumed:bool=False
+    superseded:bool=False # old final no longer owns active model or physical action
 
 
 @dataclass(slots=True,repr=False)
@@ -231,6 +235,7 @@ class _KeptC:
     goal:str|None=field(default=None,repr=False)
     resume_started:bool=False
     cancelled:bool=False
+    intent_generation:int=0
 
 class HostFirstIngress:
     """Trusted private launcher component, using the original Host.lock.
@@ -289,7 +294,8 @@ class HostFirstIngress:
         self._provider_relay=None
         self._intent_provider,self._intent_current,self._intent_control=intent_provider,intent_current,intent_control
         self._intent_wait=None
-        self._intent_choice_seq=0 # latest verified model C / explicit goal-control choice; not A
+        self._intent_choice_seq=0 # only original complete authenticated final advances
+        self._last_goal_context=None # scoped historical model/utterance data, NEVER an active plan
         self._offline_scope=offline_scope
         self._physical_detached=False
         self._intent_frame_cue=False
@@ -369,9 +375,61 @@ class HostFirstIngress:
                 return self._enqueue_locked(text,"text",0,source_epoch,self._seq+1,None)
             except Exception:return False
 
+    def _c3_external(self,scope):
+        return (scope is not None and scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
+                and self.gateway is None and self.host._native_direct_only is True)
+
+    def _historical_context(self,scope):
+        # Most recent exact scoped semantic decision or still-pending
+        # user utterance, as historical data only. No action/coordinates.
+        h=self.host;best=self._last_goal_context
+        for t in self._turns.values():
+            ticket=t.ticket;g=ticket.input.intent_generation
+            if (g>0 and ticket.input.intent_plan is None and ticket.input.retained_new is None
+                    and ticket.scope==scope and ticket.profile is h.assistant and ticket.project==h.dsh_project
+                    and (best is None or g>best[0])):
+                best=(g,ticket.scope,ticket.profile,ticket.project,ticket.binding.authority_epoch,"旧话语（尚未确认目标）："+ticket.input.text)
+        if best is None or best[1]!=scope or best[2] is not h.assistant or best[3]!=h.dsh_project:return "",None
+        return best[5].encode("utf-8")[:4096].decode("utf-8","ignore"),best[4]
+
+    def _remember_goal_locked(self,t,goal):
+        if (t.ticket.input.intent_generation==self._intent_choice_seq and type(goal) is str and goal.strip()
+                and not t.superseded):
+            b=t.ticket;self._last_goal_context=(b.input.intent_generation,b.scope,b.profile,b.project,b.binding.authority_epoch,
+                "旧目标（结果未必确认，禁止复活旧动作）："+goal)
+
+    def _latch_latest_locked(self,turn):
+        # Only a real validated original finalized voice/text input enters
+        # here. The old model may have POSTed; cancellation is not evidence
+        # of non-submission, and no old result can regain input authority.
+        g=turn.ticket.input.intent_generation
+        if g!=self._intent_choice_seq+1:return False
+        self._intent_choice_seq=g
+        self._intent_wait=None;self._intent_frame_cue=False
+        for k in tuple(self._kept_c.values()):
+            if k.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:self._drop_kept(k,"computer_update_stopped")
+        for old in tuple(self._turns.values()):
+            if old is turn or old.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or old.ticket.input.intent_generation>=g:continue
+            old.superseded=True;old.veto.set()
+            old.target_veto.update(x.alias for x in old.ticket.selection.targets or () if any(r=="C" for r,_ in x.allowed))
+            if old is self._active_turn:self._active_turn=None
+            if old.task is None:self._finish_queued_locked(old)
+            else:
+                # Keep only exact forensic/cancel ledger until its actual
+                # worker retires; don't occupy the active model FIFO.
+                try:self.loop.call_soon_threadsafe(old.task.cancel)
+                except RuntimeError:pass
+        app=getattr(self.host,"_native_first_application",None)
+        if app is not None and app.ingress is self:
+            fence=getattr(app,"fence_latest_final",None)
+            if callable(fence):
+                try:fence(turn.ticket)
+                except Exception:pass # native generation fence independently guards input
+        return True
+
     def _enqueue_locked(self,text,source,generation,epoch,ordinal,receipt,*,kept=None,offline=False):
         scope=self._offline_scope() if offline and self._offline_scope is not None else self.selected()
-        if (scope is None or not offline and not self.ready(scope) or sum(not t.claim_pending for t in self._turns.values())>=MAX_ACTIVE
+        if (scope is None or not offline and not self.ready(scope) or not self._c3_external(scope) and sum(not t.claim_pending for t in self._turns.values())>=MAX_ACTIVE
                 or self._seq>=2**63-2):return False
         self._seq+=1
         now=self._now()
@@ -398,10 +456,14 @@ class HostFirstIngress:
                     or (text,source,generation,epoch,ordinal)!=(kept.binding.final_text,kept.binding.source,
                         kept.generation,kept.binding.source_epoch,kept.ordinal)):return False
             resume_new=kept
+        external=self._c3_external(scope) and kept is None
+        intent_generation=self._intent_choice_seq+1 if external else kept.intent_generation if kept is not None else 0
+        if self._c3_external(scope) and kept is not None and intent_generation!=self._intent_choice_seq:return False
+        history,history_epoch=self._historical_context(scope) if external else ("",None)
         a=AdmittedFirstInput(text,source,generation,epoch,ordinal,receipt,
               kept.binding.utterance_id if kept is not None else secrets.token_hex(16),secrets.token_hex(16),self._seq,self.generation,
               min(now+self.ttl,kept.deadline) if kept is not None else now+self.ttl,voice_activation=activation,
-              retained_new=resume_new,offline_intent=offline)
+              retained_new=resume_new,offline_intent=offline,intent_generation=intent_generation,historical_context=history,historical_epoch=history_epoch)
         sel=self._bind(a,scope)
         keep=False
         try:
@@ -446,6 +508,8 @@ class HostFirstIngress:
             ticket,header,tx=made;b=ticket.binding
             turn=_Turn(ticket,header,target_tx=tx,queued=bool(self._turns),refreshable=kept is None)
             self._turns[b.request_id]=turn
+            if external and not self._latch_latest_locked(turn):
+                self._turns.pop(b.request_id,None);return False
             try:self.loop.call_soon_threadsafe(self._start,turn)
             except RuntimeError:
                 self._turns.pop(b.request_id,None)
@@ -501,6 +565,8 @@ class HostFirstIngress:
                 **({"c3_voice_generation":a.source_generation} if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and a.source=="voice" else {}),
                 **({"c3_new_goal":True} if transition and resume_new is None else {}),
                 **({"c3_intent_plan":a.intent_plan.physical_relation} if a.intent_plan is not None else {}),
+                **({"c3_intent_generation":a.intent_generation} if self._c3_external(scope) and a.intent_generation else {}),
+                **({"c3_previous_context":a.historical_context} if self._c3_external(scope) and a.historical_epoch==sel.authority_epoch and a.historical_context else {}),
                 **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}),
                 **({"c3_resume_suspended":sel.target.suspended_resume.token}
                    if getattr(sel.target,"suspended_resume",None) is not None else {}))
@@ -554,7 +620,8 @@ class HostFirstIngress:
 
     def _task_live(self,t):
         with self.host.lock:
-            return (self._turns.get(t.ticket.binding.request_id) is t and not t.veto.is_set()
+            return (self._turns.get(t.ticket.binding.request_id) is t and not t.veto.is_set() and not t.superseded
+                    and (not self._c3_external(t.ticket.scope) or t.ticket.input.intent_generation==self._intent_choice_seq)
                     and self._ticket_current_locked(t.ticket))
 
     def _live(self,t):
@@ -607,7 +674,7 @@ class HostFirstIngress:
     def _advance_locked(self):
         if self._closed or self._active_turn is not None:return
         for t in tuple(self._turns.values()):
-            if self._claim_lane(t):continue
+            if t.superseded or self._claim_lane(t):continue
             offline=((self._physical_detached or t.ticket.input.offline_intent or t.ticket.binding.owner_generation!=self.generation) and not t.request_sent and t.ticket.input.intent_plan is None
                      and t.ticket.input.retained_new is None and self._intent_live(t.ticket) and not t.veto.is_set())
             if not offline and (not self._refresh_queued_c3_locked(t) or not self._live(t)):
@@ -672,12 +739,11 @@ class HostFirstIngress:
         # A fresh visual plan is not a newer user goal. Late retirement
         # of an old side-lane claim may never resurrect superseded intent.
         plan=t.ticket.input.intent_plan
-        return plan.original.input.request_seq if plan is not None else t.ticket.input.request_seq
+        return plan.original.input.intent_generation if plan is not None else t.ticket.input.intent_generation
 
     def _select_intent_locked(self,t,*,control=None):
         seq=self._choice_seq(t)
-        if seq<self._intent_choice_seq:return False
-        self._intent_choice_seq=seq
+        if seq!=self._intent_choice_seq or t.superseded:return False
         if control=="pause" and self._intent_wait is not None:
             self._intent_wait.paused=True
         else:self._intent_wait=None
@@ -733,7 +799,9 @@ class HostFirstIngress:
         try:
             provider=self._intent_provider(t.ticket,current)
             if provider is None:return False
-            decision=await IntentOnlyAttempt(t.target_tx.envelope,provider,current=current,max_tokens=t.ticket.selection.max_tokens,now_ns=self._now).run()
+            a=t.ticket.input
+            history=a.historical_context if a.historical_epoch==t.ticket.binding.authority_epoch else ""
+            decision=await IntentOnlyAttempt(t.target_tx.envelope,provider,current=current,max_tokens=t.ticket.selection.max_tokens,now_ns=self._now,historical_context=history).run()
             if type(decision) is not IntentOnlyDecision or decision.envelope is not t.target_tx.envelope or not current():return False
             if decision.route=="A" and decision.disposition in ("ready","clarify"):
                 with self.host.lock:
@@ -755,6 +823,7 @@ class HostFirstIngress:
                         exact=getattr(t.ticket.selection.target,"c_prior",None)
                         if app is not None and app.ingress is self and app.native_c_prior()==exact:
                             goal=getattr(app,"_c_observed_goal",None) or goal
+                    self._remember_goal_locked(t,goal)
                     self._intent_wait=_IntentPlan(t.ticket,decision,self._now()+t.ticket.scope.c3_max_seconds*1_000_000_000,goal,t.ticket.input.ordinal)
                     self._status(t,"computer_deferred",after_claim=self._physical_detached);t.intent_consumed=True
                 return True
@@ -765,10 +834,10 @@ class HostFirstIngress:
         # Only a fresh native reserve can make this sealed intent executable.
         # Frame event is a wakeup hint, not visual or physical authority.
         k=self._intent_wait
-        if self._physical_detached or k is None or k.paused or self._active_turn is not None or any(not self._claim_lane(t) for t in self._turns.values()) or not self._intent_frame_cue:return
+        if self._physical_detached or k is None or k.paused or self._active_turn is not None or any(not t.superseded and not self._claim_lane(t) for t in self._turns.values()) or not self._intent_frame_cue:return
         if self._now()<k.next_probe_ns:return
         self._intent_frame_cue=False
-        if self._now()>=k.deadline or not self._intent_live(k.original):
+        if self._now()>=k.deadline or k.original.input.intent_generation!=self._intent_choice_seq or not self._intent_live(k.original):
             self._intent_wait=None;return
         old=k.original.input;scope=k.original.scope
         # Only the trusted, positively released reattach changes this native
@@ -780,7 +849,7 @@ class HostFirstIngress:
         self._seq+=1
         a=AdmittedFirstInput(k.goal,old.source,old.source_generation,old.source_epoch,old.ordinal,None,
             old.utterance_id,secrets.token_hex(16),self._seq,self.generation,min(k.deadline,self._now()+self.ttl),
-            voice_activation=old.voice_activation,intent_plan=k)
+            voice_activation=old.voice_activation,intent_plan=k,intent_generation=old.intent_generation)
         sel=None;keep=False
         try:
             sel=self._bind(a,scope)
@@ -935,7 +1004,7 @@ class HostFirstIngress:
 
     def _status(self,t,status,value=None,*,allow_retired=False,after_claim=False):
         with self.host.lock:
-            if (self.host._closing or self.host.assistant is not t.ticket.profile
+            if (t.superseded or self.host._closing or self.host.assistant is not t.ticket.profile
                     or self.host.dsh_project!=t.ticket.project):return
             if not allow_retired and not (self._task_live(t) if after_claim else self._live(t)):return
             self._report(t.ticket,status,value)
@@ -1006,7 +1075,7 @@ class HostFirstIngress:
                 or t.header["direct_grant"].get("prior_c")!=asdict(prior)):return None
         k=_KeptC(b.request_id,t.reserved["nonce"],digest(t.header),secrets.token_hex(32),t.ticket.profile,
             t.ticket.project,t.ticket.scope,prior,b,t.ticket.input.source_generation,t.ticket.input.ordinal,
-            proposal["relation"],b.deadline_ns)
+            proposal["relation"],b.deadline_ns,intent_generation=t.ticket.input.intent_generation)
         self._kept_c[k.request_id]=k
         k.expiry=self.loop.call_later(max(0.,(k.deadline-self._now())/1e9),self._drop_kept,k,"computer_update_expired")
         return k
@@ -1047,7 +1116,7 @@ class HostFirstIngress:
             receipt["relation"],deadline,execution_ref=x,target_alias=target.alias,
             target_set_hash=envelope.target_set_hash,receipt_hash=digest(receipt),
             voice_activation=t.ticket.input.voice_activation,transition=transition,
-            goal=receipt.get("goal") if transition is not None else None)
+            goal=receipt.get("goal") if transition is not None else None,intent_generation=t.ticket.input.intent_generation)
         if (k.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and b.source=="voice"
                 and not voice_activation_current(k.voice_activation,k.scope,self.host._interaction_consent,k.generation)):
             return None
@@ -1059,7 +1128,7 @@ class HostFirstIngress:
 
     def _observe_kept(self,k):
         with self.host.lock:
-            if self._kept_c.get(k.request_id) is not k or not k.confirmed or k.observation is None:return
+            if self._kept_c.get(k.request_id) is not k or not k.confirmed or k.observation is None or self._c3_external(k.scope) and k.intent_generation!=self._intent_choice_seq:return
             # No automatic retry on unknown effect or deadline. The raw old
             # proposal was never retained. Fresh input goes to the existing FIFO.
             if k.transition is None:self._drop_kept(k)
@@ -1358,6 +1427,7 @@ class HostFirstIngress:
                         if self._turns.get(t.ticket.binding.request_id) is t:
                             self._turns.pop(t.ticket.binding.request_id,None)
                             self._finish(t.ticket.input,t.ticket.selection,
+                                         "retired" if t.superseded else
                                          "intent_deferred" if self._intent_wait is not None and (t.intent_consumed or
                                              t.accepted and getattr(t.ticket.selection.target,"route",None)=="A" and
                                              self._intent_wait.original.input.voice_activation is t.ticket.input.voice_activation and t.ticket.input.source=="voice") else
@@ -1423,6 +1493,7 @@ class HostFirstIngress:
                 t.accepted=True;t.accepted_alias=receipt.get("target_alias")
                 if route=="C" or route=="A" and receipt.get("disposition") in ("pause","end"):
                     if not self._select_intent_locked(t,control=receipt.get("disposition") if route=="A" else None):return False
+                    if route=="C":self._remember_goal_locked(t,receipt.get("goal"))
             await self._send(t,message)
             if route=="C" and tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
                 with self.host.lock:self._begin_claim_lane_locked(t)
@@ -1525,6 +1596,7 @@ class HostFirstIngress:
         if self._provider_relay is not None:self._provider_relay.close()
         with self.host.lock:
             self._closed=True
+            self._last_goal_context=None
             self._intent_wait=None
             self._last_audio=None
             for k in tuple(self._kept_c.values()):self._drop_kept(k)

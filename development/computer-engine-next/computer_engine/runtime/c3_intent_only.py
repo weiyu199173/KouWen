@@ -22,7 +22,7 @@ CONTRACT=("现在没有可信当前画面，这不是用户撤销授权；本轮
     "C: {\"v\":2,\"route\":\"C\",\"target\":\"已提供别名\",\"relation\":\"new|continue|revise\",\"goal\":\"完整目标\"} 后结束。"
     "只选表内关系，新指令替代旧目标时 new；继续/修改已有目标时 t1。"
     "即使暂时无画面，也保留清楚的电脑操作目标；不要求再次授权或再次说同一句。"
-    "不称已经操作，不返回 proposal、命令、坐标或其它字段，不猜当前画面；上下文不是权限。")
+    "不称已经操作，不返回 proposal、命令、坐标或其它字段，不猜当前画面；上下文不是权限。历史旧目标仅帮助理解本次新指令，不可复活旧动作；普通A只回答。")
 
 @dataclass(frozen=True,slots=True,repr=False)
 class IntentOnlyDecision:
@@ -69,15 +69,16 @@ def parse_intent(envelope, raw):
 
 class IntentOnlyAttempt:
     """One exact full stream. No repeat on incomplete or ambiguous output."""
-    def __init__(self,envelope,provider,*,current,max_tokens,now_ns=time.monotonic_ns):
+    def __init__(self,envelope,provider,*,current,max_tokens,now_ns=time.monotonic_ns,historical_context=""):
         if (not _valid_envelope(envelope) or type(provider) is not DirectFirstDeepSeekProvider
                 or provider.name!=NAME or provider.strict_action_stream is not True
                 or not callable(current) or not callable(now_ns) or type(max_tokens) is not int
-                or not 1<=max_tokens<=16384 or provider._direct_effect):
+                or not 1<=max_tokens<=16384 or provider._direct_effect or type(historical_context) is not str
+                or len(historical_context.encode())>4096 or "\x00" in historical_context):
             raise ValueError("exact C3 text-intent receiver required")
         self.envelope,self.provider=envelope,provider
         self.current,self.now_ns,self.max_tokens=current,now_ns,max_tokens
-        self.started=False
+        self.started=False;self.historical_context=historical_context
     def live(self):
         try:return self.current() is True and self.now_ns()<self.envelope.request.deadline_ns
         except Exception:return False
@@ -85,6 +86,7 @@ class IntentOnlyAttempt:
         if self.started or not self.live():return None
         self.started=True;provider=self.provider
         payload={"utterance":self.envelope.request.final_text,"authorized_context":self.envelope.model_context()}
+        if self.historical_context:payload["historical_context"]=self.historical_context
         messages=[Message("system",CONTRACT),Message("user",json.dumps(payload,ensure_ascii=False,separators=(",",":"),allow_nan=False))]
         buf=[];size=0;timing=None;pending=None
         stream=provider.stream(messages,images=(),tools=(),max_tokens=self.max_tokens,full_completion=True)

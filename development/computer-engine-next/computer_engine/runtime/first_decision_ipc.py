@@ -108,7 +108,7 @@ GRANT_FIELDS={"configuration","dsh_configuration","screen","input","allowed"}
 ACCEPT_FIELDS={"route","relation","task_id","revision","authority_epoch","frame_hash","configuration","dsh_configuration"}
 
 def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,prior_c=None,target_signature=None,
-                 c3_new_goal=False,c3_reobserve_new=None,c3_resume_suspended=None,c3_voice_generation=None,c3_intent_plan=None):
+                 c3_new_goal=False,c3_reobserve_new=None,c3_resume_suspended=None,c3_voice_generation=None,c3_intent_plan=None,c3_intent_generation=None,c3_previous_context=None):
     g=dict(configuration=configuration,dsh_configuration=dsh_configuration,screen=screen,input=input_scope,
            allowed=[[r,rel] for r,rel in sorted(allowed,key=lambda x:(x[0],x[1] or ""))])
     if prior_c is not None:g["prior_c"]=dict(prior_c)
@@ -119,12 +119,14 @@ def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,pr
     if c3_resume_suspended is not None:g["c3_resume_suspended"]=c3_resume_suspended
     if c3_voice_generation is not None:g["c3_voice_generation"]=c3_voice_generation
     if c3_intent_plan is not None:g["c3_intent_plan"]=c3_intent_plan
+    if c3_intent_generation is not None:g["c3_intent_generation"]=c3_intent_generation
+    if c3_previous_context is not None:g["c3_previous_context"]=c3_previous_context
     if not valid_direct_grant(g):raise ValueError("exact direct scope required")
     return g
 
 def valid_direct_grant(g):
     try:
-        if (type(g) is not dict or not GRANT_FIELDS<=set(g) or not set(g)<=GRANT_FIELDS|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation","c3_intent_plan"}
+        if (type(g) is not dict or not GRANT_FIELDS<=set(g) or not set(g)<=GRANT_FIELDS|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation","c3_intent_plan","c3_intent_generation","c3_previous_context"}
                 or "c3_new_goal" in g and (g["c3_new_goal"] is not True or "c3_reobserve_new" in g or "c3_resume_suspended" in g
                                            or "prior_c" not in g or g["screen"]!="selected-display"
                                            or g["input"]!="selected-display")
@@ -140,6 +142,10 @@ def valid_direct_grant(g):
                     or g["c3_intent_plan"] not in ("new","continue","revise") or "c3_reobserve_new" in g or "c3_resume_suspended" in g
                     or g["screen"]!="selected-display" or g["input"]!="selected-display" or not hex64(g.get("target_signature"))
                     or g["dsh_configuration"] is not None)
+                or "c3_intent_generation" in g and (type(g["c3_intent_generation"]) is not int or not 0<g["c3_intent_generation"]<2**63
+                    or g["screen"]!="selected-display" or g["input"]!="selected-display" or g["dsh_configuration"] is not None or not hex64(g.get("target_signature")))
+                or "c3_previous_context" in g and ("c3_intent_generation" not in g or type(g["c3_previous_context"]) is not str
+                    or not 0<len(g["c3_previous_context"].encode())<=CONTEXT_BYTES or "\x00" in g["c3_previous_context"])
                 or "prior_c" in g and not valid_native_c_ref(g["prior_c"])
                 or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
                 or not hex64(g["configuration"])
@@ -205,7 +211,7 @@ def valid_header(value):
         prior=g.get("prior_c") if type(g) is dict else None
         if prior is not None and (not valid_native_c_ref(prior) or any(prior[k]!=value[k] for k in ("profile_ref","task_id","project_ref","owner_generation"))
                 or prior["revision"]+1!=value["revision"] or prior["request_id"]==value["request_id"]):return False
-        if (not valid_direct_grant(g) or {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation","c3_intent_plan"}&set(g)
+        if (not valid_direct_grant(g) or {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation","c3_intent_plan","c3_intent_generation","c3_previous_context"}&set(g)
                 or value["provider_name"]!="deepseek:deepseek-flash"
                 or value["want_frame"]!=(g["screen"]!="none")):return False
     try:
@@ -427,10 +433,11 @@ class FirstOwnerIPC:
     model again. A/D claims leave DSH Session creation to the original Host.
     """
 
-    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c,multi_target=False,cancel_transferred=None,pending_frame_wait=None,supersede_unsent=None):
+    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c,multi_target=False,cancel_transferred=None,pending_frame_wait=None,supersede_unsent=None,fence_new_intent=None):
         if (type(generation) is not int or generation<0 or type(clock_ref) is not str
                 or not re.fullmatch("[A-Za-z0-9._:-]{1,128}",clock_ref) or
                 type(multi_target) is not bool or cancel_transferred is not None and not callable(cancel_transferred)
+                or fence_new_intent is not None and not callable(fence_new_intent)
                 or not all(callable(f) for f in (now_ns,channel_current,prepare,emit,accept_c))):
             raise ValueError("authenticated owner generation required")
         self.session,self.generation,self.clock_ref=session,generation,clock_ref
@@ -440,6 +447,7 @@ class FirstOwnerIPC:
         self._cancel_transferred=cancel_transferred
         self._pending_frame_wait=pending_frame_wait
         self._supersede_unsent=supersede_unsent
+        self._fence_new_intent=fence_new_intent
         self._transfer_stops=set()
         self._c3_claim_jobs={}
         self._c3_claim_lock=asyncio.Lock()
@@ -671,6 +679,13 @@ class FirstOwnerIPC:
                 except Exception:pass
         self._highwater=h["request_seq"]
         self._seen[rid]=h["deadline_ns"]
+        if self._fence_new_intent is not None and "c3_intent_generation" in h.get("direct_grant",{}):
+            try:current=self._fence_new_intent(h) is True
+            except Exception:current=False
+            if not current:
+                # Exact authenticated PRE-REQUEST technical refusal. Never
+                # an ambiguous POST or forged native action authorization.
+                return {"v":2,"op":"unavailable","request_id":rid,"header_hash":digest(h),"target_set_hash":h["target_set_hash"]}
         wait=self._wait_for_pending_frame(h)
         if callable(wait):
             # Keep reader free for the metadata message on this very

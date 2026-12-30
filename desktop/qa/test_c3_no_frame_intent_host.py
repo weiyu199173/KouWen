@@ -93,8 +93,10 @@ class NoFrameHost(unittest.TestCase):
             self.writer.blind=True
             driver.utterance(3700,voiced=10,quiet=33)
             self.eventually(lambda:any(r.get("text")=="answer while physical claim pending" for r in self.app.projection.view()),timeout=3)
-            self.assertEqual(self.calls,[question]);self.assertIn(rid,self.app.ingress._turns)
-            self.assertFalse(any(c["request_id"]==rid for c in self.writer.cancelled))
+            self.assertEqual(self.calls,[question]);self.eventually(lambda:rid not in self.app.ingress._turns)
+            self.eventually(lambda:any(c["request_id"]==rid for c in self.writer.cancelled))
+            self.launcher.loop.call_soon_threadsafe(self.writer._reply,self.writer.delayed_claims[rid])
+            self.assertIsNone(self.app.native_c_prior())
             driver.utterance(3700,voiced=10,quiet=33)
             kept=self.eventually(lambda:self.app.ingress._intent_wait,timeout=3)
             self.assertEqual(kept.goal,goal);self.assertEqual(self.calls,[question,new])
@@ -177,10 +179,6 @@ class NoFrameHost(unittest.TestCase):
         for n in range(1,4):self.frame(n);time.sleep(.06)
         self.assertIs(self.app.ingress._intent_wait,k)
         self.assertEqual(len(self.writer.model_requests),self.initial+1) # local probes only
-        # Normal A is not blocked by physical release, and does not cancel goal.
-        self.native_send("ordinary question while retained")
-        self.eventually(lambda:self.answered("ordinary question while retained"))
-        self.assertIs(self.app.ingress._intent_wait,k)
         self.writer.technical_c=False;self.writer.block_plan=False
         self.writer.plans[goal]=("C","new",goal);self.frame(5)
         ref=self.eventually(lambda:self.app.native_c_prior())
@@ -208,3 +206,41 @@ class NoFrameHost(unittest.TestCase):
         ref=self.eventually(lambda:self.app.native_c_prior())
         self.assertEqual(ref.task_id,k.decision.envelope.request.task_id)
         self.assertFalse(any(r["text"]=="old selected goal" for r in self.writer.model_requests))
+
+    def test_second_final_before_old_model_reply_posts_independently_and_late_C_no_claim(self):
+        old="first held user command";new="second current question"
+        self.writer.plans[old]=("C","new","old unclaimed model goal")
+        self.writer.held_text.add(old)
+        self.native_send(old)
+        self.eventually(lambda:self.writer.pending is not None)
+        old_packet=self.writer.pending;rid=old_packet["request_id"]
+        old_generation=self.writer.headers[rid]["direct_grant"]["c3_intent_generation"]
+        self.native_send(new)
+        self.eventually(lambda:self.answered(new),timeout=3)
+        self.assertEqual([x["text"] for x in self.writer.model_requests].count(old),1)
+        self.assertEqual([x["text"] for x in self.writer.model_requests].count(new),1)
+        h=list(self.writer.headers.values())[-1]
+        self.assertEqual(h["direct_grant"]["c3_intent_generation"],old_generation+1)
+        self.assertIn(old,h["direct_grant"]["c3_previous_context"])
+        self.launcher.loop.call_soon_threadsafe(self.writer._reply,old_packet);time.sleep(.10)
+        self.assertFalse(any(x["request_id"]==rid for x in self.writer.accepted));self.assertIsNone(self.app.native_c_prior())
+        self.assertIsNone(self.app.ingress._intent_wait)
+
+    def test_second_A_does_not_restore_older_retained_native_goal_after_release(self):
+        final="first command";goal="old retained model goal"
+        self.writer.plans[final]=("C","new",goal);self.writer.technical_c=True;self.writer.block_plan=True
+        self.native_send(final)
+        k=self.eventually(lambda:self.app.ingress._intent_wait)
+        self.native_send("ordinary second question")
+        self.eventually(lambda:self.answered("ordinary second question"))
+        self.assertIsNone(self.app.ingress._intent_wait)
+        self.writer.technical_c=False;self.writer.block_plan=False;self.writer.plans[goal]=("C","new",goal)
+        self.frame(1);time.sleep(.15)
+        self.assertIsNone(self.app.native_c_prior());self.assertFalse(any(r["text"]==goal for r in self.writer.model_requests))
+        self.assertEqual([r["text"] for r in self.writer.model_requests].count(final),1)
+        # Fresh explicitly selected goal can execute; internal planning does
+        # not move the external intent highwater.
+        self.writer.plans["third independent request"]=("C","new","fresh third goal")
+        self.native_send("third independent request");ref=self.eventually(lambda:self.app.native_c_prior())
+        self.assertNotEqual(ref.task_id,k.logical_task_id)
+        self.assertEqual(self.writer.headers[ref.request_id]["direct_grant"]["c3_intent_generation"],k.original.input.intent_generation+2)

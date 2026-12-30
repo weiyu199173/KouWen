@@ -578,7 +578,7 @@ class DirectOwnerBootstrap:
                     prior_verified_scroll=prior_scroll,allow_new_transition=g.get("c3_new_goal") is True,
                     retained_goal=b.final_text if "c3_intent_plan" in g else self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else resumed,
                     retained_goal_relation=g.get("c3_intent_plan","continue" if resumed is not None else "new"),continuation_goal=continuation_goal,
-                    intent_plan="c3_intent_plan" in g)
+                    intent_plan="c3_intent_plan" in g,historical_context=g.get("c3_previous_context",""))
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return unavailable("c3ReserveProvider")

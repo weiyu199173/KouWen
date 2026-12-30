@@ -29,23 +29,19 @@ class CloudWaitHost(goal.GoalHost):
             time.sleep(.02)
         self.fail("missing expected real Host event")
 
-    def test_unsent_fifo_rebinds_only_before_first_model_reservation(self):
+    def test_new_complete_final_retires_old_model_fifo_without_rebinding_identity(self):
         self.warm()
         first="first computer goal";second="queued ordinary question"
         self.writer.plans[first]=("C","new","first goal")
         self.writer.held_text.add(first)
         self.writer.hold_claim_text.add(first);self.native_send(first)
         self.eventually(lambda:self.writer.pending)
+        old_receipt=self.writer.pending
         self.native_send(second)
-        q=self.eventually(lambda:next((t for t in self.app.ingress._turns.values()
-                            if t.ticket.input.text==second),None))
-        original=q.ticket.input
-        self.assertTrue(q.queued)
-        self.assertFalse(any(t["alias"]=="t1" for t in q.header["targets"]))
-        self.send_peer(self.writer.pending)
         self.eventually(lambda:self.answered(second))
-        # The queued question may enter the model before the old physical
-        # claim is confirmed. It must not adopt an unconfirmed native ref.
+        original=next(ad for ad in self.writer.observed_inputs.values() if ad.text==second)
+        # Old model POST is history, never repeated or allowed to claim.
+        self.send_peer(old_receipt);time.sleep(.08)
         self.assertIsNone(self.app.native_c_prior())
         h=self.writer.headers[original.request_id]
         self.assertEqual(h["request_seq"],original.request_seq)
@@ -55,10 +51,9 @@ class CloudWaitHost(goal.GoalHost):
         self.assertFalse(any(t["alias"]=="t1" for t in h["targets"]))
         self.assertIs(self.writer.observed_inputs[original.request_id],original)
         self.assertEqual(sum(m["text"]==second for m in self.writer.model_requests),1)
-        rid=self.eventually(lambda:next(iter(self.writer.delayed_claims),None))
-        self.send_peer(self.writer.delayed_claims[rid])
-        old=self.eventually(lambda:self.app.native_c_prior())
-        self.assertEqual(old.request_id,rid)
+        self.assertEqual(sum(m["text"]==first for m in self.writer.model_requests),1)
+        self.assertFalse(self.writer.delayed_claims)
+        self.assertGreater(h["direct_grant"]["c3_intent_generation"],self.writer.headers[old_receipt["request_id"]]["direct_grant"]["c3_intent_generation"])
 
     def test_vad_fence_persists_after_asr_until_cloud_ordinary_answer_claim(self):
         self.warm();driver=Driver(self,ordered=True)

@@ -36,6 +36,8 @@ pub struct DirectGrant{
     // typed positive v2 voice value, never an authorization or a task id.
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_voice_generation:Option<u64>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_intent_plan:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_intent_generation:Option<u64>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_previous_context:Option<String>,
 }
 impl DirectGrant{
     fn valid(&self,want_frame:bool)->bool{
@@ -63,6 +65,9 @@ impl DirectGrant{
             &&self.screen=="selected-display"&&self.input=="selected-display"&&self.dsh_configuration.is_none()
             &&self.allowed.iter().any(|(r,e)|r=="C"&&e.as_deref()==Some(rel.as_str()))
             &&!self.allowed.iter().any(|(r,_)|r=="D"))
+        &&self.c3_intent_generation.is_none_or(|n|positive(n)&&self.target_signature.is_some()
+            &&self.dsh_configuration.is_none()&&self.screen=="selected-display"&&self.input=="selected-display")
+        &&self.c3_previous_context.as_ref().is_none_or(|s|self.c3_intent_generation.is_some()&&!s.is_empty()&&bounded(s,4096))
         &&self.target_signature.as_ref().is_none_or(|s|self.screen=="selected-display"&&hex(s,64,64))
         &&want_frame==(self.screen!="none")
         &&(1..=7).contains(&self.allowed.len())&&self.allowed.iter().any(|(r,rel)|r=="A"&&rel.is_none())
@@ -233,7 +238,7 @@ impl FirstRequest{
                 &&clock_ref.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:-".contains(&b))
                 &&match *v{
                     1=>targets.is_none()&&direct_grant.as_ref().is_none_or(|g|provider_name=="deepseek:deepseek-flash"&&g.valid(*want_frame)
-                       &&g.c3_new_goal.is_none()&&g.c3_reobserve_new.is_none()&&g.c3_resume_suspended.is_none()&&g.c3_voice_generation.is_none()&&g.c3_intent_plan.is_none()&&g.prior_c.as_ref().is_none_or(|p| &p.profile_ref==profile_ref && &p.task_id==task_id &&
+                       &&g.c3_new_goal.is_none()&&g.c3_reobserve_new.is_none()&&g.c3_resume_suspended.is_none()&&g.c3_voice_generation.is_none()&&g.c3_intent_plan.is_none()&&g.c3_intent_generation.is_none()&&g.c3_previous_context.is_none()&&g.prior_c.as_ref().is_none_or(|p| &p.profile_ref==profile_ref && &p.task_id==task_id &&
                         &p.project_ref==project_ref && p.owner_generation==*owner_generation && p.revision.checked_add(1)==Some(*revision) && &p.request_id!=request_id)),
                     2=>*revision==1&&dsh_session_ref.is_none()&&*context_allowed&&provider_name=="deepseek:deepseek-flash"
                         &&targets.as_ref().zip(direct_grant.as_ref()).is_some_and(|(ts,g)|g.valid(*want_frame)
@@ -849,6 +854,17 @@ mod c3_python_wire_parity{
         v1.as_object_mut().unwrap().remove("targets");v1.as_object_mut().unwrap().remove("target_set_hash");
         assert!(!request(&v1));
         v1["direct_grant"].as_object_mut().unwrap().remove("c3_voice_generation");assert!(request(&v1));
+    }
+    #[test]fn latest_final_generation_and_history_are_exact_scoped_data(){
+        let cases=voice_generation_cases();let base=cases["voice_a_only"].clone();
+        let mut good=base.clone();good["direct_grant"]["c3_intent_generation"]=json!(9);
+        good["direct_grant"]["c3_previous_context"]=json!("old goal, historical data only");assert!(request(&good));
+        let parsed:FirstRequest=serde_json::from_value(good.clone()).unwrap();assert_eq!(serde_json::to_value(parsed).unwrap(),good);
+        for val in [Value::Null,json!(0),json!(false),json!(-1),json!("9"),json!(1u64<<63)]{
+            let mut bad=good.clone();bad["direct_grant"]["c3_intent_generation"]=val;assert!(!request(&bad));
+        }
+        let mut bad=good.clone();bad["direct_grant"].as_object_mut().unwrap().remove("c3_intent_generation");assert!(!request(&bad));
+        let mut bad=good.clone();bad["direct_grant"]["c3_previous_context"]=json!("x".repeat(4097));assert!(!request(&bad));
     }
     #[test]fn intent_plan_requires_exact_reviewed_c_relation(){
         let c=voice_generation_cases();
