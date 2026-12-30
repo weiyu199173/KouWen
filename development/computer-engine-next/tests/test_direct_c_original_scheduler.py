@@ -60,6 +60,7 @@ class FixturePermit:
         self.header=reserve_message(binding,"",request_seq=1,clock_ref=CLOCK,
                   context_allowed=False,want_frame=True,direct=grant)
         self.native_ref=None;self.phase="prepared";self.accepted=None
+        self._c3_unknown_revision=None;self._c3_intent_release=None
         self.decider=None;self.revoked=False;self.bad_recipient=False
         self.provider=DirectFirstDeepSeekProvider(owner.cfg,DirectFirstReceiver(),self.live)
     def live(self):return self.request_current() or self.execution_current()

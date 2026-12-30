@@ -116,9 +116,10 @@ class HostProviderRelay(unittest.IsolatedAsyncioTestCase):
         a={"v":1,"op":"reserved","request_id":b.request_id,"nonce":"b"*64,
            "header_hash":digest(h),"frame_hash":None,"max_tokens":512}
         ticket=SimpleNamespace(binding=b,profile=profile,project="project",
-            selection=SimpleNamespace(context=""),scope=SimpleNamespace(model_receiver=SimpleNamespace(configuration="d"*64)))
+            input=SimpleNamespace(offline_intent=False),selection=SimpleNamespace(context=""),scope=SimpleNamespace(c_trial=None,model_receiver=SimpleNamespace(configuration="d"*64)))
         turn=_Turn(ticket,h,reserved=a,request_sent=True)
         i=object.__new__(HostFirstIngress)
+        i._physical_detached=False
         i.gateway=gateway;i.pipe=pipe;i.loop=asyncio.get_running_loop();i.generation=4
         i.host=SimpleNamespace(lock=threading.RLock(),_closing=False,dsh=gateway,
                               assistant=profile,dsh_project="project")
