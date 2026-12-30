@@ -1412,13 +1412,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if first_actions is None or not local_page(view.get_uri(),server.origin):return
         ticket=first_actions["begin_text"]()
         if ticket is None:
-            native_first_notice("首决策或本次授权尚未就绪，请核对当前服务后重试。未发送内容，也未开启麦克风。")
+            native_first_notice("当前文字入口或会话准备未就绪，请稍后重试。未发送内容，也未开启麦克风。")
             return
         from .native_editor_lifecycle import NativeEditorLifecycle
         def notify(accepted):
             if not accepted:
                 def show():
-                    native_first_notice("本次文字未被接纳；请核对当前服务或授权。")
+                    native_first_notice("本次文字尚未接纳；请稍后重试或核对当前服务与会话状态。未接纳不等于授权已撤销。")
                     return False
                 GLib.idle_add(show)
         if editor_cache[0] is None:

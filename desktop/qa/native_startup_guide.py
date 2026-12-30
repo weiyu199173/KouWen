@@ -283,14 +283,35 @@ class _NativeGuideReview:
         self.scope=guide_scope(self.transport,display,c_trial=self.c_trial)
         self.store=InteractionScopeStore(Assistant(installed.profile))
         self.observed=self.store.observe();self.used=False
+        # An unchanged durable review is the original user's authority.
+        # Do not fabricate a new checkbox gesture or rewrite its revision.
+        self.saved=self.store.matches(self.observed,self.scope)
+    def same_offer(self,display):
+        return (display==self.display
+                and guide_scope(self.transport,display,c_trial=self.c_trial)==self.scope
+                and self.store.observe()==self.observed)
     def commit(self,display,*,confirmed):
         from desktop.assistant.persistent_interaction_consent import _NATIVE_REVIEW_MINT
-        if self.used or confirmed is not True or display!=self.display:return False
+        if (self.used or type(confirmed) is not bool or display!=self.display
+                or not self.saved and not confirmed):return False
         self.used=True
-        if guide_scope(self.transport,display,c_trial=self.c_trial)!=self.scope or self.store.observe()!=self.observed:return False
-        if self.store.matches(self.observed,self.scope):
+        if not self.same_offer(display):return False
+        if self.saved:
             return self.store.current(self.scope,self.observed.row.revision)
+        # Only a fresh actual checkbox on the displayed current offer may
+        # create/replace a durable review; native OS grants still independent.
+        if confirmed is not True:return False
         return self.store._approve(_NATIVE_REVIEW_MINT,self.scope,self.observed) is not None
+
+
+def _saved_guide_display(installed,displays):
+    """Prefer the same actual reviewed display, never a prior numeric ID."""
+    from desktop.assistant.session import Assistant
+    from desktop.assistant.persistent_interaction_consent import InteractionScopeStore
+    if not installed.profile.is_file():return None
+    store=InteractionScopeStore(Assistant(installed.profile));observed=store.observe()
+    matches=[d for d in displays if store.matches(observed,guide_scope(installed.audio_transport,d,c_trial=installed.c_trial))]
+    return matches[0] if len(matches)==1 else None
 
 
 class _KeyboardGuideReview(_NativeGuideReview):
@@ -682,6 +703,10 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     scope_lines=label("先完成环境检测并选择显示器。","secondary",True)
     scope_lines.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR);add(permission,scope_lines)
     consent=Gtk.CheckButton(label="同意上述接收方、用途和选定显示器，直至我撤销");add(permission,consent)
+    saved_scope_info=label("已授权此范围 · 可直接启动；开麦仍由你决定。" if installed.audio_transport=="direct"
+                           else "已授权此范围 · 可直接启动（仅键盘）。","done",True)
+    saved_scope_info.set_no_show_all(True);add(permission,saved_scope_info)
+    review_retry=Gtk.Button(label="重试状态核对");review_retry.set_no_show_all(True);add(permission,review_retry)
     timings=Gtk.CheckButton(label="记录匿名耗时（不含内容）");timings.set_active(True);add(permission,timings)
     foot=box(Gtk.Orientation.HORIZONTAL,9);add(outer,foot)
     status=label("01 / 06","secondary",True);status.get_style_context().add_class("mono");add(foot,status,True)
@@ -690,6 +715,24 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     nextbtn=Gtk.Button(label="开始 →");nextbtn.get_style_context().add_class("suggested-action");add(foot,nextbtn)
     state={"step":0,"running":False,"detecting":False,"checking_update":False,"detected":False,"ok":False,"displays":[],"offline":False,"look_confirmed":False,"closed":False,"theme_active":False,"native_review":None}
     key_review=KeyConnectionReview()
+    def selected_display():
+        return next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
+    def permission_ready():
+        review=state["native_review"]
+        # This controls a visible button only. Launch always rechecks the
+        # original scope, row, local revoke markers and display signature.
+        return bool(review is not None and not review.used
+                    and str(review.display.id)==selected.get_active_id()
+                    and (review.saved or consent.get_active()))
+    def show_saved_scope(saved):
+        # Existing consent is a status, never a checked new consent box.
+        consent.set_no_show_all(saved);consent.set_sensitive(not saved and not design_preview)
+        review_retry.hide()
+        if saved:
+            consent.hide();saved_scope_info.show()
+        else:
+            saved_scope_info.hide()
+            consent.show()
     def say(s,error=False):
         status.set_text(s);ctx=status.get_style_context()
         if error:ctx.add_class("error")
@@ -699,7 +742,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         return navigation_gates(state["step"],environment_ok=state["ok"],detected=state["detected"],
             detecting=state["detecting"],checking_update=state["checking_update"],running=state["running"],
             design_preview=design_preview,install_confirmed=installconfirm.get_active(),
-            key=key,permission=consent.get_active(),key_blocked=key_review.blocked,key_checking=key_review.checking)
+            key=key,permission=permission_ready(),key_blocked=key_review.blocked,key_checking=key_review.checking)
     def paint_key_review():
         verifybutton.set_sensitive(not design_preview and state["step"]==4 and not state["running"]
                                    and not key_review.busy and valid_key(entry.get_text().strip()))
@@ -741,13 +784,20 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         checkstate.set_text("环境就绪 · 未采集音画" if ok else "检查未通过，请重试或退出至离线待命。")
         selected.remove_all()
         for d in displays:selected.append(str(d.id),f"{d.label}  ·  {d.width} × {d.height}")
-        if displays:selected.set_active(0)
+        if displays:
+            # On an unchanged multi-display installation, do not default to
+            # a different monitor and manufacture a new review requirement.
+            try:prior=_saved_guide_display(installed,displays) if not design_preview else None
+            except (ValueError,OSError,sqlite3.Error):prior=None
+            if prior is not None:selected.set_active_id(str(prior.id))
+            else:selected.set_active(0)
         dsh_status=next((value for title,value,_ in rows if title=="官方 DSH"),"未就绪")
         versionline.set_text("官方 DSH · "+dsh_status)
-        installconfirm.set_active(False);consent.set_active(False);retry.set_sensitive(True);gate();return False
+        installconfirm.set_active(False);display_changed();retry.set_sensitive(True);gate();return False
     def do_detection(*_):
         if state["detecting"]:return
-        state.update(detecting=True,detected=False,ok=False);retry.set_sensitive(False);check_spinner.show();check_spinner.start();checkstate.set_text("正在检查本机环境与官包…");gate()
+        state.update(detecting=True,detected=False,ok=False,native_review=None);consent.set_active(False);show_saved_scope(False)
+        retry.set_sensitive(False);check_spinner.show();check_spinner.start();checkstate.set_text("正在检查本机环境与官包…");gate()
         def worker():
             try:r=detect_environment(installed)
             except Exception:r=([("环境检测","检测失败，请重新检测",False)],[],False)
@@ -776,7 +826,8 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     def show_step(i):
         if not 0<=i<len(STEPS):return
         if (state["detecting"] or state["checking_update"]) and i!=state["step"]:return
-        if i!=5:consent.set_active(False)
+        if i!=5:
+            state["native_review"]=None;consent.set_active(False);show_saved_scope(False)
         state["step"]=i
         if i==1:state["theme_active"]=True
         stack.set_visible_child_name(str(i))
@@ -785,6 +836,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
             if j==i:ctx.add_class("step-active")
             elif j<i:ctx.add_class("step-done")
         scroll.get_vadjustment().set_value(0);say(f"{i+1:02d} / {len(STEPS):02d}")
+        if i==5:display_changed()
         update()
         if i in (2,5) and not state["detected"]:do_detection()
     def use_saved(*_):
@@ -842,11 +894,11 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         if design_preview:state["closed"]=True;Gtk.main_quit();return
         key=entry.get_text().strip();key_review.edit(key)
         if not step_allowed(5,environment_ok=state["ok"],install_confirmed=installconfirm.get_active(),
-                            key=key,permission=consent.get_active(),key_blocked=key_review.blocked,
+                            key=key,permission=permission_ready(),key_blocked=key_review.blocked,
                             key_checking=key_review.checking) or state["step"]!=5:return
         try:
             ready(installed.port,direct_only=installed.audio_transport=="direct")
-            display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
+            display=selected_display()
             if display not in installed.metadata():raise RuntimeError("显示器已改变，请重新检测环境。")
             prefs={"orb":orb.get_active_id(),"panel":panel.get_active_id(),
                    "size":None if auto_size.get_active() else int(size.get_value()),
@@ -858,8 +910,8 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
                 if not saved:raise RuntimeError("密钥环保存失败，可取消记住密钥后启动。")
             review=state["native_review"]
             if review is None or not review.commit(display,confirmed=consent.get_active()):
-                consent.set_active(False)
-                raise RuntimeError("授权范围或本机档案发生变化，请再次确认。")
+                state["native_review"]=None
+                raise RuntimeError("当前授权记录或显示范围未通过启动校验；请核对本页状态后重试。")
             cmd=installed.command(display,consent=True,timings=timings.get_active());env=installed.child_env(key)
             entry.set_text("");key=None;state["running"]=True;preview.run_javascript("window.previewActive?.(false)",None,None,None);win.hide()
             while Gtk.events_pending():Gtk.main_iteration_do(False)
@@ -867,7 +919,16 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
             finally:env.pop(KEY_ENV,None)
             threading.Thread(target=collect,args=(proc,),daemon=True).start()
         except (RuntimeError,ValueError,StopIteration,OSError,sqlite3.Error,subprocess.SubprocessError) as e:
-            state["running"]=False;win.show_all();consent.set_active(False);gate()
+            state["running"]=False;win.show_all()
+            # A keyring/port/runtime error is not a user revocation. Keep
+            # an untouched explicit offer; if a review was already committed,
+            # rediscover the saved scope instead of asking for another click.
+            review=state["native_review"]
+            try:unchanged=review is not None and not review.used and review.same_offer(selected_display())
+            except (ValueError,OSError,sqlite3.Error,StopIteration):unchanged=False
+            if not unchanged:display_changed()
+            else:show_saved_scope(review.saved)
+            gate()
             say(str(e) if type(e) is RuntimeError else "启动前检查失败；未开始模型或设备采集。",True)
     def advance(*_):
         i=state["step"]
@@ -901,26 +962,43 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     skipstep.connect("clicked",skip_current);skipall.connect("clicked",offline)
     for w,sig in ((orb,"changed"),(panel,"changed"),(size,"value-changed"),(rate,"value-changed"),(auto_size,"toggled"),(auto_rate,"toggled")):w.connect(sig,update)
     def reviewed(*_):
-        state["native_review"]=None
         if consent.get_active() and not design_preview and state["step"]==5 and state["ok"]:
             try:
-                display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
-                state["native_review"]=_NativeGuideReview(installed,display)
-                if guide_scope_text(state["native_review"].scope)!=scope_lines.get_text():
-                    # No approval of a recipient not already displayed.
-                    scope_lines.set_text(guide_scope_text(state["native_review"].scope))
+                # Capture the current exact durable revision at the actual
+                # confirmation gesture, never by auto-toggling the box.
+                review=_NativeGuideReview(installed,selected_display())
+                if guide_scope_text(review.scope)!=scope_lines.get_text():
+                    scope_lines.set_text(guide_scope_text(review.scope));state["native_review"]=None
                     consent.set_active(False);say("接收方或范围已变化，请重新阅读并确认。",True)
+                else:
+                    state["native_review"]=review
+                    if review.saved:
+                        consent.set_active(False);show_saved_scope(True)
             except (ValueError,OSError,sqlite3.Error,StopIteration):
-                consent.set_active(False);say("授权档案暂不可用，请重试。",True)
+                state["native_review"]=None;consent.set_active(False);consent.set_sensitive(False)
+                review_retry.show();say("本机授权档案暂无法核对，请重试状态核对。",True)
         gate()
     entry.connect("changed",gate);consent.connect("toggled",reviewed);installconfirm.connect("toggled",gate)
     def display_changed(*_):
-        consent.set_active(False)
+        state["native_review"]=None;consent.set_active(False);show_saved_scope(False)
         try:
-            display=next(d for d in state["displays"] if str(d.id)==selected.get_active_id())
+            display=selected_display()
             scope_lines.set_text(guide_scope_text(guide_scope(installed.audio_transport,display,c_trial=installed.c_trial)))
-        except (ValueError,StopIteration):scope_lines.set_text("先完成环境检测并选择显示器。")
+        except (ValueError,StopIteration):
+            scope_lines.set_text("先完成环境检测并选择显示器。");gate();return
+        if not design_preview and state["step"]==5 and state["ok"]:
+            try:
+                review=_NativeGuideReview(installed,display);state["native_review"]=review
+                scope_lines.set_text(guide_scope_text(review.scope))
+                show_saved_scope(review.saved)
+            except (ValueError,OSError,sqlite3.Error):
+                # A database busy/read failure is not proof of revocation.
+                # Do not show a second consent prompt merely to retry I/O.
+                consent.set_sensitive(False);review_retry.show()
+                say("本机授权档案暂无法核对，请重试状态核对。",True)
+        gate()
     selected.connect("changed",display_changed)
+    review_retry.connect("clicked",display_changed)
     preview.connect("load-changed",lambda *_:update())
     nextbtn.connect("clicked",advance);back.connect("clicked",lambda *_:show_step(state["step"]-1) if gates()["back"] else None)
     def close(*_):

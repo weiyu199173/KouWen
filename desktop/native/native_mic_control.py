@@ -98,7 +98,7 @@ def project_native_mic(consent,controller):
         # owner preparation settles; no duplicate preparation now.
         return MicView(revision,generation,"off",False,None,"正在准备键盘指令，麦克风保持关闭。")
     if live_activation:return MicView(revision,generation,"starting",False,"mute","正在开启麦克风。")
-    if busy:return MicView(revision,generation,"reviewing",False,None,"正在核对本次授权。")
+    if busy:return MicView(revision,generation,"reviewing",False,None,"正在准备本次会话。")
     return MicView(revision,generation,"off",False,None if closed else "enable","麦克风已关闭。")
 
 

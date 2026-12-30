@@ -88,12 +88,17 @@ class GuideTests(unittest.TestCase):
             self.assertFalse(review.commit(d,confirmed=True))
             self.assertTrue(store.matches(store.observe(),review.scope))
             same=_KeyboardGuideReview(i,d);rev=store.observe().row.revision
-            self.assertTrue(same.commit(d,confirmed=True))
+            self.assertTrue(same.saved);self.assertTrue(same.same_offer(d))
+            self.assertTrue(same.commit(d,confirmed=False))
             self.assertEqual(store.observe().row.revision,rev)
             stale=_KeyboardGuideReview(i,d)
             self.assertTrue(store.revoke())
-            self.assertFalse(stale.commit(d,confirmed=True))
+            self.assertTrue(stale.saved)
+            self.assertFalse(stale.same_offer(d))
+            self.assertFalse(stale.commit(d,confirmed=False))
             self.assertFalse(store.matches(store.observe(),review.scope))
+            revoked=_KeyboardGuideReview(i,d)
+            self.assertFalse(revoked.saved);self.assertFalse(revoked.commit(d,confirmed=False))
     def test_direct_review_draws_fresh_scope_from_same_actual_receivers(self):
         from desktop.assistant.session import Assistant
         from desktop.assistant.persistent_interaction_consent import InteractionScopeStore,InteractionScope
@@ -131,7 +136,8 @@ class GuideTests(unittest.TestCase):
             self.assertFalse(store.matches(store.observe(),legacy.scope))
             # An unchanged reviewed recipient doesn't create repeated revisions.
             revision=store.observe().row.revision
-            self.assertTrue(_NativeGuideReview(i,d).commit(d,confirmed=True))
+            same=_NativeGuideReview(i,d)
+            self.assertTrue(same.saved);self.assertTrue(same.commit(d,confirmed=False))
             self.assertEqual(store.observe().row.revision,revision)
             stale=_NativeGuideReview(i,d)
             self.assertTrue(store.revoke())
@@ -371,6 +377,18 @@ class GuideTests(unittest.TestCase):
                     self.assertIn(word,content)
             self.assertTrue(review.commit(d,confirmed=True))
             self.assertTrue(store.matches(store.observe(),review.scope));self.assertFalse(store.matches(store.observe(),prior.scope))
+            # Restart of the exact schema-9 scope needs no second checkbox.
+            saved=_NativeGuideReview(new,d);revision=store.observe().row.revision
+            self.assertTrue(saved.saved)
+            self.assertTrue(navigation_gates(5,environment_ok=True,key="sk-fixture-safe",permission=saved.saved)["next"])
+            self.assertTrue(saved.commit(d,confirmed=False))
+            self.assertFalse(saved.commit(d,confirmed=False));self.assertEqual(store.observe().row.revision,revision)
+            other=display_choices(json.dumps([dict(self.row(),target_signature="e"*64)]))[0]
+            self.assertFalse(_NativeGuideReview(new,other).saved)
+            self.assertFalse(_NativeGuideReview(new,other).commit(other,confirmed=False))
+            from desktop.qa.native_startup_guide import _saved_guide_display
+            self.assertEqual(_saved_guide_display(new,[other,d]),d)
+            self.assertIsNone(_saved_guide_display(new,[other]))
             self.assertEqual(new.command(d,consent=True,timings=False)[new.command(d,consent=True,timings=False).index("--native-c-trial")+1],C_TRIAL_GOAL_CONTINUOUS)
         for source in ("text","voice","partial",None):self.assertEqual(c_trial_source_allowed(C_TRIAL_GOAL_CONTINUOUS,source),source in ("text","voice"))
 
