@@ -127,3 +127,30 @@ class NoFrameHost(unittest.TestCase):
         self.native_send("question after reserve")
         self.eventually(lambda:any(r.get("text")=="no image answer" for r in self.app.projection.view()))
         self.assertEqual(self.calls,["question after reserve"]);self.assertEqual(len(self.writer.model_requests),self.initial)
+
+    def test_new_model_goal_supersedes_waiting_goal_without_replaying_old(self):
+        self.writer.blind=True
+        for final,goal in (("first goal","old retained goal"),("changed goal","latest retained goal")):
+            self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+            self.native_send(final);self.eventually(lambda:self.app.ingress._intent_wait is not None and self.app.ingress._intent_wait.goal==goal)
+        self.assertEqual(self.calls,["first goal","changed goal"])
+        self.assertEqual(len(self.writer.model_requests),self.initial)
+        self.writer.blind=False;self.writer.plans["latest retained goal"]=("C","new","latest retained goal")
+        self.frame(1);self.eventually(lambda:self.app.native_c_prior())
+        self.assertEqual(self.writer.model_requests[-1]["text"],"latest retained goal")
+        self.assertEqual(len(self.writer.model_requests),self.initial+1)
+        self.assertFalse(any(x["text"]=="old retained goal" for x in self.writer.model_requests))
+    def test_mute_retires_waiting_intent_before_later_frame(self):
+        from desktop.voice.test_continuous import Driver
+        from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess
+        final="synthetic voice goal";goal="synthetic retained model goal"
+        self.writer.blind=True;self.outputs[final]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=final):
+            driver=Driver(self,ordered=True);src=self.open_voice(driver);driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:self.app.ingress._intent_wait is not None)
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+            self.eventually(lambda:self.app.ingress._intent_wait is None)
+            self.writer.blind=False;self.writer.plans[goal]=("C","new",goal)
+            self.frame(1);time.sleep(.15)
+            self.assertEqual(self.calls,[final]);self.assertEqual(len(self.writer.model_requests),self.initial)
+            self.assertIsNone(self.app.native_c_prior())
