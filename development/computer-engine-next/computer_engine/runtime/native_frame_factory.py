@@ -434,6 +434,43 @@ class NativeFrameFactory:
             return old,ident
         except Exception:return None
 
+    def pending_scope_observation(self,max_age_ns):
+        """Only the exact next JPEG within the existing same-scope grace.
+        No wait/retry for wrong source, missing scope, revocation or old frame.
+        """
+        if self.latest_fresh(max_age_ns) is not None:return None
+        return self.scope_observation(max_age_ns,allow_pending=True)
+
+    async def await_pending_metadata(self,max_age_ns):
+        """Bounded current-owner pairing grace; not an image or input grant.
+        The actual completed mapping remains mandatory for every caller.
+        """
+        import asyncio
+        prior=self.pending_scope_observation(max_age_ns)
+        if prior is None:return self.latest_fresh(max_age_ns) is not None
+        frame,identity=prior;receipt=self.receipt_for(frame)
+        if receipt is None:return False
+        current=self.owner.ring.newest()
+        if current is None or current.seq!=identity.frame_seq+1:return False
+        # Same existing <=50ms half-frame window. No additional waiting on
+        # permission/owner failures, app focus, or visual content equality.
+        age=self.owner.clock.now()-current.t
+        end=time.monotonic()+max(0.,.05-age)
+        event=self.owner._frame_meta_changed
+        while self.live():
+            live=self.latest_fresh(max_age_ns)
+            if live is not None:
+                fresh=self.receipt_for(self.latest_frame)
+                return (live.epoch==identity.epoch and live.mapping==identity.mapping
+                        and live.frame_seq>=current.seq and fresh is not None
+                        and fresh.target_signature==receipt.target_signature)
+            left=end-time.monotonic()
+            if left<=0:return False
+            event.clear()
+            try:await asyncio.wait_for(event.wait(),min(.005,left))
+            except asyncio.TimeoutError:pass
+        return False
+
     def receipt_for(self,frame):
         i=self.identity_for(frame)
         if i is None:return None
@@ -656,7 +693,12 @@ class NativeFrameFactory:
                 # retained, with no invented off-screen margin or padding.
                 # Native mapping already proved both points in-display.
                 box=(max(0,box[0]),max(0,box[1]),min(w,box[2]),min(h,box[3]))
-            full_roi=0<=box[0]<box[2]<=w and 0<=box[1]<box[3]<=h and w*h<=4*1024*1024
+            bounded_box=0<=box[0]<box[2]<=w and 0<=box[1]<box[3]<=h
+            # Legacy C1/C2 decode a JPEG ROI, so preserve the original
+            # decode-work budget. Dynamic C3 never crops or decodes pixels;
+            # a large/tall valid native display mapping is not an input
+            # permission failure. Its actual mapped bounds remain strict.
+            full_roi=bounded_box and w*h<=4*1024*1024
             source=self.receipt_for(frame)
             if source is None or not hex64(source.target_signature):return None
             signature=source.target_signature
@@ -676,7 +718,7 @@ class NativeFrameFactory:
                         and r.display==o.display and r.epoch(self.generation)==original.epoch
                         and r.mapping()==mapping and self.identity_for(f)==i)
 
-            if clip_c3 and not full_roi or not screen_live() or not signed(frame,original):return None
+            if clip_c3 and not bounded_box or not screen_live() or not signed(frame,original):return None
             cache={}
 
             def crop_digest(f,i):

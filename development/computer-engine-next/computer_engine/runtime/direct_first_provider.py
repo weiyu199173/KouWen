@@ -155,6 +155,16 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
             if not self._check():raise ProviderError("retired direct first receiver")
             complete=True
             if prepare is not None:
+                # Existing C3 continuation may race the exact next native
+                # JPEG's metadata. Wait only its already verified scope pair;
+                # don't mistake this transport interval for a failed action.
+                if open_progress is not None:
+                    seed=getattr(prepare,"__self__",None)
+                    from .native_frame_factory import native_factory
+                    f=native_factory(getattr(seed,"_owner",None))
+                    if f is not None and f.pending_scope_observation(seed.lease._age) is not None:
+                        await f.await_pending_metadata(seed.lease._age)
+                        if not self._check():raise ProviderError("retired direct first receiver")
                 line=prepare(images[0],"".join(buffered)) if self.timing.full_completion_verified is True else None
                 if not self._check():raise ProviderError("bounded scoped continuation not admitted")
                 if type(line) is str:yield line+"\n"

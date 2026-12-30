@@ -82,3 +82,37 @@ class DragCorridor(unittest.IsolatedAsyncioTestCase):
         self.assertIs(lease.original_for_owner(),old)
         await fixtures.NativeFrameTests.frame(self,3,"end",target_signature="a"*64)
         self.assertIsNone(lease.original_for_owner())
+
+    async def test_c3_large_portrait_frame_does_not_inherit_legacy_roi_decode_budget(self):
+        import json,hashlib
+        from tests.test_native_frame_factory_regression import HEADER,CLOCK
+        # Actual owner accepts a signed native 1920×2400 source/current
+        # frame above the legacy 4M-pixel ROI decode-work budget.
+        w,h=1920,2400
+        async def portrait(seq,color,signature="f"*64):
+            im=Image.new("RGB",(w,h),color)
+            out=BytesIO();im.save(out,format="JPEG")
+            relative=seq+.25;data=out.getvalue();s=self.s
+            await s.receive(HEADER.pack(1,relative+.01,seq)+data)
+            f=s.ring.newest()
+            g=dict(v=1,native_session=s.id,seq=seq,display=1,scope_kind="screen",scope_ref="b"*64,
+                   source_ref=hashlib.sha256(f"{s.id}:1:x11_sync:{signature}".encode()).hexdigest(),
+                   source_kind="x11_sync",clock_ref=CLOCK,capture_epoch=1,layout_revision=1,
+                   source_size=[w,h],frame_size=[w,h],region=[0.,0.,float(w),float(h)],width_cap=1920,
+                   captured_mono_ns=time.monotonic_ns()-1000,buffer_observed_ns=None,buffer_seq=None,
+                   native_captured=relative,target_signature=signature)
+            d=dict(seq=seq,width=w,height=h,display=1,scale=1.,captured=relative,kouwen_geometry=g)
+            await s.receive(json.dumps(dict(type="media.frame.meta",id="native-event",session=s.id,
+                                             ts=relative+.02,data=d)))
+            return f
+        original=await portrait(1,"blue");factory=self.bind()
+        b,_=fixtures.NativeFrameTests.lease(self,factory)
+        b=replace(b,source="text",deadline_ns=time.monotonic_ns()+3_000_000_000)
+        cmd=LineParser(width=w,height=h,space="pixels").feed("scroll 960 1200 0 120\n")[0]
+        future=await portrait(2,"red")
+        with patch.object(Image,"open",side_effect=AssertionError("C3 witness never decodes ROI")):
+            witness=factory.create_c3_target_witness(b,original,cmd)
+            self.assertTrue(callable(witness))
+            self.assertTrue(witness(b.frame_identity,factory.latest))
+        await portrait(3,"green",signature="e"*64)
+        self.assertFalse(witness(b.frame_identity,factory.latest))

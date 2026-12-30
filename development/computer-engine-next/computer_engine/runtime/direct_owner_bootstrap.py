@@ -318,6 +318,64 @@ class DirectOwnerBootstrap:
             except Exception:pass
         self._cold_warm_task=asyncio.create_task(warm())
         return True
+    def supersede_unsent(self,previous,header):
+        # Only the exact original still-prepared C3 permit on the same
+        # reviewed actual scope. A newly sealed user final must not wait for
+        # an old nonce that the retired Host never received. No model or
+        # physical completion can be inferred, canceled or replayed.
+        try:
+            p=self.pending;g=header["direct_grant"];old=previous["direct_grant"]
+            if (not is_c3_trial(self.selection.c_trial) or not self.live()
+                    or type(p) is not DirectPermit or p.header!=previous or p.phase!="prepared"
+                    or p.accepted is not None or p.native_ref is not None or p.binding is not None
+                    or header.get("v")!=2 or previous.get("v")!=2
+                    or previous["request_seq"]>=header["request_seq"]
+                    or not valid_direct_grant(g) or not direct_trial_source_allowed(self.selection.c_trial,header["source"])
+                    or header["provider_name"]!=NAME or g["configuration"]!=self.receiver.configuration
+                    or header["owner_generation"]!=self.selection.generation or header["clock_ref"]!=self.selection.clock_ref
+                    or header["authority_epoch"]!=previous["authority_epoch"] or self.scope_epoch!=header["authority_epoch"]
+                    or self.key(header,g)!=self.key(previous,old) or self.scope_key!=self.key(header,g)
+                    or g["screen"]!="selected-display" or g["input"]!="selected-display"
+                    or self.owner.mode!="drive" or self.owner.consent is not True):return False
+            if header["source"]=="voice":
+                generation=g.get("c3_voice_generation")
+                if (type(generation) is not int or not 0<generation<2**63
+                        or self._c3_voice_generation is not None and generation<self._c3_voice_generation):return False
+            f=native_factory(self.owner)
+            actual=f.scope_observation(MAX_FRAME_AGE_NS,allow_pending=True) if f is not None else None
+            receipt=f.receipt_for(actual[0]) if actual is not None else None
+            if receipt is None or receipt.target_signature!=g.get("target_signature"):return False
+            if self.metrics is not None:self.metrics.count("native","c3SupersededUnsent")
+            return True
+        except Exception:return False
+
+    def pending_frame_wait(self,header):
+        # Only an already authorized selected C3 scope can wait for this
+        # ordinary half-frame transport race. Actual model/physical prepare
+        # still validates exact original header and real complete image.
+        try:
+            if (not is_c3_trial(self.selection.c_trial) or not self.live()
+                    or header.get("v")!=2 or header.get("want_frame") is not True
+                    or header.get("owner_generation")!=self.selection.generation
+                    or header.get("clock_ref")!=self.selection.clock_ref
+                    or header.get("provider_name")!=NAME):return None
+            g=header["direct_grant"];epoch=header["authority_epoch"];key=self.key(header,g)
+            if (not valid_direct_grant(g) or g["configuration"]!=self.receiver.configuration
+                    or g["screen"]!="selected-display" or g["input"]!="selected-display"
+                    or self.scope_epoch is not None and (epoch<self.scope_epoch or epoch==self.scope_epoch and key!=self.scope_key)
+                    or self.owner.mode!="drive" or self.owner.consent is not True):return None
+            f=native_factory(self.owner)
+            prior=f.pending_scope_observation(MAX_FRAME_AGE_NS) if f is not None else None
+            receipt=f.receipt_for(prior[0]) if prior is not None else None
+            if receipt is None or receipt.target_signature!=g.get("target_signature"):return None
+            if self.metrics is not None:self.metrics.count("native","c3PendingMetadataWait")
+            async def wait():
+                ok=await f.await_pending_metadata(MAX_FRAME_AGE_NS)
+                if self.metrics is not None:self.metrics.count("native","c3PendingMetadataReady" if ok else "c3PendingMetadataMiss")
+                return ok
+            return wait
+        except Exception:return None
+
     def prepare(self,header):
         def unavailable(reason):
             # Fixed numeric vocabulary only; never log headers, text, images,
@@ -527,7 +585,8 @@ class DirectOwnerBootstrap:
     def bind(self):
         lane=FirstOwnerIPC(session=self.owner,generation=self.selection.generation,clock_ref=self.selection.clock_ref,
             now_ns=time.monotonic_ns,channel_current=self.channel_current,prepare=self.prepare,emit=lambda _:None,
-            accept_c=self.accept_c,multi_target=True,cancel_transferred=self.cancel_transferred)
+            accept_c=self.accept_c,multi_target=True,cancel_transferred=self.cancel_transferred,pending_frame_wait=self.pending_frame_wait,
+            supersede_unsent=self.supersede_unsent)
         return self.owner.bind_first_ipc(lane,native_wire=True)
     def cancel_transferred(self,value):
         # Original claimed Stop and claim-ack-gap Stop are the same exact

@@ -421,7 +421,7 @@ class FirstOwnerIPC:
     model again. A/D claims leave DSH Session creation to the original Host.
     """
 
-    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c,multi_target=False,cancel_transferred=None):
+    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c,multi_target=False,cancel_transferred=None,pending_frame_wait=None,supersede_unsent=None):
         if (type(generation) is not int or generation<0 or type(clock_ref) is not str
                 or not re.fullmatch("[A-Za-z0-9._:-]{1,128}",clock_ref) or
                 type(multi_target) is not bool or cancel_transferred is not None and not callable(cancel_transferred)
@@ -432,6 +432,8 @@ class FirstOwnerIPC:
         self._emit,self._accept_c=emit,accept_c
         self._multi_target=multi_target
         self._cancel_transferred=cancel_transferred
+        self._pending_frame_wait=pending_frame_wait
+        self._supersede_unsent=supersede_unsent
         self._transfer_stops=set()
         self._active={}
         self._seen={}
@@ -553,6 +555,14 @@ class FirstOwnerIPC:
             return await (self._accept_multi(e,value) if value["v"]==2 else self._accept(e,value))
         return None
 
+    def _wait_for_pending_frame(self,h):
+        try:return self._pending_frame_wait(h) if self._pending_frame_wait is not None else None
+        except Exception:return None
+
+    def _enqueue_frame_wait(self,work):
+        task=asyncio.create_task(work)
+        self._observing.add(task);task.add_done_callback(self._observing.discard)
+
     def _reserve(self,h):
         is_multi=h.get("v")==2
         if is_multi:
@@ -572,8 +582,37 @@ class FirstOwnerIPC:
         for old in list(self._seen):
             if self._seen[old]<=now and old not in self._active:self._seen.pop(old)
         if rid in self._seen or rid in self._active:return None
+        # A late reserve acknowledgement may arrive after its original
+        # Host turn was withdrawn before it had a nonce to cancel. The
+        # serial authenticated C3 Host is now offering a newer exact turn.
+        # Only obsolete pre-model entries can be retired here; submitted,
+        # claiming, transferred or physical work is never superseded by this.
+        if self._supersede_unsent is not None:
+            for previous in tuple(self._active.values()):
+                try:
+                    if (previous.header["request_seq"]<h["request_seq"]
+                            and previous.state in ("reserved","request_wait_frame")
+                            and not previous.consumed and previous.attempt is None
+                            and previous.task is None and previous.result is None
+                            and previous.receipt is None and previous.execution_barrier is None
+                            and self._supersede_unsent(previous.header,h) is True):
+                        self._retire(previous)
+                except Exception:pass
         self._highwater=h["request_seq"]
         self._seen[rid]=h["deadline_ns"]
+        wait=self._wait_for_pending_frame(h)
+        if callable(wait):
+            # Keep reader free for the metadata message on this very
+            # socket. The exact highwater identity was consumed once above.
+            async def deferred():
+                try:await wait()
+                except Exception:pass
+                if (not self._closed and self._channel() is True
+                        and self._highwater==h["request_seq"] and self._now()<h["deadline_ns"]):
+                    reply=self._open_entry(h)
+                    if reply is not None:self.publish_ack(reply)
+            self._enqueue_frame_wait(deferred())
+            return None
         return self._open_entry(h)
 
     def _open_entry(self,h,*,previous=None):
@@ -628,8 +667,33 @@ class FirstOwnerIPC:
                 return unavailable()
             return None
 
-    def _request(self,e,m):
+    def _request(self,e,m,*,waited=False):
         if e.state!="reserved":return None
+        # Header, nonce and exact final remain sealed during this short
+        # transport wait. Never block the reader or replay a model request.
+        if not waited:
+            h=e.header
+            try:
+                exact_final=(text_hash(m["text"])==h["text_hash"] and text_hash(m["context"],CONTEXT_BYTES)==h["context_hash"])
+            except Exception:exact_final=False
+            wait=self._wait_for_pending_frame(h) if exact_final else None
+            if callable(wait):
+                e.state="request_wait_frame"
+                message=dict(m)
+                async def deferred():
+                    try:await wait()
+                    except Exception:pass
+                    if self._active.get(e.header["request_id"]) is e and e.state=="request_wait_frame":
+                        if self._live(e):
+                            e.state="reserved"
+                            reply=self._request(e,message,waited=True)
+                            if reply is not None:self.publish_ack(reply)
+                        else:
+                            reply=self._reply(e,"receipt",status="not_admitted",model_terminal=False)
+                            self._retire(e)
+                            if not self._closed and self._channel() is True:self.publish_ack(reply)
+                self._enqueue_frame_wait(deferred())
+                return None
         exact_input=False
         try:
             h,p=e.header,e.reservation
@@ -693,7 +757,10 @@ class FirstOwnerIPC:
                 # hashes and grants. The Host must acknowledge the new frame and
                 # nonce before any provider can receive anything.
                 self._retire(e)
-                renewed=self._open_entry(e.header,previous=e)
+                wait=self._wait_for_pending_frame(e.header)
+                if callable(wait):await wait()
+                renewed=(self._open_entry(e.header,previous=e) if not self._closed
+                         and self._highwater==e.header["request_seq"] and self._now()<e.header["deadline_ns"] else None)
                 if renewed is not None and renewed.get("op")=="reserved":
                     metrics=getattr(e.reservation.provider,"_kouwen_timing",None)
                     if metrics is not None:metrics.count("native","prePostFrameRenewed")
