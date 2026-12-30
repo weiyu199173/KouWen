@@ -26,14 +26,22 @@ def runtime_for(seed):
 
 async def before_plan(seed):
     rt=runtime_for(seed)
-    if rt is None or not rt.speech_hold_active(seed):return True
-    return await rt.wait_speech_release(seed)
+    if rt is None:return True
+    if rt.speech_hold_active(seed) and not await rt.wait_speech_release(seed):return False
+    # A first proposal was already generated at its reservation. Later
+    # continuation planning starts now. Keep the cue as a proposal epoch
+    # even if ASR and the new model decision finish before this model call.
+    seed._kouwen_c3_plan_speech_cue=(getattr(seed,"_kouwen_c3_initial_speech_cue",rt._warm_highwater)
+                                     if not seed._entered else rt._warm_highwater)
+    return True
 
 async def before_post(seed,cmd,frame):
     """True only to discard this physical proposal without posting it."""
     from .action_ledger import ACTING
     rt=runtime_for(seed)
-    if rt is None or cmd.verb not in ACTING or not rt.speech_hold_active(seed):return False
+    if rt is None or cmd.verb not in ACTING:return False
+    if (not rt.speech_hold_active(seed) and
+            getattr(seed,"_kouwen_c3_plan_speech_cue",rt._warm_highwater)==rt._warm_highwater):return False
     ledger=seed.action_ledger;i=seed._identity(frame)
     if i is not None and ledger.ready:
         seed._kouwen_c3_speech_veto=SpeechVeto(i,ledger.input_count,ledger.display_count)

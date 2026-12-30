@@ -65,3 +65,24 @@ class SpeechFence(SelectedGoal):
         self.assertEqual(len(self.physical()),1)
         self.assertEqual(self.s.tasks.get(old["native_ref"]["native_task_id"]).status,"queued")
         self.assertTrue(seed.action_ledger.ready)
+
+    async def test_late_pre_speech_plan_discarded_even_after_cloud_hold_is_released(self):
+        self.desired=2;self.release_continuation=asyncio.Event()
+        await self.start_c()
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed;rt=self.s._direct_owner_runtime
+        gen=rt.executing.grant["c3_voice_generation"]
+        hint=dict(owner_generation=rt.selection.generation,scope_revision=rt.scope_epoch,
+                  generation=gen,ordinal=503,active=True)
+        rt.connection_hint(hint)
+        rt.connection_hint(dict(hint,active=False))  # ordinary answer already decided
+        self.assertFalse(rt.speech_hold_active(seed))
+        self.release_continuation.set()
+        async with asyncio.timeout(2):
+            while not self.plan_count or getattr(seed,"_kouwen_c3_speech_veto",None) is None:await asyncio.sleep(.005)
+        self.assertEqual(len(self.physical()),1)
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual(len(self.physical()),2)
+        self.assertEqual(self.physical()[1]["line"],"click 240 90 left")

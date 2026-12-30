@@ -865,15 +865,17 @@ class FirstOwnerIPC:
                 accepted=self._accept_c(r,claim,barrier)
                 if inspect.isawaitable(accepted):accepted=await accepted
                 if type(accepted) is not CDispatchReceipt:return None
-                if accepted.status=="owner_input_unavailable":
-                    # Exact new C2 proposal never allocated a native task.
-                    # Return its original bound retirement immediately, not
-                    # a claim/effect, so Host need not wait for a timeout.
-                    from .chained_trial import is_chain_trial
+                if accepted.status not in ("deferred","scheduled"):
+                    # Model understanding succeeded, but the physical native
+                    # execution was NOT admitted. The exact local retirement
+                    # must not stall the next user final until its timeout.
+                    from .chained_trial import is_chain_trial,is_c3_trial
                     rt=getattr(self.session,"_direct_owner_runtime",None)
-                    if (p.alias=="new" and p.relation=="new" and token is None
-                            and is_chain_trial(getattr(getattr(rt,"selection",None),"c_trial",None))
-                            and accepted.native_ref is None and accepted.job is None
+                    trial=getattr(getattr(rt,"selection",None),"c_trial",None)
+                    c3=is_c3_trial(trial)
+                    c2=(accepted.status=="owner_input_unavailable" and p.alias=="new"
+                        and p.relation=="new" and token is None and is_chain_trial(trial))
+                    if ((c3 or c2) and accepted.native_ref is None and accepted.job is None
                             and barrier.pending and not barrier.bound and self._live(e)):
                         return self._reply(e,"retired",local_only=True)
                     return None

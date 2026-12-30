@@ -36,6 +36,7 @@ class UserGoalPause:
     terminal:object=field(default=None,repr=False)
     release_identity:object=field(default=None,repr=False)
     cooperative:bool=False
+    worker:object=field(default=None,repr=False)
     def current(self):
         o=self.runtime.owner;s=self.seed
         return (self.runtime.live() and self.runtime._c2_last_transfer==(self.permit,self.ref,self.job,s)
@@ -112,7 +113,13 @@ def begin_pause(runtime,value,*,suspending=None,revision_handoff=None):
         if runtime.metrics is not None:runtime.metrics.count("native","c3CooperativeParkAccepted" if pause.cooperative else "c3UserPauseAccepted")
         s.cancel();p.retire("exact user voice pause")
         job.cancel()
-        return finish_pause(pause)
+        # The one release worker belongs to the old exact job, not to a
+        # particular request that awaited it. A later cloud replacement can
+        # join this worker even if the explicit semantic pause is settling.
+        pause.worker=asyncio.create_task(finish_pause(pause))
+        async def await_original_park():
+            await asyncio.shield(pause.worker)
+        return await_original_park()
     except Exception:return None
 
 def begin_suspend(runtime,slot):

@@ -81,6 +81,7 @@ class DirectPermit:
         self.runtime=runtime;self.owner=runtime.owner
         self.header=json.loads(json.dumps(header,allow_nan=False));self.grant=json.loads(json.dumps(header["direct_grant"],allow_nan=False))
         self.reserve_ns=time.monotonic_ns() if runtime.metrics is not None else None
+        self.speech_cue_at_reserve=runtime._warm_highwater
         if self.reserve_ns is not None and frame is not None:
             runtime.metrics.sample("native","reserveFrameAge",self.reserve_ns-frame.captured_ns)
         self.frame=frame;self.binding=None;self.lease=None;self.provider=None;self.minimal_context=""
@@ -316,30 +317,36 @@ class DirectOwnerBootstrap:
         self._cold_warm_task=asyncio.create_task(warm())
         return True
     def prepare(self,header):
-        if type(header) is not dict:return None
+        def unavailable(reason):
+            # Fixed numeric vocabulary only; never log headers, text, images,
+            # provider credentials, task IDs, or exception strings.
+            if self.metrics is not None and is_c3_trial(self.selection.c_trial):self.metrics.count("native",reason)
+            return None
+        if type(header) is not dict:return unavailable("c3ReserveMalformed")
         multi=header.get("v")==2
         if multi:
             from .multi_target_wire import valid_header as validate,bind_targets
         else:validate=valid_header
-        if (self.pending is not None or not self.live() or not validate(header)
-                or not valid_direct_grant(header.get("direct_grant"))):return None
+        if self.pending is not None:return unavailable("c3ReserveBusy")
+        if (not self.live() or not validate(header)
+                or not valid_direct_grant(header.get("direct_grant"))):return unavailable("c3ReserveMalformed")
         # Keep the authenticated pipe alive so an older native artifact
         # receives a proper local unavailable result, not a silent timeout.
         # No C3 model reservation or new v2 control is possible without
         # the actual native peer's exact protocol capability.
-        if is_c3_trial(self.selection.c_trial) and C3_WIRE_CAPABILITY not in self.owner.capabilities:return None
+        if is_c3_trial(self.selection.c_trial) and C3_WIRE_CAPABILITY not in self.owner.capabilities:return unavailable("c3ReserveCapability")
         from .native_key_nav import C3_KEY_NAV_PROFILE,C3_KEY_NAV_CAPABILITY
         if (self.selection.c3_action_profile==C3_KEY_NAV_PROFILE
                 and any(row[0]=="C" for row in header["direct_grant"]["allowed"])
-                and C3_KEY_NAV_CAPABILITY not in self.owner.capabilities):return None
+                and C3_KEY_NAV_CAPABILITY not in self.owner.capabilities):return unavailable("c3ReserveCapability")
         from .c3_voice_control import C3_PAUSE_CAPABILITY
         from .c3_suspended_goals import C3_SUSPEND_CAPABILITY,select_resume
-        if is_c3_trial(self.selection.c_trial) and any(row[0]=="C" for row in header["direct_grant"]["allowed"]) and not {C3_PAUSE_CAPABILITY,C3_SUSPEND_CAPABILITY}<=self.owner.capabilities:return None
+        if is_c3_trial(self.selection.c_trial) and any(row[0]=="C" for row in header["direct_grant"]["allowed"]) and not {C3_PAUSE_CAPABILITY,C3_SUSPEND_CAPABILITY}<=self.owner.capabilities:return unavailable("c3ReserveCapability")
         suspended_resume=None
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
-        if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation"}&set(g) and not is_c3_trial(self.selection.c_trial):return None
+        if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation"}&set(g) and not is_c3_trial(self.selection.c_trial):return unavailable("c3ReserveMalformed")
         if is_c3_trial(self.selection.c_trial) and header["source"]=="voice":
             from .c3_voice_generation import C3_VOICE_GENERATION_CAPABILITY,advance_voice_generation
             # Validate exact original reviewed owner before a generation
@@ -355,7 +362,7 @@ class DirectOwnerBootstrap:
                     or receipt is None or receipt.target_signature!=g.get("target_signature")
                     or self.owner.mode!="drive" or self.owner.consent is not True
                     or not advance_voice_generation(self,g.get("c3_voice_generation"))):
-                return None
+                return unavailable("c3ReserveVoiceScope")
         if is_direct_trial(self.selection.c_trial):
             grants={tuple(row) for row in g["allowed"]}
             c3=is_c3_trial(self.selection.c_trial)
@@ -368,90 +375,77 @@ class DirectOwnerBootstrap:
                     or not {("A",None)}<=grants<=permitted
                     or is_chain_trial(self.selection.c_trial) and any(r=="C" for r,_ in grants)
                        and (C3_POINTER_CAPABILITY if c3 else C2_FOCUS_CAPABILITY) not in self.owner.capabilities):
-                return None
+                return unavailable("c3ReserveCapability")
             if not c3:
                 if ("prior_c" in g or any(t["alias"]!="new" or t["allowed"]!=[["C","new"]] for t in header["targets"])):
-                    return None
+                    return unavailable("c3ReserveMalformed")
             else:
                 if any((t["alias"]=="new" and t["allowed"]!=[["C","new"]])
                        or (t["alias"]!="new" and (t["alias"]!="t1" or not {tuple(a) for a in t["allowed"]}<=
-                           {("C","continue"),("C","revise")})) for t in header["targets"]):return None
+                           {("C","continue"),("C","revise")})) for t in header["targets"]):return unavailable("c3ReserveMalformed")
                 previous=self._c2_last_transfer
                 if "c3_resume_suspended" in g:
                     suspended_resume=select_resume(self,header)
-                    if suspended_resume is None or self._c3_new_goal is not None:return None
+                    if suspended_resume is None or self._c3_new_goal is not None:return unavailable("c3ReserveRetainedMismatch")
                     previous=suspended_resume.old
-                old_goal=getattr(previous[3],"_c3_goal",None) if previous is not None else None
-                # Do not orphan an independent unfinished logical goal by
-                # publishing another new candidate in the same reviewed owner.
-                fresh="c3_reobserve_new" in g;initial=g.get("c3_new_goal") is True
+                # The Host may have bound a final while previous execution was
+                # changing. This manifest authorizes a *model decision*, not
+                # physical input. Ordinary A and new-intent understanding
+                # must not depend on a prior goal's visual/retirement status.
+                # Special retained retries/resumptions still require the exact
+                # immutable prior and token; stale retries cannot run a model.
+                fresh="c3_reobserve_new" in g
+                special=fresh or "c3_resume_suspended" in g
                 slot=self._c3_new_goal
-                if fresh:
-                    if slot is None or not slot.matches_fresh(header):return None
-                elif initial:
-                    if slot is not None:return None
-                elif (any(t["alias"]=="new" for t in header["targets"]) and
-                      (slot is not None or old_goal is not None and old_goal.state not in ("completed","stopped"))):
-                    return None
-                if not fresh and any(t["alias"]=="t1" for t in header["targets"])!=("prior_c" in g):return None
+                if fresh and (slot is None or not slot.matches_fresh(header)):
+                    return unavailable("c3ReserveRetainedMismatch")
+                if not fresh and any(t["alias"]=="t1" for t in header["targets"])!=("prior_c" in g):
+                    return unavailable("c3ReserveMalformed")
                 if "prior_c" in g:
                     from dataclasses import asdict
-                    if previous is None:return None
-                    old,ref,job,seed=previous;goal=getattr(seed,"_c3_goal",None)
-                    if (asdict(ref)!=g["prior_c"] or seed.binding.authority_epoch!=header["authority_epoch"]
-                            or seed._owner is not self.owner or goal is None or goal.selection is not self.selection
-                            or self.owner._kouwen_c_native.get((ref.profile_ref,ref.task_id))!=ref):
-                        return None
-                    if fresh:
-                        states=("completed","stopped","interrupted","paused") if slot is not None and slot.parked_for_new else ("completed","stopped","interrupted")
-                        if goal.state not in states:return None
-                    elif goal.state not in (("running","paused","handoff","completed","stopped","interrupted") if initial else ("running","paused","handoff")):
-                        # A previous real C candidate may be in retirement
-                        # during a very fast subsequent complete utterance.
-                        # Reserve the exact current target manifest for A
-                        # or a deferred C; actual execution remains separately
-                        # fenced. A technical C pause never silences A.
-                        from .active_c_handoff import handoffs
-                        prior_h=handoffs(self.owner).get((ref.profile_ref,ref.task_id))
-                        exact_park=getattr(seed,"_c3_user_pause",None)
-                        if (goal.state not in ("pause_pending","pause_unknown") or exact_park is None
-                                or exact_park.seed is not seed or exact_park.ref!=ref or exact_park.job is not job
-                                or exact_park.state not in ("pending","unknown","ending")):
-                            return None
-                        if goal.state=="pause_pending" and not (
-                                prior_h is not None and prior_h.cooperative and prior_h.seed is seed and prior_h.prior==ref and prior_h.job is job
-                                or slot is not None and slot.seed is seed and slot.prior==ref and slot.job is job
-                                or exact_park.current()):
-                            return None
+                    matched=False
+                    if previous is not None:
+                        old,ref,job,seed=previous;goal=getattr(seed,"_c3_goal",None)
+                        matched=(asdict(ref)==g["prior_c"] and seed.binding.authority_epoch==header["authority_epoch"]
+                            and seed._owner is self.owner and goal is not None and goal.selection is self.selection
+                            and self.owner._kouwen_c_native.get((ref.profile_ref,ref.task_id))==ref)
+                    if not matched:
+                        if special:return unavailable("c3ReserveRetainedMismatch")
+                        if self.metrics is not None:self.metrics.count("native","c3ReservePriorObservationStale")
+                    elif fresh:
+                        states=("completed","stopped","interrupted","paused") if slot.parked_for_new else ("completed","stopped","interrupted")
+                        if goal.state not in states:return unavailable("c3ReserveRetainedMismatch")
+                    elif getattr(goal,"state",None) not in ("running","paused","handoff"):
+                        if self.metrics is not None:self.metrics.count("native","c3ReservePriorObservationTerminal")
         # Native session's actual no-device capability is fixed at the
         # original authenticated startup. Never downgrade a selected screen
         # or use a no-screen parent request on a real capture owner.
         if ((g["screen"]=="none")!=self.owner._direct_no_screen
-                or self.owner._direct_no_screen and (header["want_frame"] or g["input"]!="none" or any(r[0]=="C" for r in g["allowed"]))):return None
+                or self.owner._direct_no_screen and (header["want_frame"] or g["input"]!="none" or any(r[0]=="C" for r in g["allowed"]))):return unavailable("c3ReserveScope")
         if (g["configuration"]!=self.receiver.configuration or header["owner_generation"]!=self.selection.generation
-                or header["clock_ref"]!=self.selection.clock_ref):return None
+                or header["clock_ref"]!=self.selection.clock_ref):return unavailable("c3ReserveScope")
         epoch=header["authority_epoch"];key=self.key(header,g)
-        if self.scope_epoch is not None and (epoch<self.scope_epoch or epoch==self.scope_epoch and key!=self.scope_key):return None
+        if self.scope_epoch is not None and (epoch<self.scope_epoch or epoch==self.scope_epoch and key!=self.scope_key):return unavailable("c3ReserveScope")
         # This exact parent-authenticated grant replaces an older epoch only
         # after the previous task is retired. No implicit transfer/grant.
-        if self.executing is not None and (epoch!=self.scope_epoch or key!=self.scope_key):return None
+        if self.executing is not None and (epoch!=self.scope_epoch or key!=self.scope_key):return unavailable("c3ReserveScope")
         if any(row[0]=="C" for row in g["allowed"]):
             try:
                 from .direct_c_scheduler import DirectCScheduler
                 if self.scheduler is None:self.scheduler=DirectCScheduler(self.owner)
-            except (ImportError,ValueError,TypeError):return None
+            except (ImportError,ValueError,TypeError):return unavailable("c3ReserveScope")
         frame=None
         if header["want_frame"]:
             f=native_factory(self.owner)
             frame=f.latest_fresh(MAX_FRAME_AGE_NS) if f is not None else None
-            if frame is None:return None
+            if frame is None:return unavailable("c3ReserveFrame")
             receipt=f.receipt_for(f.latest_frame)
-            if receipt is None or receipt.target_signature!=g.get("target_signature"):return None
+            if receipt is None or receipt.target_signature!=g.get("target_signature"):return unavailable("c3ReserveFrame")
             if is_direct_trial(self.selection.c_trial):
                 from .verified_readback import native_clock_required
                 if (receipt.source_kind!="x11_sync" or not native_clock_required(self.owner)
                         or self.owner.platform!="linux" or self.owner.mode!="drive"
-                        or self.owner.consent is not True):return None
+                        or self.owner.consent is not True):return unavailable("c3ReserveScope")
         if (epoch,key)!=(self.scope_epoch,self.scope_key):
             self.c1_verified_scroll=None
             for entry in tuple(self._c3_suspended):
@@ -519,7 +513,7 @@ class DirectOwnerBootstrap:
                     retained_goal_relation="continue" if resumed is not None else "new",continuation_goal=continuation_goal)
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
-            p.retire("not_admitted");return None
+            p.retire("not_admitted");return unavailable("c3ReserveProvider")
     async def accept_c(self,result,claim,barrier):
         p=self.pending
         if p is None or p.provider is not result.provider or p.accepted is None or not p.request_current():return False

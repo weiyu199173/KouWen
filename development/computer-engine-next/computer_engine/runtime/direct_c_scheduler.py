@@ -154,6 +154,13 @@ class DirectCScheduler:
                 if (slot is None or d.relation!="new" or d.goal!=slot.goal
                         or not slot.fresh_current(h,result.lease.original_for_owner(),i)):
                     return reject("exact retained new goal observation unavailable","owner_input_unavailable")
+            if c3 and d.relation=="new" and slot is None:
+                old=permit.runtime._c2_last_transfer
+                if (permit.runtime._c3_new_goal is not None or old is not None and (
+                        getattr(old[3]._c3_goal,"state",None) not in ("completed","stopped","interrupted")
+                        or getattr(old[3],"_c3_terminal_status",None) not in ("verified","stopped","interrupted"))):
+                    if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalPriorMismatch")
+                    return reject("exact replacement transition required for prior goal","owner_input_unavailable")
             if c2 and (not c3 or d.relation=="new") and not (slot is not None and slot.handoff is not None):
                 from .c2_quiescence import new_c_issue
                 issue=new_c_issue(permit.runtime,permit)
@@ -183,6 +190,13 @@ class DirectCScheduler:
                 if (old is None or old[1]!=previous or goal is None or d.goal!=goal.goal_text):
                     return reject("exact original goal required for model-selected continue","owner_input_unavailable")
             if continuation:
+                if c3 and suspended is None:
+                    old=permit.runtime._c2_last_transfer
+                    if (old is None or old[1]!=previous or old[3].binding.authority_epoch!=b.authority_epoch
+                            or old[3]._owner is not o or getattr(old[3]._c3_goal,"selection",None) is not permit.runtime.selection
+                            or old[3]._c3_goal.state in ("completed","stopped","interrupted")):
+                        if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalPriorMismatch")
+                        return reject("stale old context cannot authorize native continuation","owner_input_unavailable")
                 if c3 and h["source"]=="voice" and suspended is None:
                     old=permit.runtime._c2_last_transfer
                     if (old is not None and old[1]==previous and old[0].header["source"]=="voice"
@@ -514,6 +528,7 @@ class DirectCScheduler:
                 if c3:
                     from .c3_goal_slices import configure_selected_goal
                     if not configure_selected_goal(seed,brain,permit,prior_context=(claim.target.context if continuation and type(claim) is TargetClaim else "")):return False
+                    seed._kouwen_c3_initial_speech_cue=permit.speech_cue_at_reserve
                 if c3:
                     from .chained_trial import C3_CONTINUE_PROMPT
                     from .c3_goal_progress import C3_CONTINUATION_PROMPT

@@ -267,8 +267,13 @@ class SelectedPause(SelectedGoal):
             while self.states[-1]!="stopped":await asyncio.sleep(.001)
         self.assertEqual(self.states,["running","goal_paused","stopped"])
         await self.frame("cyan",self.at+.15);await self.native_state()
-        h,_=self.followup(prior)
-        await self.send(h);await self.event("unavailable")
+        # A stale logical target can reach the cloud, but an explicitly
+        # stopped original native revision cannot be physically resurrected.
+        h,tx=self.followup(prior)
+        _,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"C")
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True,retained_final="a"*64))
+        self.assertTrue((await self.event("retired"))["local_only"])
         self.assertEqual(len(self.physical()),8)
 
     async def test_exact_paused_continue_same_native_task_fresh_frame(self):
