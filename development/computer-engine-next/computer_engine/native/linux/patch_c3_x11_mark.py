@@ -90,8 +90,9 @@ pub trait NativeEffects {
         Ok(json!({"kouwen_c3_mark":receipt}))
     }
     fn run(&mut self, c: &WireCommand) -> Result<Value, String> {''')
-    return once(s,'''            if scope==NackScope::Escape{effects.stop();}''','''            if scope==NackScope::Escape{effects.stop();}
-            else if self.cfg.c3_goal{effects.clear();}''')
+    # Releasing physical input does not cancel the user's board. Escape,
+    # explicit clear, stop, loss of the frame and revocation still clear.
+    return s
 
 def runtime(s):
     return once(s,'''  let effects=if no_screen||c3_goal{None}else{effects};''','''  let effects=if no_screen||c3_goal{None}else{effects};

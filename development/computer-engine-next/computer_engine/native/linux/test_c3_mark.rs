@@ -105,7 +105,9 @@ impl Fixture{
    "v":1,"kind":"circle","mapped":true,"input_passthrough":true,"frame_seq":1,"ttl_ms":10000}));
  assert!(r["observed"].get("kouwen_c3_pointer").is_none());assert!(f.h.posted.borrow().is_empty());
  assert_eq!(f.calls.borrow().as_slice(),&[(1,[100,100],15)]);assert!(f.c.take_owner_visual_mutation());
- f.c.interrupt_owner_actions().unwrap();assert!(f.clears.get()>0);
+ let before=f.clears.get();
+ f.c.interrupt_owner_actions().unwrap();assert_eq!(f.clears.get(),before);
+ f.c.user_clear_native_drawings().unwrap();assert!(f.clears.get()>before);
  f.c.stop_owner().unwrap();f.denied("circle 100 100 15")
 }
 #[test]fn exact_scope_circle_bounds_staleness_and_no_generic_adapter(){

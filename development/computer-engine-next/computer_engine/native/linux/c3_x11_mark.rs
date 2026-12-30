@@ -65,7 +65,7 @@ fn ring_rows(w:u16,h:u16,inset:f64,thickness:f64)->Vec<Rectangle>{
     out
 }
 fn area(rows:&[Rectangle])->u64{rows.iter().map(|r|u64::from(r.width)*u64::from(r.height)).sum()}
-struct Layer{window:Window,rect:Rect,expiry:Instant}
+struct Layer{born:Instant,window:Window,rect:Rect,expiry:Instant}
 struct Renderer{conn:RustConnection,screen:usize,layers:Vec<Layer>,accent:u32,text:Option<&'static TextApi>}
 impl Renderer{
     fn connect()->Result<Self,String>{
@@ -82,7 +82,11 @@ impl Renderer{
     fn remove(&mut self,mut filter:impl FnMut(&Layer)->bool)->Result<(),String>{
         for i in (0..self.layers.len()).rev(){
             if filter(&self.layers[i]){
-                let l=self.layers.remove(i);self.conn.destroy_window(l.window).map_err(err)?.check().map_err(err)?;
+                let l=self.layers.remove(i);
+                if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){
+                    eprintln!("kw_ink remove lifetime_ms={} expired={}",l.born.elapsed().as_millis(),Instant::now()>=l.expiry);
+                }
+                self.conn.destroy_window(l.window).map_err(err)?.check().map_err(err)?;
             }
         }
         self.conn.sync().map_err(err)?;Ok(())
@@ -117,12 +121,17 @@ impl Renderer{
         c.poly_fill_rectangle(pix,gc,&[Rectangle{x:0,y:0,width:r.w,height:r.h}]).map_err(err)?.check().map_err(err)?;
         c.change_gc(gc,&xproto::ChangeGCAux::new().foreground(self.accent)).map_err(err)?.check().map_err(err)?;
         c.poly_fill_rectangle(pix,gc,&accent).map_err(err)?.check().map_err(err)?;
+        // Inspect only the private backing pixmap, never desktop contents.
+        let sample=accent[0];
+        let pixel=c.get_image(xproto::ImageFormat::Z_PIXMAP,pix,sample.x,sample.y,1,1,u32::MAX)
+            .map_err(err)?.reply().map_err(err)?;
+        if pixel.data.iter().all(|b|*b==0){return Err("empty ink backing pixel".into())}
         // Override redirect; no focus request, keyboard input, app activation,
         // pointer mutation or window-manager title. The WM_PID tags our own
         // structural surface for the existing native input exclusion.
         c.create_window(s.root_depth,w,root,r.x,r.y,r.w,r.h,0,WindowClass::INPUT_OUTPUT,s.root_visual,
             &CreateWindowAux::new().override_redirect(1).background_pixmap(pix)).map_err(err)?.check().map_err(err)?;
-        self.layers.push(Layer{window:w,rect:r,expiry:Instant::now()+Duration::from_millis(ttl)});
+        self.layers.push(Layer{born:Instant::now(),window:w,rect:r,expiry:Instant::now()+Duration::from_millis(ttl)});
         let pid=c.intern_atom(false,b"_NET_WM_PID").map_err(err)?.reply().map_err(err)?.atom;
         c.change_property32(xproto::PropMode::REPLACE,w,pid,AtomEnum::CARDINAL,&[std::process::id()]).map_err(err)?.check().map_err(err)?;
         c.shape_rectangles(shape::SO::SET,shape::SK::BOUNDING,ClipOrdering::UNSORTED,w,0,0,&bound).map_err(err)?.check().map_err(err)?;
@@ -145,6 +154,9 @@ impl Renderer{
           ||area(&b.rectangles)!=area(&bound)||!input.rectangles.is_empty()
           ||!c.shape_query_extents(w).map_err(err)?.reply().map_err(err)?.bounding_shaped{
             return Err("native mark map/outline/input-mask witness unavailable".into())
+        }
+        if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){
+            eprintln!("kw_ink mapped pixels={} layers={} ttl_ms={ttl}",area(accent),self.layers.len());
         }
         Ok(())
     }
@@ -279,6 +291,7 @@ impl NativeEffects for X11Mark{
         let r=global_rect(&f.plan,f.size,c,radius).ok_or("native mark outside actual visible frame")?;
         let result=self.renderer.as_mut().ok_or("native mark renderer unavailable")?.paint(r);
         if let Err(e)=result{self.renderer.take();return Err(e)}
+        if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){eprintln!("kw_ink kind=circle")}
         Ok(C3MarkReceipt{v:1,kind:"circle",mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:TTL_MS as u32})
     }
     fn c3_annotation_available(&self)->bool{self.c3_mark_available()}
@@ -299,6 +312,7 @@ impl NativeEffects for X11Mark{
             // connection and all its surfaces rather than reporting success.
             self.renderer.take();return Err(e)
         }
+        if std::env::var_os("KOUWEN_CORE_METRICS").is_some(){eprintln!("kw_ink kind={}",shape.kind())}
         Ok(C3MarkReceipt{v:2,kind:shape.kind(),mapped:true,input_passthrough:true,frame_seq:seq,ttl_ms:shape.ttl_ms()})
     }
     // Never inherit the old generic registered-app/legacy draw adapter.
@@ -363,13 +377,16 @@ impl NativeEffects for X11Mark{
         let background=root_pixels(&mark);
         let initial=pointer(&mark);
         mark.c3_circle(1,[180,120],24).unwrap();
+        assert_ne!(root_pixels(&mark),background);
         for a in [
             Annotation::Arrow([300,100],[380,160]),
-            Annotation::Stroke(vec![[520,100],[550,140],[590,100],[550,70],[520,100]]),
+            Annotation::Stroke(vec![[550,60],[578,145],[505,92],[595,92],[522,145],[550,60]]),
             Annotation::Highlight([80,260,140,65]),
             Annotation::Text([300,260],"解：x² + √2 = 3".into()),
         ]{
+            let before=root_pixels(&mark);
             let receipt=mark.c3_annotation(1,&a).unwrap();
+            assert_ne!(root_pixels(&mark),before,"no new pixels for {}",a.kind());
             assert_eq!((receipt.v,receipt.kind,receipt.frame_seq,receipt.ttl_ms),(2,a.kind(),1,60000));
             assert!(receipt.mapped&&receipt.input_passthrough);
         }
