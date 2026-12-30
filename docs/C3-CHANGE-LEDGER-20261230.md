@@ -24,8 +24,11 @@
 |16|[2e7069a](https://github.com/weiyu199173/KouWen/commit/2e7069a0eccac8a74450fc9d0abbefd2d77629ee)|可达的 retained cooperative handoff 不重复原话首决策，修复 revise-only target 冗余 continuation_goal 造成的 not_admitted|必须是准确已验证模型目标，同 TaskID、utterance 绑定、实际 release/current frame，不接受 fresh 模型任意改变 goal/relation。5项专项，原 native59项。|
 |17|[378d443](https://github.com/weiyu199173/KouWen/commit/378d4436eed19ca658405069c3704a03c796d712)、[54f87d5](https://github.com/weiyu199173/KouWen/commit/54f87d5720686dc996eeb85650623e66dcab4b62)、[00cae1a](https://github.com/weiyu199173/KouWen/commit/00cae1af0b438972d1cdf33c24472afcfb1da4cd)|组合回归揭示旧计划机械中断与真实模型 end/用户 Stop 混淆，修复明确结束的真实状态，不假造旧结束|实际 model end/用户 Stop 原本真实 stopped 不应被机械 fence 重写为 interrupted。原15项 activation gate 复测通过，真正 Stop fixture 独立通过。|
 
+|18|[2282328](https://github.com/weiyu199173/KouWen/commit/2282328239402e17589c247d211b9edcd51f2167)|旧回归时序假设误把机械 pause 当模型请求已经返回|实际新终稿必须独立到达原模型，增加对该事件的等待断言。|
+|19|[95e02a8](https://github.com/weiyu199173/KouWen/commit/95e02a8ead3ef95e6b1bff499c63528efa191db4)、[eeeb572](https://github.com/weiyu199173/KouWen/commit/eeeb572a5fb5e1f175eb8fb86d01e0f2bafe919a)|安装回归重复复现：已经选定的新目标因内部 fresh visual plan 返回无效且未接纳物理命令而丢失；恢复同一目标，等待后续真实新鲜画面并退避重规划|仅原最新 generation、真实持久 scope、未接纳任何实际物理命令时恢复。不得复活被替代旧代次、不得重发原始终稿。失败复现后12/12重复通过，确定性新专项1/1。|
+
 ## 最新整合候选证据
 - 原生 X11 release 用 Rust 1.98.1 从固定原始上游重新构建；SHA256 `72d07b21f8328b0c97002ca0f8b9cd8320e48eb4271ded8f11babfd7741bf2d8`。实际包含最新 typed wire 的 protocol first_wire 24/24。
-- 构建 Python wheel SHA256 `55141657d67f50d298598097711d91f5f5b6a6b4146408b8543e7a403d2d5416`。后续为 Host/test/doc 修复，wheel 运行时代码不变。最新安装候选源对应 00cae1a。
-- 安装包实际隔离解释器 engine 386/386；安装 activation 15/15（有重叠，不重复算总数）。Host 最终完整回归仍在运行；之前244项有2处机械/语义结束问题，已修正并分别回归，不能把早期失败删掉或计为通过。
+- 构建 Python wheel SHA256 `55141657d67f50d298598097711d91f5f5b6a6b4146408b8543e7a403d2d5416`。后续为 Host/test/doc 修复，wheel 运行时代码不变。最新安装候选源对应 eeeb572a5fb5e1f175eb8fb86d01e0f2bafe919a（本机源码 680eef05337410fa062869c0dd73d27ae9bd37d7）。
+- 安装包实际隔离解释器 engine 386/386；最终 Host 245项中243通过、2跳过，0失败；安装 activation 15/15（重叠，不重复算总数）。此前244项的机械/语义结束失败、时序测试失败、以及新选定目标丢失的实际偶发失败均记录并重新验证，不能抹去失败历史。最终完整 Python 两组629通过、2跳过，另 Rust协议24/24。真实启动环境和显示器元数据检测通过（1块显示器，未打开麦克风、未获取实际桌面画面）。
 - 未重新启动用户应用，不读取私人原始截图、录音、API 密钥、不使用真实 API。本轮仍需真人以非固定命令验证，特别是连续改口、暂停、新目标、实际电脑动作和画面/owner 断开恢复。D 路完整真实专业操作仍独立待实际验收。项目核心目标由云端模型决定，程序只确认真实输入与观察。
