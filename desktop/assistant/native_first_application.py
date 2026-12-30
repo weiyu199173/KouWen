@@ -842,6 +842,15 @@ class NativeFirstApplication:
         # Native owner remains authoritative for a successfully transferred
         # C/deferred task. D durable original task slot also stays attached.
         self._retire_input(selection,reason)
+        if (p.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and admission.source=="voice"
+                and reason in ("claimed","deferred")):
+            # Only a decided and claimed final can release this exact VAD
+            # hold. Earlier/retained finals cannot clear a newer cue. A
+            # transport failure or an unknown decision never resumes old
+            # input; a new full utterance or mic close can still intervene.
+            listener=getattr(self.host,"_listening_fixture",None)
+            if listener is not None:
+                listener.decision_done(admission.source_generation,admission.ordinal)
 
     def capture_hint(self,generation,ordinal,active=True):
         if (type(generation) is not int or generation<=0 or type(ordinal) is not int or ordinal<=0

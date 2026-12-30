@@ -266,8 +266,10 @@ class DirectOwnerBootstrap:
         try:
             h=self._speech_hold;p=self.executing
             if h is None:return False
-            if time.monotonic_ns()>=h[2]:
-                self._clear_speech_hold();return False
+            # An expired network/ASR decision is not permission to resume
+            # stale physical input. The authenticated matching inactive
+            # cue, new activation or owner shutdown releases this hold;
+            # the existing task budget still limits the original job.
             return (is_c3_trial(self.selection.c_trial) and p is not None and p.binding is seed.binding
                     and p.grant.get("c3_voice_generation")==h[0]==self._c3_voice_generation)
         except Exception:return False

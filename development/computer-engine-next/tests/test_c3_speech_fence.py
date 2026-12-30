@@ -16,6 +16,10 @@ class SpeechFence(SelectedGoal):
         rt.connection_hint(hint)
         self.assertTrue(rt.speech_hold_active(seed))
         self.assertEqual(len(self.physical()),1)
+        # Network/decision timeout does not silently resume an earlier
+        # physical plan. Only the exact matching decision edge will clear.
+        rt._speech_hold=(gen,501,0)
+        self.assertTrue(rt.speech_hold_active(seed))
         self.release_continuation.set()
         async with asyncio.timeout(2):
             while getattr(seed,"_kouwen_c3_speech_veto",None) is None:await asyncio.sleep(.01)

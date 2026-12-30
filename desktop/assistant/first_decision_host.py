@@ -171,6 +171,7 @@ class _Turn:
     provider_started:bool=False
     provider_admitted:bool=False
     queued:bool=False
+    refreshable:bool=False  # original C3 final, never an already-reserved/retained reobservation
     metrics:object=None  # only local monotonic marks, not a receipt
     expiry:asyncio.TimerHandle | None=None
 
@@ -401,41 +402,10 @@ class HostFirstIngress:
                 else:
                     if sel.targets is not None or (sel.task_id,sel.revision)!=(kept.binding.task_id,kept.binding.revision):return False
                     sel=replace(sel,allowed=allowed)
-            b=Binding(sel.profile_ref,sel.task_id,sel.revision,a.utterance_id,1,a.source_epoch,
-                      sel.authority_epoch,a.owner_generation,a.request_id,sel.provider_name,a.deadline_ns,
-                      a.text,source=a.source,project_ref=sel.project_ref,dsh_session_ref=sel.dsh_session_ref)
-            ticket=HostFirstTicket(a,sel,b,scope,self.host.assistant,self.host.dsh_project)
-            direct=None
-            if scope.model_receiver.provider=="deepseek-direct":
-                dsh_receiver=getattr(scope,"dsh_receiver",None)
-                prior=getattr(sel.target,"c_prior",None)
-                from computer_engine.runtime.c_scheduler import NativeCTaskRef
-                transition=(getattr(sel.target,"allow_new_transition",False) is True
-                            and {("C","new"),("C","continue"),("C","revise")}<=sel.allowed)
-                direct=direct_grant(scope.model_receiver.configuration,
-                    dsh_receiver.configuration if dsh_receiver is not None else None,scope.screen,scope.input,sel.allowed,
-                    prior_c=asdict(prior) if type(prior) is NativeCTaskRef and (resume_new is not None or any(
-                        r=="C" and rel in ("continue","revise") for r,rel in sel.allowed)) else None,
-                    target_signature=getattr(scope,"target_signature",None),
-                    **({"c3_voice_generation":a.source_generation} if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and a.source=="voice" else {}),
-                    **({"c3_new_goal":True} if transition and resume_new is None else {}),
-                    **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}),
-                    **({"c3_resume_suspended":sel.target.suspended_resume.token}
-                       if getattr(sel.target,"suspended_resume",None) is not None else {}))
-            tx=None
-            if sel.targets is not None:
-                from computer_engine.runtime.multi_target_route import TargetSet
-                from computer_engine.runtime.multi_target_wire import reserve_message as reserve_v2,HostTargetTransaction
-                if direct is None or not sel.context_allowed or sel.context:return False
-                envelope=TargetSet(b,sel.targets)
-                if sel.allowed!={("A",None)}|{pair for target in envelope.targets for pair in target.allowed}:return False
-                header=reserve_v2(envelope,request_seq=a.request_seq,clock_ref=self.clock_ref,direct=direct)
-                tx=HostTargetTransaction(envelope,header)
-            else:
-                header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
-                                       context_allowed=sel.context_allowed,want_frame=sel.want_frame,direct=direct)
-            if not self._ticket_current_locked(ticket):return False
-            turn=_Turn(ticket,header,target_tx=tx,queued=bool(self._turns))
+            made=self._build_unsent_ticket(a,scope,sel)
+            if not made:return False
+            ticket,header,tx=made;b=ticket.binding
+            turn=_Turn(ticket,header,target_tx=tx,queued=bool(self._turns),refreshable=kept is None)
             self._turns[b.request_id]=turn
             try:self.loop.call_soon_threadsafe(self._start,turn)
             except RuntimeError:
@@ -458,6 +428,83 @@ class HostFirstIngress:
         finally:
             if not keep and type(sel) is HostTaskSelection:
                 self._finish(a,sel,"retired")
+
+    def _build_unsent_ticket(self,a,scope,sel):
+        """Bind the current exact target manifest before any provider reservation.
+
+        Rebinding an unsent FIFO entry is not replay: original audio claim,
+        utterance/request identity, sequence and expiry remain unchanged.
+        """
+        if (type(sel) is not HostTaskSelection or sel.target is None or type(sel.allowed) is not frozenset
+                or not sel.allowed or not sel.allowed<=ROUTES
+                or type(sel.max_tokens) is not int or not 1<=sel.max_tokens<=16384
+                or type(sel.context_allowed) is not bool or type(sel.want_frame) is not bool
+                or sel.want_frame and scope.screen=="none"
+                or any(r=="C" for r,_ in sel.allowed) and (not sel.want_frame or scope.input=="none")):
+            return None
+        resume_new=a.retained_new
+        b=Binding(sel.profile_ref,sel.task_id,sel.revision,a.utterance_id,1,a.source_epoch,
+                  sel.authority_epoch,a.owner_generation,a.request_id,sel.provider_name,a.deadline_ns,
+                  a.text,source=a.source,project_ref=sel.project_ref,dsh_session_ref=sel.dsh_session_ref)
+        ticket=HostFirstTicket(a,sel,b,scope,self.host.assistant,self.host.dsh_project)
+        direct=None
+        if scope.model_receiver.provider=="deepseek-direct":
+            dsh_receiver=getattr(scope,"dsh_receiver",None)
+            prior=getattr(sel.target,"c_prior",None)
+            from computer_engine.runtime.c_scheduler import NativeCTaskRef
+            transition=(getattr(sel.target,"allow_new_transition",False) is True
+                        and {("C","new"),("C","continue"),("C","revise")}<=sel.allowed)
+            direct=direct_grant(scope.model_receiver.configuration,
+                dsh_receiver.configuration if dsh_receiver is not None else None,scope.screen,scope.input,sel.allowed,
+                prior_c=asdict(prior) if type(prior) is NativeCTaskRef and (resume_new is not None or any(
+                    r=="C" and rel in ("continue","revise") for r,rel in sel.allowed)) else None,
+                target_signature=getattr(scope,"target_signature",None),
+                **({"c3_voice_generation":a.source_generation} if scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and a.source=="voice" else {}),
+                **({"c3_new_goal":True} if transition and resume_new is None else {}),
+                **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}),
+                **({"c3_resume_suspended":sel.target.suspended_resume.token}
+                   if getattr(sel.target,"suspended_resume",None) is not None else {}))
+        tx=None
+        if sel.targets is not None:
+            from computer_engine.runtime.multi_target_route import TargetSet
+            from computer_engine.runtime.multi_target_wire import reserve_message as reserve_v2,HostTargetTransaction
+            if direct is None or not sel.context_allowed or sel.context:return False
+            envelope=TargetSet(b,sel.targets)
+            if sel.allowed!={("A",None)}|{pair for target in envelope.targets for pair in target.allowed}:return False
+            header=reserve_v2(envelope,request_seq=a.request_seq,clock_ref=self.clock_ref,direct=direct)
+            tx=HostTargetTransaction(envelope,header)
+        else:
+            header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
+                                   context_allowed=sel.context_allowed,want_frame=sel.want_frame,direct=direct)
+        return (ticket,header,tx) if self._ticket_current_locked(ticket) else None
+
+    def _refresh_queued_c3_locked(self,t):
+        # Never rebind a provider reservation, claimed/reobserved final or a
+        # different profile/review. Only the local unsent FIFO manifest ages.
+        old=t.ticket;a=old.input
+        if (not t.refreshable or not t.queued or old.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS):
+            return True
+        if (self._closed or t.veto.is_set() or t.task is not None or t.reserved is not None
+                or t.request_sent or self._now()>=a.deadline_ns or self.selected()!=old.scope
+                or self.host.assistant is not old.profile or self.host.dsh_project!=old.project
+                or not self.ready(old.scope)):
+            return False
+        sel=None;keep=False
+        try:
+            sel=self._bind(a,old.scope)
+            if (type(sel) is not HostTaskSelection or any(getattr(sel,k)!=getattr(old.selection,k)
+                    for k in ("profile_ref","project_ref","authority_epoch","provider_name"))):
+                return False
+            made=self._build_unsent_ticket(a,old.scope,sel)
+            if not made:return False
+            t.ticket,t.header,t.target_tx=made
+            t.refreshable=False;keep=True
+            self._finish(a,old.selection,"rebound")
+            return True
+        except Exception:return False
+        finally:
+            if not keep and type(sel) is HostTaskSelection:
+                self._finish(a,sel,"rebound")
 
     def _ticket_current_locked(self,ticket):
         try:return (not self._closed and not self.host._closing and self.host.dsh is self.gateway
@@ -503,7 +550,7 @@ class HostFirstIngress:
     def _advance_locked(self):
         if self._closed or self._active_turn is not None:return
         for t in tuple(self._turns.values()):
-            if not self._live(t):
+            if not self._refresh_queued_c3_locked(t) or not self._live(t):
                 try:self._finish_queued_locked(t)
                 except Exception:pass  # failed trusted projection cannot wedge queue
                 continue

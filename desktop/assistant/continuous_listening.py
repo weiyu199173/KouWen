@@ -111,6 +111,8 @@ class ListeningFixtureController:
         self._capture_hint=capture_hint
         self._aggregate_timings=aggregate_timings
         self._hint_identity=None
+        self._hint_open=False
+        self._decision_pending=None
         self._hint_lock=threading.Lock()
         self._control=threading.RLock()
         self._revision=1
@@ -168,7 +170,9 @@ class ListeningFixtureController:
                 and token is source._token and activation is not None
                 and activation.local_current()):
             identity=(activation.generation,ordinal)
-            with self._hint_lock:self._hint_identity=(source,*identity)
+            with self._hint_lock:
+                self._hint_identity=(source,*identity)
+                self._hint_open=True
             try:self._capture_hint(*identity,True)
             except Exception:pass
         return True
@@ -177,6 +181,28 @@ class ListeningFixtureController:
         with self._hint_lock:
             h=self._hint_identity
             if h is None or h[0] is not source or ordinal is not None and ordinal!=h[2]:return
+            self._hint_open=False
+            if self._decision_pending is not None:return
+            self._hint_identity=None
+        try:self._capture_hint(h[1],h[2],False)
+        except Exception:pass
+
+    def decision_done(self,generation,ordinal):
+        """Original Host has a real model decision for this exact final.
+
+        A newer short/noisy cue cannot release an unresolved earlier final.
+        A newer valid final supersedes earlier unresolved decisions; a late
+        completion cannot clear it. No raw speech leaves this state machine.
+        """
+        from .native_c_trial import C_TRIAL_GOAL_CONTINUOUS
+        a=self._approval.activation
+        if (a is None or a.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+                or generation!=a.generation or not a.local_current()):return
+        with self._hint_lock:
+            if self._decision_pending!=(self._source,generation,ordinal):return
+            self._decision_pending=None
+            h=self._hint_identity
+            if h is None or h[:2]!=(self._source,generation) or self._hint_open:return
             self._hint_identity=None
         try:self._capture_hint(h[1],h[2],False)
         except Exception:pass
@@ -184,8 +210,21 @@ class ListeningFixtureController:
     def _final(self,source,receipt):
         # The matching end only, so an old ASR completion cannot reduce
         # the capture frequency of a newer voice segment.
-        # Admit the sealed final first, so an exact "pause" can post its
-        # local veto before the transient speech fence is released.
+        # In selected C3 a sealed final is handed to the cloud model. Do
+        # not release the speech hold at ASR delivery: the model has not
+        # decided whether this is a pause, revision or another new goal.
+        # The same trusted Host closes the exact cue after a real decision.
+        from .native_c_trial import C_TRIAL_GOAL_CONTINUOUS
+        a=self._approval.activation
+        if (self._approval.real and a is not None and a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
+                and source is self._source and a.local_current()):
+            with self._hint_lock:
+                last=self._decision_pending
+                if last is None or receipt.ordinal>last[2]:
+                    self._decision_pending=(source,a.generation,receipt.ordinal)
+                if self._hint_identity==(source,a.generation,receipt.ordinal):
+                    self._hint_open=False
+            return self._submit(receipt)
         try:return self._submit(receipt)
         finally:self._capture_end(source,receipt.ordinal)
 
@@ -196,8 +235,17 @@ class ListeningFixtureController:
 
     def _source_retired(self,source):
         # Driver failure/backlog retires this actual activation, not the
-        # saved user scope. No lock, dialog, device or durable write here.
-        self._capture_end(source)
+        # saved user scope. C3 must never wake an old physical job on mute;
+        # exact owner cancellation/new generation clears its native hold.
+        from .native_c_trial import C_TRIAL_GOAL_CONTINUOUS
+        a=self._approval.activation
+        if a is not None and a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+            with self._hint_lock:
+                if self._hint_identity is not None and self._hint_identity[0] is source:
+                    self._hint_identity=None;self._hint_open=False
+                if self._decision_pending is not None and self._decision_pending[0] is source:
+                    self._decision_pending=None
+        else:self._capture_end(source)
         if self._source is source:
             activation=self._approval.activation
             if activation is not None:activation.veto.set()
