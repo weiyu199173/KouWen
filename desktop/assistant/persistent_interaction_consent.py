@@ -564,17 +564,40 @@ class NativeInteractionConsent:
             if problem is not None:self._startup_fault(a,problem);return False
             return True
 
+    def _fresh_scope_state(self,a,still_live):
+        # C3 already has an exact durable review. SQLite's transient BUSY
+        # isn't evidence of revocation. Retry only an actual fresh read,
+        # with a short bounded wait and immediate local veto checks. No
+        # stale positive authorization, no retry on actual mismatch.
+        stored=self.store._current_state(a.scope,a.revision)
+        if stored!="busy" or a.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS:return stored
+        deadline=time.monotonic()+.060
+        while stored=="busy":
+            left=deadline-time.monotonic()
+            if left<=0 or not still_live():break
+            time.sleep(min(.010,left))
+            if not still_live():break
+            stored=self.store._current_state(a.scope,a.revision)
+        return stored
+
     def owner_scope_current(self,a):
         # One original native owner may outlive many transient microphone
         # generations. Never consult a.local_current() for accepted work.
         with self._lock:
             if (self._revoke_owner is None or a is not self._owner_authority
                     or self._owner_retirement is not None or self._closed or self._durable_unknown):return False
-        valid=self.store.current(a.scope,a.revision) and self._preflight_matches(a.scope)
+        def still_live():
+            with self._lock:
+                return (a is self._owner_authority and self._owner_retirement is None
+                        and not self._closed and not self._durable_unknown)
+        stored=self._fresh_scope_state(a,still_live)
+        valid=stored=="current" and self._preflight_matches(a.scope)
         with self._lock:
             if (a is not self._owner_authority or self._owner_retirement is not None
                     or self._closed or self._durable_unknown):return False
-        if not valid:self._request_owner_retirement("scope_changed",expected=a)
+        if not valid:
+            reason="scope_unconfirmed" if a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and stored in ("busy","unavailable") else "scope_changed"
+            self._request_owner_retirement(reason,expected=a)
         return valid
 
     def owner_lost(self,a):
@@ -624,11 +647,18 @@ class NativeInteractionConsent:
         with self._lock:
             # No raw media or actual model/input permission during startup.
             if self._closed or self._durable_unknown or a is not self._active or a.preparing or not a.local_current():return False
-        valid=self.store.current(a.scope,a.revision) and self._ready_matches(a.scope)
+        def still_live():
+            with self._lock:
+                return (a is self._active and not self._closed and not self._durable_unknown
+                        and not a.preparing and a.local_current())
+        stored=self._fresh_scope_state(a,still_live)
+        valid=stored=="current" and self._ready_matches(a.scope)
         with self._lock:
-            if a is not self._active or self._closed or not a.local_current():return False
+            if a is not self._active or self._closed or not a.local_current() or self._durable_unknown:return False
             retire=None if valid else self._retire_locked(a)
-        if not valid:self._request_owner_retirement("authority_lost")
+        if not valid:
+            reason="authority_unconfirmed" if a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and stored in ("busy","unavailable") else "authority_lost"
+            self._request_owner_retirement(reason)
         if retire is not None:self._yes(self._retire,retire)
         return valid
 
@@ -803,23 +833,27 @@ class NativeInteractionConsent:
         with self._lock:
             a=self._active
             owner=self._owner_authority
-            lost_owner=owner is not None and (not authorized or owner.scope!=scope or observation.row.revision!=owner.revision)
-            # A display-only read of a BUSY database is not a durable
-            # revocation. Only for the first still-preparing activation,
-            # preserve the local startup while reporting no authorization.
-            # Real scope mismatch/revoke and all promoted owners keep the
-            # original retirement behavior. starting_current() still
-            # requires a positive exact durable record at every boundary.
+            # A display-only read is never permission. A C3 lock-contention
+            # sample additionally cannot *retire* an unchanged scope: actual
+            # owner/reader checks independently demand fresh positive reads.
+            # A true mismatch or durable revoke retains immediate veto.
+            c3_busy=(observed_fault=="ownerActivationStatusBusy" and scope is not None
+                     and scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and not self._closed and not self._durable_unknown)
+            busy_owner=c3_busy and owner is not None and owner.scope==scope
+            busy_active=c3_busy and a is not None and a.scope==scope and a.local_current()
+            lost_owner=(owner is not None and not busy_owner
+                        and (not authorized or owner.scope!=scope or observation.row.revision!=owner.revision))
+            # Preserve the legacy first-start display-only BUSY behavior.
             pending_busy=(observed_fault=="ownerActivationStatusBusy" and owner is None
                           and a is not None and a.preparing and a.local_current()
                           and self._busy is not None and not self._closed and not self._durable_unknown
                           and scope is not None and a.scope==scope)
-            retire=self._retire_locked(a) if a is not None and not pending_busy and (not authorized or a.scope!=scope or observation.row.revision!=a.revision) else None
+            retire=self._retire_locked(a) if a is not None and not pending_busy and not busy_active and (not authorized or a.scope!=scope or observation.row.revision!=a.revision) else None
             if pending_busy or retire is not None and a.preparing:self._startup_fault(a,observed_fault)
             status=dict(authorized=bool(authorized and not self._durable_unknown),
                         activationLive=bool(a is not None and a.local_current() and not self._closed),
                         generation=0 if a is None else a.generation,
-                        persistenceUnknown=bool(self._durable_unknown or pending_busy),
+                        persistenceUnknown=bool(self._durable_unknown or pending_busy or busy_owner or busy_active),
                         ownerReleaseUnknown=self._owner_release_unknown is not None)
         if lost_owner:self._request_owner_retirement("scope_changed")
         if retire is not None:self._yes(self._retire,retire)

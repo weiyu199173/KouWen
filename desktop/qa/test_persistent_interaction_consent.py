@@ -371,6 +371,66 @@ class PreparedScope(unittest.TestCase):
 
 
 class OriginalOwnerScope(unittest.TestCase):
+    def test_c3_temporary_store_busy_not_revoke_and_actual_authority_retries_positive_read(self):
+        from desktop.assistant.direct_native_launcher import direct_voice_scope
+        from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()));owner=object()
+        app=Assistant(root/"c3-locked.sqlite3")
+        scope=[direct_voice_scope("selected-display","a"*64,"Synthetic display",c_trial=C_TRIAL_GOAL_CONTINUOUS)]
+        events=[];starts=[];retired=[]
+        review=self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=True))
+        c=NativeInteractionConsent(app,owner,selected=lambda:scope[0],preflight=lambda _:True,prepare=lambda _:True,
+           ready=lambda _:True,os_permission=lambda _:True,start=lambda a:starts.append(a) or True,
+           retire=lambda a:retired.append(a) or True,released=lambda _:True,
+           revoke_owner=lambda a,why:events.append((a,why)) or True,owner_released=lambda _:True)
+        self.addCleanup(c.shutdown)
+        self.assertTrue(c.enable(owner));a=starts[-1]
+        busy=sqlite3.OperationalError("synthetic profile busy");busy.sqlite_errorcode=sqlite3.SQLITE_BUSY
+        with patch.object(c.store,"observe",side_effect=busy):
+            view=c.status()
+            self.assertFalse(view["authorized"]);self.assertTrue(view["persistenceUnknown"])
+            self.assertTrue(view["activationLive"]);self.assertTrue(a.local_current())
+            self.assertEqual(events,[]);self.assertEqual(retired,[])
+        real=c.store._current_state
+        for check in (a.authority_current,a.owner_scope_current):
+            calls=[]
+            def transient(s,r):
+                calls.append(1)
+                return "busy" if len(calls)==1 else real(s,r)
+            with patch.object(c.store,"_current_state",side_effect=transient):
+                self.assertTrue(check())
+            self.assertEqual(len(calls),2)
+        self.assertEqual(events,[]);self.assertEqual(retired,[]);self.assertEqual(review.call_count,1)
+        # A persistent actual read failure never authorizes input. It is a
+        # technical unconfirmed state, not a new durable review/revocation.
+        with patch.object(c.store,"_current_state",return_value="busy"):
+            self.assertFalse(a.owner_scope_current())
+        self.assertFalse(a.local_current())
+        self.assertEqual(events,[(a,"scope_unconfirmed")])
+        self.assertTrue(c.status()["authorized"])
+        self.assertTrue(c.enable(owner));self.assertEqual(review.call_count,1)
+
+    def test_c3_busy_display_read_cannot_hide_actual_selected_scope_change(self):
+        from desktop.assistant.direct_native_launcher import direct_voice_scope
+        from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()));owner=object()
+        app=Assistant(root/"c3-change.sqlite3")
+        scope=[direct_voice_scope("selected-display","a"*64,"Synthetic display",c_trial=C_TRIAL_GOAL_CONTINUOUS)]
+        events=[];starts=[]
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=True))
+        c=NativeInteractionConsent(app,owner,selected=lambda:scope[0],preflight=lambda _:True,prepare=lambda _:True,
+           ready=lambda _:True,os_permission=lambda _:True,start=lambda a:starts.append(a) or True,
+           retire=lambda _:True,released=lambda _:True,
+           revoke_owner=lambda a,why:events.append((a,why)) or True,owner_released=lambda _:True)
+        self.addCleanup(c.shutdown)
+        self.assertTrue(c.enable(owner));a=starts[-1]
+        scope[0]=replace(scope[0],target_signature="b"*64)
+        busy=sqlite3.OperationalError("synthetic busy");busy.sqlite_errorcode=sqlite3.SQLITE_BUSY
+        with patch.object(c.store,"observe",side_effect=busy):
+            self.assertFalse(c.status()["authorized"])
+        self.assertFalse(a.local_current())
+        self.assertEqual(events,[(a,"scope_changed")])
+
     def test_mute_and_reopen_preserve_exact_owner_but_revoke_waits_actual_release(self):
         root=Path(self.enterContext(tempfile.TemporaryDirectory()))
         app=Assistant(root/"owner-scope.sqlite3");owner=object();scope=scope_for()

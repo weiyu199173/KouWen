@@ -154,6 +154,80 @@ class GoalHost(unittest.TestCase):
         self._voice_driver=driver;self._voice_src=src
         return src
 
+    def test_isolated_c3_old_ui_and_dsh_records_do_not_block_model_new_or_a(self):
+        self.warm()
+        with self.h.lock:
+            old=(self.h.task,self.h._local_reply,self.h._dsh_task)
+            # The isolated constructor has no legacy executor or DSH.
+            # Old presentation/foreign history slots are not physical grants.
+            self.h.task=self.h._local_reply=self.h._dsh_task=object()
+        try:
+            self.native_send("A despite stale UI records")
+            self.eventually(lambda:any(r.get("text")=="合成答复：A despite stale UI records"
+                                       for r in self.app.projection.view()))
+            text="C despite stale UI records"
+            self.writer.plans[text]=("C","new","Independent synthetic goal")
+            self.native_send(text)
+            ref=self.eventually(lambda:self.app.native_c_prior())
+            self.assertEqual([t["alias"] for t in self.writer.headers[ref.request_id]["targets"]],["new"])
+            self.assertEqual(self.app._c_observed_goal,"Independent synthetic goal")
+        finally:
+            with self.h.lock:self.h.task,self.h._local_reply,self.h._dsh_task=old
+
+    def test_c3_host_wait_requires_fresh_scope_on_reply_but_not_every_empty_poll(self):
+        import time
+        self.warm()
+        text="Slow synthetic model"
+        self.writer.held_text.add(text)
+        self.native_send(text)
+        self.eventually(lambda:self.writer.pending is not None)
+        turn=self.app.ingress._active_turn;old_live=self.app.ingress._live
+        # No packets during this short interval. Only periodic fresh reads,
+        # not a full SQLite/OS/capability request every 25ms.
+        with patch.object(self.app.ingress,"_live",wraps=old_live) as checked:
+            time.sleep(.18)
+            self.assertLessEqual(checked.call_count,4)
+            # A model packet arriving after actual authority becomes
+            # unavailable must never use the previous positive idle result.
+            checked.side_effect=lambda *_:False
+            self.send_peer(self.writer.pending)
+            self.eventually(lambda:self.app.ingress._active_turn is None)
+            self.assertGreaterEqual(checked.call_count,1)
+        self.assertFalse(self.answered(text))
+
+    def test_c3_transient_host_consent_busy_rechecks_actual_persisted_scope(self):
+        import sqlite3
+        self.warm();c=self.h._interaction_consent
+        scope=self.app.selected();real=c.store.observe
+        calls=[]
+        busy=sqlite3.OperationalError("synthetic busy");busy.sqlite_errorcode=sqlite3.SQLITE_BUSY
+        def observe():
+            calls.append(1)
+            if len(calls)==1:raise busy
+            return real()
+        with self.h.lock,patch.object(c.store,"observe",side_effect=observe):
+            self.assertIsNotNone(self.app._consent(scope))
+        self.assertGreaterEqual(len(calls),2)
+
+    def test_c3_exact_live_voice_onset_safety_veto_does_not_require_provider_ready(self):
+        from desktop.voice.test_continuous import Driver
+        import time
+        self.warm();driver=Driver(self,ordered=True);src=self.open_voice(driver)
+        generation=self.consent._active.generation
+        def hints():
+            return [m["event"] for m in self.writer.sent if m["kind"]=="input"
+                    and m["event"].get("type")=="capture_hint"]
+        count=len(hints())
+        with patch.object(self.app,"ready",return_value=False),patch.object(self.app,"os_permission",return_value=False):
+            self.app.capture_hint(generation+1,410,True)
+            self.app.capture_hint(generation,411,True)
+            self.eventually(lambda:len(hints())>count)
+            self.assertEqual(hints()[-1],dict(type="capture_hint",generation=generation,ordinal=411,active=True))
+            self.assertFalse(any(e["generation"]==generation+1 for e in hints()))
+        self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+        self.app.capture_hint(generation,412,True);time.sleep(.07)
+        self.assertFalse(any(e["ordinal"]==412 for e in hints()))
+
     def test_capture_failure_in_native_claim_gap_does_not_orphan_new_goal_model_admission(self):
         from desktop.voice.test_continuous import Driver
         self.warm();driver=Driver(self,ordered=True)
@@ -579,6 +653,8 @@ class GoalHost(unittest.TestCase):
             self.assertEqual(len(self.writer.accepted),n)
             self.assertIsNone(self.app.ingress.pending_c3_new())
             self.assertEqual(self.app.native_c_prior(),old)
+            self.assertTrue(any(r["status"]=="blocked_owner_input" for r in self.app.projection._items.values()))
+            self.assertFalse(any(r["status"]=="route_not_authorized" for r in self.app.projection._items.values()))
 
     def test_transition_new_goal_without_required_mode_rejected(self):
         self.warm();old=self.start_goal()

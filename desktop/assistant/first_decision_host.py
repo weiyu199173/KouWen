@@ -645,11 +645,38 @@ class HostFirstIngress:
         await self.pipe.send(EVENT,message)
 
     async def _next(self,t):
-        while self._live(t):
+        # Waiting is not sending data or claiming input. The isolated C3
+        # model path need not reread SQLite and all selected/OS capabilities
+        # forty times per second merely because no packet has arrived. Keep
+        # 25ms local veto/deadline/peer checks; independently recheck actual
+        # durable authority periodically and before accepting EVERY packet.
+        c3=(t.ticket.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
+            and self.gateway is None and self.host._native_direct_only is True)
+        next_scope_check=0.
+        while True:
+            now=time.monotonic()
+            if not c3 or now>=next_scope_check:
+                if not self._live(t):break
+                next_scope_check=now+.15
+            else:
+                # No cached positive scope is returned to a caller or sent
+                # to native here. Immediate user/owner retire remains local.
+                with self.host.lock:
+                    ticket=t.ticket;h=self.host;p=ticket.selection.target
+                    local=(self._turns.get(ticket.binding.request_id) is t and not t.veto.is_set()
+                           and not self._closed and not h._closing and h.dsh is self.gateway
+                           and h.assistant is ticket.profile and h.dsh_project==ticket.project
+                           and self.pipe.ready and not self.pipe.closed and not self.pipe.stopping)
+                    if local and getattr(p,"route",None)=="C" and ticket.input.source=="voice":
+                        local=voice_activation_current(ticket.input.voice_activation,ticket.scope,
+                            h._interaction_consent,ticket.input.source_generation)
+                    if not local:break
             left=(t.ticket.binding.deadline_ns-self._now())/1e9
             if left<=0:break
-            try:return await asyncio.wait_for(t.queue.get(),min(.025,left))
-            except asyncio.TimeoutError:pass
+            try:r=await asyncio.wait_for(t.queue.get(),min(.025,left))
+            except asyncio.TimeoutError:continue
+            if c3 and not self._live(t):break
+            return r
         if not t.terminal_seen:self._mark(t,"replyBeforeTerminalRetired")
         self._mark(t,"replyWaitRetired" if t.veto.is_set() else
                    "replyWaitDeadline" if self._now()>=t.ticket.binding.deadline_ns else "replyWaitAuthorityLost")
@@ -1097,7 +1124,12 @@ class HostFirstIngress:
                 message=tx.accept(receipt,now_ns=self._now(),current=authorize,retain=None if restored else retain)
                 if message is None:
                     self._mark(t,"rejected")
-                    self._status(t,"route_not_authorized");return False
+                    # In C3 a freshly current scope can still decline a
+                    # stale/inconsistent model candidate or old target
+                    # retention. That is a technical no-input decision, not
+                    # a claim that the user must authorize again.
+                    status="blocked_owner_input" if tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else "route_not_authorized"
+                    self._status(t,status);return False
                 t.accepted=True;t.accepted_alias=receipt.get("target_alias")
             await self._send(t,message)
             reply=await self._next(t)
@@ -1160,7 +1192,7 @@ class HostFirstIngress:
                 if (app is None or app.ingress is not self
                         or await app.apply_model_goal_control(tkt,fact,t.header) is not True):
                     self._mark(t,"rejected")
-                    self._status(t,"route_not_authorized",after_claim=True)
+                    self._status(t,"blocked_owner_input" if tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else "route_not_authorized",after_claim=True)
                     return False
                 return True
             # Actual professional executor consumes exact selected target,

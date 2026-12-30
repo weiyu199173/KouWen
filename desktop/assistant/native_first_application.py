@@ -9,7 +9,7 @@ original Host's DSH delegation slot; C remains the original native owner.
 from __future__ import annotations
 import asyncio
 from dataclasses import dataclass,field,replace
-import secrets,sqlite3,threading
+import secrets,sqlite3,threading,time
 from . import delegation
 from .first_decision_host import HostFirstIngress,HostFirstProjection,HostTaskSelection,voice_activation_current
 from .official_desktop_link import OfficialDesktopLink
@@ -246,6 +246,14 @@ class NativeFirstApplication:
         try:return self.selected()==scope and self._os(scope) is True
         except Exception:return False
 
+    def _standalone_c3(self,scope):
+        # The Host's direct-only constructor explicitly disallows all
+        # legacy executors, vision/draft integrations and DSH. Old UI or
+        # professional-record slots in this isolated app are not another
+        # physical owner and cannot veto the selected model's new final.
+        return (scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and self.gateway is None
+                and self.dsh is None and self.host._native_direct_only is True)
+
     def _consent(self,scope,*,display_read=False):
         # Real persisted original profile grant; do not bind accepted task
         # authority to the current microphone activation or its mute veto.
@@ -254,7 +262,21 @@ class NativeFirstApplication:
         try:
             with c._lock:
                 if c._closed or c._durable_unknown:return None
-            o=c.store.observe()
+            deadline=time.monotonic()+.030
+            while True:
+                try:o=c.store.observe();break
+                except sqlite3.OperationalError as exc:
+                    code=getattr(exc,"sqlite_errorcode",None)
+                    if (display_read or not self._standalone_c3(scope) or type(code) is not int
+                            or code&0xff not in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)):raise
+                    left=deadline-time.monotonic()
+                    if left<=0:return None
+                    # A temporary lock isn't a new review. Briefly retry an
+                    # actual positive read, never reuse a cached approval.
+                    time.sleep(min(.005,left))
+                    with c._lock:
+                        if c._closed or c._durable_unknown:return None
+                    if h._interaction_consent is not c or c.store.app is not h.assistant:return None
             if not c.store.matches(o,scope):return None
             with c._lock:
                 if c._closed or c._durable_unknown:return None
@@ -275,19 +297,32 @@ class NativeFirstApplication:
 
     def bind_input(self,admission,scope):
         h=self.host
-        # Original Host remains single foreground execution. Each admitted
-        # complete final gets its own immutable task/revision/permit before
-        # joining that owner's bounded FIFO. No later target rebinding.
-        if not h.lock._is_owned() or h.task is not None or h._local_reply is not None:return None
+        # One original model ingress, one original physical owner. A stale
+        # legacy presentation slot is not an active C3 input lease. Other
+        # installed/legacy routes retain their original single foreground gate.
+        if not h.lock._is_owned():return None
+        standalone=self._standalone_c3(scope)
+        if not standalone and (h.task is not None or h._local_reply is not None):return None
         sample=self._sample();grant=self._consent(scope)
-        if sample is None or sample[1]!=scope or grant is None or not self.os_permission(scope):return None
+        if sample is None or sample[1]!=scope or grant is None:return None
+        # Standalone's concrete native callback checks selected scope and
+        # actual Gate evidence itself. Avoid rereading the same selected
+        # capability through os_permission() immediately after _sample().
+        if standalone:
+            if self._os(scope) is not True:return None
+        elif not self.os_permission(scope):return None
         cap=sample[0];consent,grant_revision,profile_ref=grant
         d_prior=self.dsh.prior() if self.dsh is not None and h._dsh_task is not None else None
         c_prior=cap.c_prior or self.native_c_prior()
         if c_prior is not None and (c_prior.profile_ref!=profile_ref
                 or c_prior.project_ref!=h.dsh_project or c_prior.owner_generation!=self.generation
                 or c_prior.revision>=delegation.MAX_REVISION
-                or c_prior.phase not in ("scheduled","retired")):return None
+                or c_prior.phase not in ("scheduled","retired")):
+            # An unusable old identity cannot be a continuation alias.
+            # C3's independent NEW model proposal does not adopt that ref;
+            # native owner still independently proves real input settlement.
+            if not standalone:return None
+            c_prior=None
         if d_prior is not None and (d_prior.task is not h._dsh_task or d_prior.task.revision>=delegation.MAX_REVISION):
             return None
         # Direct v2 prebinds independent D targets and the original C
@@ -452,7 +487,8 @@ class NativeFirstApplication:
             # without interpreting words locally. No pending candidate is
             # physical authority; only actual claim/release may execute.
             if (c_trial_source_allowed(cap.c_trial,admission.source)
-                    and self._voice_c_live(admission,scope,consent) and h._dsh_task is None):
+                    and self._voice_c_live(admission,scope,consent)
+                    and (self._standalone_c3(scope) or h._dsh_task is None)):
                 resume=admission.retained_new
                 selectable=self._c3_prior_selectable(c_prior,scope)
                 if resume is not None:
@@ -615,10 +651,15 @@ class NativeFirstApplication:
         # A bounded old-task manifest does not monopolize all later C.
         # Only genuine verified original native terminal frees the fresh
         # candidate alongside that old task; unknown/active stays old-only.
+        # In isolated C3, NEW is an independently named intent, even when
+        # the Host cannot reconstruct an old terminal/continuation ref.
+        # This does not assert completion, release or physical readiness;
+        # the actual native owner checks those separately at C admission.
+        if c_trial==C_TRIAL_GOAL_CONTINUOUS and self.gateway is None and self.dsh is None and self.host._native_direct_only is True:
+            return True
         actual=self.native_c_prior()
         # C2 admission offers only a NEW identity; the original owner must
         # itself check actual quiescence before scheduling any native input.
-        # Do not turn an old visual outcome into the current user permission.
         if c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION:return actual==prior
         if prior is None:return actual is None
         entry=self._c_observed
@@ -721,7 +762,10 @@ class NativeFirstApplication:
                     and self._claimed_c(ticket,p.c_prior) is True)
         sample=self._sample()
         if (sample is None or sample[1]!=p.scope or sample[0]!=p.capability
-                or sample[0].selection is not p.capability.selection or not self.os_permission(p.scope)):return False
+                or sample[0].selection is not p.capability.selection):return False
+        if self._standalone_c3(p.scope):
+            if self._os(p.scope) is not True:return False
+        elif not self.os_permission(p.scope):return False
         if p.targets is not None:
             if p.suspended_resume is not None and not self._c3_restore_current(p):return False
             if ticket.input.retained_new is not None:
@@ -749,7 +793,7 @@ class NativeFirstApplication:
             trial=p.capability.c_trial
             if (r!="C" or not c_trial_source_allowed(trial,ticket.input.source)
                     or ticket.binding.source!=ticket.input.source or ticket.scope.c_trial!=trial
-                    or p.targets is None or h._dsh_task is not None):return False
+                    or p.targets is None or h._dsh_task is not None and not self._standalone_c3(p.scope)):return False
             if p.suspended_resume is not None:
                 if (trial!=C_TRIAL_GOAL_CONTINUOUS or rel!="continue" or proposal.get("transition") is not None
                         or proposal.get("target_alias")!="t1" or proposal.get("goal")!=p.suspended_resume.goal
@@ -856,13 +900,22 @@ class NativeFirstApplication:
                 or type(active) is not bool or self._closing):return
         def start_current():
             with self.host.lock:
-                c=self.host._interaction_consent
-                s=self.selected()
-                # No-screen scope can still warm the exact direct HTTPS
-                # recipient. Native no-screen owner remains unable to capture.
-                if s is None or not self.ready(s) or not self.os_permission(s):return False
+                h=self.host;c=h._interaction_consent
                 if type(c) is not NativeInteractionConsent:return False
-                with c._lock:a=c._active
+                with c._lock:
+                    a=c._active
+                    if (a is not None and self._standalone_c3(a.scope)):
+                        # C3 onset only vetoes new physical actions. The
+                        # authenticated native lane still binds exact owner,
+                        # scope revision, voice generation and cue ordinal.
+                        # Do not suppress a safety veto merely because the
+                        # provider/display/storage cannot currently admit data.
+                        return (not h._closing and h.dsh is self.gateway and c.store.app is h.assistant
+                                and not c._closed and not c._durable_unknown and a.generation==generation
+                                and not a.preparing and not a.text_only and a.local_current())
+                s=self.selected()
+                # Preserve legacy connection-warmup hint checks.
+                if s is None or not self.ready(s) or not self.os_permission(s):return False
                 return a is not None and a.generation==generation and a.authority_current()
         async def send():
             if (self._closing or not self.pipe.ready or self.pipe.closed or self.pipe.stopping
