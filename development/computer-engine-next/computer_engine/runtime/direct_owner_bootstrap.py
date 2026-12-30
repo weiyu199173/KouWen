@@ -25,6 +25,7 @@ CAP_SLOT="KOUWEN_DIRECT_MAX_TOKENS"
 TRIAL_SLOT="KOUWEN_DIRECT_C_TRIAL"
 C3_ACTION_SLOT="KOUWEN_DIRECT_C3_MAX_ACTIONS"
 C3_SECONDS_SLOT="KOUWEN_DIRECT_C3_MAX_SECONDS"
+C3_PROFILE_SLOT="KOUWEN_DIRECT_C3_ACTION_PROFILE"
 MAX_FRAME_AGE_NS=3_000_000_000
 
 @dataclass(frozen=True,slots=True)
@@ -35,6 +36,7 @@ class DirectOwnerSelection:
     c_trial:str|None=None
     c3_max_actions:int|None=None
     c3_max_seconds:int|None=None
+    c3_action_profile:str|None=None
     def __post_init__(self):
         if (type(self.generation) is not int or not 0<self.generation<2**63
                 or not self.clock_ref or self.clock_ref!=local_clock_ref() or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384):
@@ -42,9 +44,11 @@ class DirectOwnerSelection:
         if self.c_trial is not None and not is_direct_trial(self.c_trial):
             raise ValueError("unsupported direct C trial")
         if is_c3_trial(self.c_trial):
-            if not valid_c3_budget(self.c3_max_actions,self.c3_max_seconds):
+            from .native_key_nav import C3_KEY_NAV_PROFILE
+            if (not valid_c3_budget(self.c3_max_actions,self.c3_max_seconds)
+                    or self.c3_action_profile not in (None,"c3-goal-v1",C3_KEY_NAV_PROFILE)):
                 raise ValueError("explicit bounded reviewed C3 goal resources required")
-        elif self.c3_max_actions is not None or self.c3_max_seconds is not None:
+        elif self.c3_max_actions is not None or self.c3_max_seconds is not None or self.c3_action_profile is not None:
             raise ValueError("C3 resources only on selected C3 owner")
 
 def selection_from_environment():
@@ -56,7 +60,7 @@ def selection_from_environment():
         has_budget=C3_ACTION_SLOT in os.environ or C3_SECONDS_SLOT in os.environ
         if is_c3_trial(trial)!=has_budget:raise ValueError("C3 resource selection mismatch")
         return DirectOwnerSelection(int(os.environ[GENERATION_SLOT]),os.environ[CLOCK_SLOT],int(os.environ[CAP_SLOT]),trial,
-            int(os.environ[C3_ACTION_SLOT]) if has_budget else None,int(os.environ[C3_SECONDS_SLOT]) if has_budget else None)
+            int(os.environ[C3_ACTION_SLOT]) if has_budget else None,int(os.environ[C3_SECONDS_SLOT]) if has_budget else None,os.environ.get(C3_PROFILE_SLOT))
     except (KeyError,ValueError,TypeError):raise ValueError("direct owner selection unavailable") from None
 
 def configure_direct_owner(cfg,selection):
@@ -322,6 +326,10 @@ class DirectOwnerBootstrap:
         # No C3 model reservation or new v2 control is possible without
         # the actual native peer's exact protocol capability.
         if is_c3_trial(self.selection.c_trial) and C3_WIRE_CAPABILITY not in self.owner.capabilities:return None
+        from .native_key_nav import C3_KEY_NAV_PROFILE,C3_KEY_NAV_CAPABILITY
+        if (self.selection.c3_action_profile==C3_KEY_NAV_PROFILE
+                and any(row[0]=="C" for row in header["direct_grant"]["allowed"])
+                and C3_KEY_NAV_CAPABILITY not in self.owner.capabilities):return None
         from .c3_voice_control import C3_PAUSE_CAPABILITY
         from .c3_suspended_goals import C3_SUSPEND_CAPABILITY,select_resume
         if is_c3_trial(self.selection.c_trial) and any(row[0]=="C" for row in header["direct_grant"]["allowed"]) and not {C3_PAUSE_CAPABILITY,C3_SUSPEND_CAPABILITY}<=self.owner.capabilities:return None

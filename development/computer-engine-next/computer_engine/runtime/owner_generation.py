@@ -105,7 +105,8 @@ class OwnerGeneration:
                 raise ValueError("scroll trial requires exact reviewed display Drive")
             if is_c3_trial(direct_selection.c_trial):
                 from .native_key_nav import C3_KEY_NAV_PROFILE
-                if direct_review.get("action_profile") not in (C3_POINTER_PROFILE,C3_KEY_NAV_PROFILE) or "c2_focus" in direct_review:
+                if (direct_review.get("action_profile") not in (C3_POINTER_PROFILE,C3_KEY_NAV_PROFILE) or "c2_focus" in direct_review
+                        or direct_selection.c3_action_profile is not None and direct_selection.c3_action_profile!=direct_review["action_profile"]):
                     raise ValueError("exact C3 native action profile required")
             elif ("action_profile" in direct_review
                     or is_chain_trial(direct_selection.c_trial) and direct_review.get("c2_focus") is not True
@@ -138,7 +139,7 @@ class OwnerGeneration:
             brain_env[k]=v
         brain_env.update(HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),XDG_DATA_HOME=str(home/'data'),XDG_CACHE_HOME=str(home/'cache'),**owner)
         if direct_selection is not None:
-            from .direct_owner_bootstrap import DIRECT_MARKER,GENERATION_SLOT,CLOCK_SLOT,CAP_SLOT,TRIAL_SLOT,C3_ACTION_SLOT,C3_SECONDS_SLOT
+            from .direct_owner_bootstrap import DIRECT_MARKER,GENERATION_SLOT,CLOCK_SLOT,CAP_SLOT,TRIAL_SLOT,C3_ACTION_SLOT,C3_SECONDS_SLOT,C3_PROFILE_SLOT
             if local_timing_sink is not None:
                 from .direct_timing import MARKER
                 brain_env[MARKER]="1"
@@ -150,6 +151,7 @@ class OwnerGeneration:
             if is_c3_trial(direct_selection.c_trial):
                 brain_env[C3_ACTION_SLOT]=str(c3_max_actions)
                 brain_env[C3_SECONDS_SLOT]=str(c3_max_seconds)
+                if direct_selection.c3_action_profile is not None:brain_env[C3_PROFILE_SLOT]=direct_selection.c3_action_profile
             if direct_activation_current() is not True:raise OwnerLaunchStageError("activationBeforeBrain")
         args=(str(p),'-I','-B','-m','freefall','serve','--host','127.0.0.1',
               '--port',str(port),f'--provider={provider}',f'--decider={decider}',

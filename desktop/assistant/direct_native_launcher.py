@@ -341,7 +341,7 @@ class DirectNativeLauncher:
                 clock=local_clock_ref()
                 selected=DirectOwnerSelection(s.generation,clock,self.config.tokens,
                     **({"c_trial":self.config.c_trial} if self.config.c_trial is not None else {}),
-                    **({"c3_max_actions":a.scope.c3_max_actions,"c3_max_seconds":a.scope.c3_max_seconds} if a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}))
+                    **({"c3_max_actions":a.scope.c3_max_actions,"c3_max_seconds":a.scope.c3_max_seconds,"c3_action_profile":C3_ACTION_PROFILE} if a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else {}))
                 receiver=DirectFirstReceiver()
                 review=dict(receiver=dict(provider=receiver.provider,provider_name=receiver.provider_name,
                     endpoint=receiver.endpoint,configuration=receiver.configuration,owner_generation=s.generation),
