@@ -94,7 +94,7 @@ class NoFrameHost(unittest.TestCase):
             # intent-only path sees the original new final, once.
             self.writer.blind=True
             driver.utterance(3700,voiced=10,quiet=33)
-            self.eventually(lambda:any(r.get("text")=="answer while physical claim pending" for r in self.app.projection.view()),timeout=3)
+            self.eventually(lambda:any(r.get("status")=="answer" and r.get("text")=="answer while physical claim pending" for r in self.app.projection.conversation()),timeout=3)
             self.assertEqual(self.calls,[question]);self.eventually(lambda:rid not in self.app.ingress._turns)
             self.eventually(lambda:any(c["request_id"]==rid for c in self.writer.cancelled))
             self.launcher.loop.call_soon_threadsafe(self.writer._reply,self.writer.delayed_claims[rid])
@@ -167,8 +167,9 @@ class NoFrameHost(unittest.TestCase):
     def test_keyboard_answer_during_frame_outage(self):
         self.writer.blind=True;self.outputs["question"]='{"v":2,"route":"A","disposition":"ready"}\nreal text-only answer'
         self.native_send("question")
-        self.eventually(lambda:any(r.get("text")=="real text-only answer" for r in self.app.projection.view()))
+        self.eventually(lambda:any(r.get("status")=="answer" and r.get("text")=="real text-only answer" for r in self.app.projection.conversation()))
         self.assertEqual(self.calls,["question"]);self.assertEqual(len(self.writer.model_requests),self.initial)
+        self.assertFalse(any(r.get("text")=="real text-only answer" for r in self.app.projection.view()))
         self.assertIsNone(self.app.native_c_prior())
     def test_voice_goal_waits_for_actual_frame_and_plans_once(self):
         from desktop.voice.test_continuous import Driver
@@ -206,7 +207,7 @@ class NoFrameHost(unittest.TestCase):
     def test_exact_unsent_refusal_after_reserve_allows_text_intent(self):
         self.writer.refuse_after_reserve=True;self.outputs["question after reserve"]='{"v":2,"route":"A","disposition":"ready"}\nno image answer'
         self.native_send("question after reserve")
-        self.eventually(lambda:any(r.get("text")=="no image answer" for r in self.app.projection.view()))
+        self.eventually(lambda:any(r.get("status")=="answer" and r.get("text")=="no image answer" for r in self.app.projection.conversation()))
         self.assertEqual(self.calls,["question after reserve"]);self.assertEqual(len(self.writer.model_requests),self.initial)
 
     def test_new_model_goal_supersedes_waiting_goal_without_replaying_old(self):

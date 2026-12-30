@@ -483,8 +483,13 @@ class StandaloneIntegration(unittest.TestCase):
 
     def answered(self,text):
         s=self.h.snapshot(native=True)
+        # Only selected C3 changed its A presentation: final text is now
+        # retained in the verified conversation, not the transient bubble.
+        # Other routes keep the exact existing presentation assertion.
+        from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS
+        key="nativeConversation" if self.c_trial==C_TRIAL_GOAL_CONTINUOUS else "nativeFirstDecision"
         return any(row["status"]=="answer" and row["text"]=="合成答复："+text for row in
-                   s.get("nativeFirstDecision",{}).get("records",()))
+                   s.get(key,{}).get("records",()))
 
     def assert_legacy_blocked(self):
         for payload in ({"kind":"text","text":"old model path"},

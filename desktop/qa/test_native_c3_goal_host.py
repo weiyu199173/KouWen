@@ -205,7 +205,7 @@ class GoalHost(unittest.TestCase):
             self.assertFalse(owner.owner_scope_current())
             self.assertIs(self.h._native_first_application,self.app)
             driver.utterance(3700,voiced=10,quiet=33)
-            self.eventually(lambda:any(r.get("text")=="real offline synthetic answer" for r in self.app.projection.view()))
+            self.eventually(lambda:any(r.get("status")=="answer" and r.get("text")=="real offline synthetic answer" for r in self.app.projection.conversation()))
             self.assertEqual(received,["offline synthetic question"])
             self.assertIs(self.h._listening_fixture._source,src)
             self.assertEqual(len(self.writer.model_requests),requests)
@@ -327,8 +327,8 @@ class GoalHost(unittest.TestCase):
             self.h.task=self.h._local_reply=self.h._dsh_task=object()
         try:
             self.native_send("A despite stale UI records")
-            self.eventually(lambda:any(r.get("text")=="合成答复：A despite stale UI records"
-                                       for r in self.app.projection.view()))
+            self.eventually(lambda:any(r.get("status")=="answer" and r.get("text")=="合成答复：A despite stale UI records"
+                                       for r in self.app.projection.conversation()))
             text="C despite stale UI records"
             self.writer.plans[text]=("C","new","Independent synthetic goal")
             self.native_send(text)
