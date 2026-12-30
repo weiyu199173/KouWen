@@ -163,7 +163,7 @@ fn mapped_point(plan:&CapturePlan,size:[u32;2],p:[i64;2])->Option<[i32;2]>{
     if size.contains(&0)||p[0]<0||p[1]<0||p[0]>=i64::from(size[0])||p[1]>=i64::from(size[1]){return None}
     let (x,y)=Mapping{region:plan.region,frame:size}.to_global(p[0],p[1]).ok()?;
     if !x.is_finite()||!y.is_finite()||x<0.||y<0.||x>i16::MAX as f64||y>i16::MAX as f64{return None}
-    Some([x.round() as i32,y.round() as i32])
+    Some([x.floor() as i32,y.floor() as i32])
 }
 fn rows(bits:&[bool],w:u16,h:u16)->Vec<Rectangle>{
     let mut out=vec![];

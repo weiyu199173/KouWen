@@ -25,6 +25,10 @@ def prepare(dest):
     s=once(s,'async def serve(host, port, cfg, on_listening=None, allow_remote=False):','async def serve(host, port, cfg, on_listening=None, allow_remote=False, *, session_factory=None):')
     s=once(s,'hub = Hub(cfg, owner_token=take_owner_token())','owner_token = take_owner_token()\n    if owner_token is not None and session_factory is None:\n        from computer_engine.runtime.session import ComputerSession\n        session_factory = ComputerSession\n    hub = Hub(cfg, owner_token=owner_token, session_factory=session_factory)')
     p.write_text(s)
+    # The parser accepts both endpoints. 999 and 1000 are distinct on wide frames.
+    p=dest/"src/freefall/commands.py"
+    p.write_text(once(p.read_text(),"min(GRID - 1, value)","min(GRID, value)").replace(
+        "int(v / GRID * size)", "v * size // GRID"))
     from .upstream_refinements import patch_tree
     patch_tree(dest/'src',once)
     from .patch_scoped_session_seed import patch_tree as patch_seed

@@ -355,3 +355,5 @@ def prepare_c3_key_nav(stage:Path):
     p=Path(__file__).parent
     (c/"linux/src/c3_key_nav_native.rs").write_bytes((p/"c3_key_nav_native.rs").read_bytes())
     (c/"core/tests/kouwen_c3_key_nav.rs").write_bytes((p/"test_c3_key_nav.rs").read_bytes())
+    with (c/"linux/src/x11.rs").open("a") as out:
+        out.write((p/"test_isolated_input.rs").read_text())

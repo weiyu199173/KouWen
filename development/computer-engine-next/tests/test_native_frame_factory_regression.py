@@ -80,7 +80,7 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     # Exact original parser -> canonical pixel command -> existing native
     # global centre formula/floor, never scaling the normalized grid twice.
     for grid,px,point in (((0,0),(0,0),(0,0)),((500,500),(640,400),(720,450)),
-                          ((250,750),(320,600),(360,675)),((999,999),(1278,799),(1438,899))):
+                          ((250,750),(320,600),(360,675)),((999,999),(1278,799),(1438,899)),((1000,1000),(1279,799),(1439,899))):
         cmd=parse_c3_line(f"click {grid[0]} {grid[1]} left",f,NORM1000)
         self.assertIsNotNone(cmd);self.assertEqual((cmd.args["x"],cmd.args["y"]),px)
         self.assertEqual(cmd.raw,f"click {px[0]} {px[1]} left")
