@@ -153,9 +153,8 @@ def c3_pointer_receipt_matches(cmd,reply):
         return (p["kind"],p["motion_count"],p["button_pairs"],p["wheel_pairs"])==(kind,motion,buttons,wheel)
     except (TypeError,KeyError,ValueError):return False
 
-# Direct DeepSeek uses the pinned Freefall NORM1000 parser. Make the
-# independent horizontal/vertical scale and target-centre convention explicit
-# in both first and continuation planning; never send local screen pixels.
+# Legacy normalized mode remains explicit; selected C3 auto now uses the
+# attached JPEG pixel coordinates directly, not monitor or padded pixels.
 C3_COORDINATE_PROMPT=(
     "\nFor pointer coordinates use integer X,Y on the attached full screenshot's 0–1000 grid, "
     "not JPEG pixels, desktop pixels or a square padded image. X is the fraction across the actual image width; "
@@ -164,8 +163,28 @@ C3_COORDINATE_PROMPT=(
     "For scroll only X,Y use this grid; DX,DY are scroll amounts, not positions."
 )
 
-def c3_frame_coordinate_prompt(width,height):
+C3_PIXEL_COORDINATE_PROMPT=(
+    "\nAll action X,Y, endpoints, drawing dimensions and circle radius R use INTEGER PIXELS OF THE ATTACHED JPEG, "
+    "not normalized 0–1000, not desktop or model-resized pixels. Locate the actual visible target midpoint in the "
+    "current attached image, origin top-left, X right and Y down. For scroll only X,Y are image pixels; DX,DY "
+    "remain scroll amounts. The receiver maps the attached-image pixels to the authorized desktop once."
+)
+def c3_coordinate_prompt(space):
+    from freefall.commands import PIXELS,NORM1000
+    if space==PIXELS:return C3_PIXEL_COORDINATE_PROMPT
+    if space==NORM1000:return C3_COORDINATE_PROMPT
+    return ""
+
+def c3_frame_coordinate_prompt(width,height,space="norm1000"):
     if type(width) is not int or type(height) is not int or not 0<width<=65535 or not 0<height<=65535:return ""
+    if space=="pixels":
+        return (f"\nThe current full JPEG is exactly {width} pixels wide and {height} pixels high. "
+                f"Write actual X in [0,{width-1}] and actual Y in [0,{height-1}]. "
+                f"The image centre is approximately ({width//2},{height//2}). "
+                "Write the visible target's actual image pixel midpoint directly, do NOT convert it to a normalized grid. "
+                "All point, drag and annotation coordinates use this same image; R is radius in actual JPEG pixels. "
+                "Do not use a previous image, desktop size, or padded/resized model-internal image.")
+    if space!="norm1000":return ""
     return (f"\nThe current full JPEG is exactly {width} pixels wide and {height} pixels high. "
             f"Convert a visual target midpoint (px,py) to X=round(1000*px/{width}), Y=round(1000*py/{height}). "
             "Origin is top-left; X increases right, Y increases down. "
@@ -173,7 +192,7 @@ def c3_frame_coordinate_prompt(width,height):
             "Independently normalize both drag endpoints; for radius R use the mean of image width and height. "
             "Never use the physical desktop size, a model-resized square, or an earlier image.")
 
-C3_CONTINUE_PROMPT=(
+C3_CONTINUE_COMMON=(
     "\nC3 exact reviewed native pointer profile: for the JSON action field exactly ONE complete action line, no prose or second line. "
     "move X Y, click X Y [left|right|middle] (single), double X Y or click X Y left x2, "
     "drag X1 Y1 X2 Y2 (different endpoints on selected screen; one bounded straight drag), "
@@ -184,5 +203,7 @@ C3_CONTINUE_PROMPT=(
     "native acknowledgement, settled input and a fresh actual observation before the next. "
     "Settlement is not semantic effect success. Only the independent whole-goal check establishes completion; "
     "a planning resource slice or one action never establishes it. If the observed mark misses its intended visible item, re-ground on the new image, correcting the mark using existing annotation operations instead of repeating its previous coordinates."
-    + C3_COORDINATE_PROMPT
-)
+ )
+C3_CONTINUE_PROMPT=C3_CONTINUE_COMMON+C3_COORDINATE_PROMPT
+def c3_continue_prompt(space):
+    return C3_CONTINUE_COMMON+c3_coordinate_prompt(space)

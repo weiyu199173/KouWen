@@ -169,6 +169,34 @@ def parse_c3_envelope(raw, frame, space, *, action_parser=None):
         return None
 
 
+def continuation_rejection_code(raw,frame,space,*,action_parser):
+    """Closed anonymous classification after both strict parsers reject.
+    Never returns input, argument values, JSON keys or exception details.
+    No extraction, repair or dispatch authority.
+    """
+    try:
+        if type(raw) is not str or not 0<len(raw.encode("utf-8"))<=MAX_ENVELOPE_BYTES:
+            return "c3RejectEmptyOrSize"
+        line=raw.removesuffix("\n")
+        if line!=line.strip() or any(unicodedata.category(c)[0]=="C" or c in "\u2028\u2029" for c in line):
+            return "c3RejectWhitespaceOrMultiline"
+        if not line.startswith("{"):
+            from .chained_trial import C3_POINTER_VERBS
+            from .c3_display_mark import MARK_VERBS
+            return ("c3RejectActionLine" if line.split(" ",1)[0] in C3_POINTER_VERBS|MARK_VERBS|{"type","press"}
+                    else "c3RejectNonEnvelope")
+        try:obj=json.loads(line,object_pairs_hook=_pairs,parse_constant=_constant)
+        except (ValueError,TypeError):return "c3RejectInvalidJSON"
+        if type(obj) is not dict or type(obj.get("v")) is not int or obj["v"]!=1:
+            return "c3RejectEnvelopeVersion"
+        if obj.get("kind") not in ("action","observe","wait","goal_check"):
+            return "c3RejectEnvelopeKind"
+        if obj.get("kind")=="action" and _text(obj.get("action"),MAX_ACTION_BYTES,MAX_ACTION_BYTES):
+            if action_parser(obj["action"],frame,space) is None:return "c3RejectActionLine"
+        return "c3RejectEnvelopeFields"
+    except Exception:return "c3RejectEnvelopeFields"
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _TaskRef:
     profile_ref: str

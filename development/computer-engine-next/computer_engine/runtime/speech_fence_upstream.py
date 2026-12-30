@@ -4,10 +4,18 @@ def patch_tree(root,once):
     s=once(s,'''        if seed is not None and not seed.before_post(cmd, frame, item, s):
             return ExecResult(cmd, error="prepared_scope_unavailable: no input posted")''','''        if seed is not None:
             from computer_engine.runtime.c3_speech_fence import before_post as speech_fence
+            # Wait only for the existing exact signed pairing grace.
+            # Speech fence remains the final check after this await: an
+            # onset during pairing must discard the stale physical plan.
+            metadata=getattr(seed,"await_keyboard_metadata",None)
+            if callable(metadata):await metadata(cmd)
             if await speech_fence(seed,cmd,frame):
                 return ExecResult(cmd,error="user_speech_pending: no input posted")
-        if seed is not None and not seed.before_post(cmd, frame, item, s):
-            return ExecResult(cmd, error="prepared_scope_unavailable: no input posted")''')
+            admitted=seed.before_post(cmd,frame,item,s)
+            note=getattr(seed,"note_keyboard_post",None)
+            if callable(note):note(cmd,admitted)
+            if not admitted:
+                return ExecResult(cmd,error="prepared_scope_unavailable: no input posted")''')
     s=once(s,'''        if error or timing.extra.get("verdict") == "deny":
             self._done_summary = None''','''        if error=="user_speech_pending: no input posted":
             from computer_engine.runtime.c3_speech_fence import proves_unposted

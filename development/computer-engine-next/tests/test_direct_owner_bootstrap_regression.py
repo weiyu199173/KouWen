@@ -202,7 +202,8 @@ class ActualDirectC(DirectBootstrap):
         self.enterContext(patch("computer_engine.runtime.native_frame_factory.local_clock_ref",return_value=CLOCK))
         self.enterContext(patch.object(httpx.AsyncHTTPTransport,"handle_async_request",side_effect=AssertionError("no external HTTP allowed")))
         self.config=Config(provider=NAME,decider="local",stt="off",base_urls={"deepseek":BASE_URL},
-            max_tokens=512,app_response_timeout_s=.15,max_turns=2,log_sessions=False,app_notes=False)
+            max_tokens=512,app_response_timeout_s=.15,max_turns=2,log_sessions=False,app_notes=False,
+            coordinate_space=getattr(self,"fixture_coordinate_space","norm1000"))
         self.ws=WS();self.s=ComputerSession(self.config,self.ws);self.s.owner=True;self.s.owner_proof="synthetic-original-owner-proof"
         self.addAsyncCleanup(self.s.close)
         self.posts=[];self.commands=[];self.seq=0;self.at=10.;self.relation="new";self.proposal="click 500 500";self.frame_color="red"

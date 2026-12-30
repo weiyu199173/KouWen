@@ -424,6 +424,31 @@ EDITS += [('freefall/safety/gate.py',
   '            window_input = bool(window_keyboard is not None and not held and window_keyboard(cmd,frame) is True)\n'
   '            if not floor and (presses_focus(cmd) or returns) and not command_element(cmd) and not targets and not under and not window_input:')]
 
+# The selected desktop-keyboard lane intentionally has no AX or window focus
+# prerequisite. A genuine pending signed frame pair may settle within the
+# existing <=50ms pairing window before gate/final post; all original scope,
+# physical permission/held state, protected rules and Stop checks still run.
+EDITS += [
+ ('freefall/safety/gate.py',
+  '        v = self.rule_check(cmd, held)\n        if v is not None and v.action == "deny":',
+  '        keyboard_metadata = getattr(self, "_kouwen_c3_keyboard_metadata", None)\n'
+  '        if callable(keyboard_metadata): await keyboard_metadata(cmd)\n'
+  '        v = self.rule_check(cmd, held)\n        if v is not None and v.action == "deny":'),
+ ('freefall/server/dispatch.py',
+  '        return await super().finalize(cmd, v)\n',
+  '        actual = await super().finalize(cmd, v)\n'
+  '        note = getattr(self, "_kouwen_c3_keyboard_verdict", None)\n'
+  '        if callable(note): note(cmd, actual)\n'
+  '        return actual\n'),
+ ('freefall/brain/loop.py',
+  '    def _finish_timing(self, timing: ActionTiming) -> None:\n        self.timings.append(timing)',
+  '    def _finish_timing(self, timing: ActionTiming) -> None:\n'
+  '        self.timings.append(timing)\n'
+  '        seed = getattr(self,"_kouwen_session_seed",None)\n'
+  '        note = getattr(seed,"note_keyboard_dispatch",None)\n'
+  '        if callable(note): note(timing)')]
+
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name

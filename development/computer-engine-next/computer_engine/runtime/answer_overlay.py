@@ -71,6 +71,13 @@ MODEL_PROMPT=(
 )
 
 
+def model_prompt(space):
+    if space=="pixels":
+        return MODEL_PROMPT.replace("x,y 是图像左上起算0–1000的整数，分别按横纵归一化，",
+            "x,y 是本次传入JPEG从左上起算的真实整数像素，不做1000归一化；所有绘图端点、宽高也用这个JPEG的像素，")
+    return MODEL_PROMPT
+
+
 def offered(owner):
     try:
         from .chained_trial import is_c3_trial
@@ -83,7 +90,7 @@ def offered(owner):
     except (AttributeError,TypeError):return False
 
 
-def _structured_line(mark):
+def _structured_line(mark,space="norm1000",frame_size=None):
     """Lossless serialization of model-chosen presentation only.
 
     No local layout/coordinate inference, clipping, rounding, text rewrite,
@@ -94,7 +101,15 @@ def _structured_line(mark):
     from freefall.draw import asks_for_secret
     kind=mark.get("kind")
     if type(kind) is not str or kind not in VERBS:return None,"aInkShapeFields"
-    def number(v):return type(v) is int and 0<=v<=1000
+    if space=="pixels":
+        if (type(frame_size) is not tuple or len(frame_size)!=2 or
+                not all(type(n) is int and 0<n<=65535 for n in frame_size)):return None,"aInkShapeBounds"
+        width,height=frame_size
+        xmax,ymax=width-1,height-1
+    elif space=="norm1000":width=height=xmax=ymax=1000
+    else:return None,"aInkShapeBounds"
+    def number(v):return type(v) is int and 0<=v<=max(width,height)
+    def point(x,y):return number(x) and number(y) and x<=xmax and y<=ymax
     def exact(keys):return set(mark)=={"kind",*keys}
     if kind in TEXT:
         fields={"x","y","text"}
@@ -103,7 +118,7 @@ def _structured_line(mark):
         x,y,size,t=mark["x"],mark["y"],mark.get("size",13),mark["text"]
         if kind=="text18":size=18
         if kind=="text24":size=24
-        if (not number(x) or not number(y) or type(size) is not int or size not in (13,18,24)
+        if (not point(x,y) or type(size) is not int or size not in (13,18,24)
                 or type(t) is not str or not t.strip() or not t.isprintable()
                 or len(t)>120 or len(t.encode("utf-8"))>480 or asks_for_secret(t)):
             return None,"aInkShapeBounds"
@@ -117,7 +132,7 @@ def _structured_line(mark):
         if not exact(("pts",)):return None,"aInkShapeFields"
         pts=mark["pts"]
         if (type(pts) is not list or not 2<=len(pts)<=48
-                or any(type(p) is not list or len(p)!=2 or not all(map(number,p)) for p in pts)
+                or any(type(p) is not list or len(p)!=2 or not point(*p) for p in pts)
                 or all(p==pts[0] for p in pts)):
             return None,"aInkShapeBounds"
         return "stroke "+" ".join(str(n) for p in pts for n in p),None
@@ -125,13 +140,13 @@ def _structured_line(mark):
     if not exact(keys):return None,"aInkShapeFields"
     args=[mark[k] for k in keys]
     if not all(map(number,args)):return None,"aInkShapeBounds"
-    if kind in ("line","arrow") and args[:2]==args[2:]:return None,"aInkShapeBounds"
-    if kind in ("highlight","erase") and (min(args[2:])<1 or args[0]+args[2]>1000 or args[1]+args[3]>1000):
+    if kind in ("line","arrow") and (not point(*args[:2]) or not point(*args[2:]) or args[:2]==args[2:]):return None,"aInkShapeBounds"
+    if kind in ("highlight","erase") and (not point(*args[:2]) or min(args[2:])<1 or args[0]+args[2]>width or args[1]+args[3]>height):
         return None,"aInkShapeBounds"
     return kind+" "+" ".join(map(str,args)),None
 
 
-def inspect_plan(raw):
+def inspect_plan(raw,*,space="norm1000",frame_size=None):
     """Bound the untrusted plan; return only canonical lines and one fixed category.
 
     Common one-item structured/object or string forms are equivalent to a
@@ -149,7 +164,7 @@ def inspect_plan(raw):
         for item in raw:
             if type(item) is dict:
                 structured=True
-                line,issue=_structured_line(item)
+                line,issue=_structured_line(item,space,frame_size)
                 if issue:return (),issue
             elif type(item) is str:
                 line=item.strip()
@@ -165,12 +180,12 @@ def inspect_plan(raw):
     except (TypeError,ValueError,UnicodeError,RecursionError):return (),"aInkShapeType"
 
 
-def plan_lines(raw):
-    return inspect_plan(raw)[0]
+def plan_lines(raw,*,space="norm1000",frame_size=None):
+    return inspect_plan(raw,space=space,frame_size=frame_size)[0]
 
 def _commands_with_issue(lines,frame,space,capabilities):
     from freefall.commands import Command,LineParser
-    if not lines or plan_lines(list(lines))!=lines:return (),"aInkFailPlanParse"
+    if not lines or plan_lines(list(lines),space=space,frame_size=(frame.width,frame.height))!=lines:return (),"aInkFailPlanParse"
     verbs=available_verbs(capabilities)&VERBS
     out=[]
     for line in lines[1:] if lines[0]=="retain" else lines:

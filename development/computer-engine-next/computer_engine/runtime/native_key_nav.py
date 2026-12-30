@@ -78,7 +78,11 @@ def scope_keyboard_prompt():
             "press return (Enter), or one listed reviewed navigation key/chord. The equivalent key spellings Super=cmd, Alt=option, "
             "Ctrl=control, Enter=return, Esc=escape and original listed arrow/page aliases are accepted; arbitrary keys or chords are not. "
             "Write only one complete command in the requested JSON action/proposal field, no trailing extra keys/actions or Markdown. "
-            "Prefer clicking a clearly visible target to select or focus it when practical; use a shortcut when it is simpler and the current application is clear. "
+            "Choose keyboard or mouse by actual need; neither comes first by default. When the visible intended input is already focused, "
+            "type directly or use the appropriate listed shortcut. For navigation, a known applicable shortcut can be the first action (for example browser address bar press control+l, overview press cmd); "
+            "these are examples, not a fixed task sequence. Do not click a random center, empty background, or arbitrary guessed control. "
+            "Click only a specifically visible intended target when selecting or moving focus is actually necessary. "
+            "Use exact command strings, e.g. type 示例文本, press return, press control+l. In first-decision JSON these are proposal values; in continuation JSON these are action values. "
             "The operating system delivers keys normally; there is no local focus/interface confirmation. "
             "Use the visual evidence to decide where input will go. Never enter secrets, credentials or shell commands, "
             "or send, purchase, submit sensitive information, or perform another external consequential action without explicit user intent.")

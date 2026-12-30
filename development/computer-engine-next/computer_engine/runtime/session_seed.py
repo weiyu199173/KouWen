@@ -171,6 +171,8 @@ class SessionSeed:
         brain.gate._kouwen_scope_admit=self.gate_scope
         if self.c3_window_keyboard_profile():
             brain.gate._kouwen_c3_window_keyboard_target=self.c3_window_keyboard_target
+            brain.gate._kouwen_c3_keyboard_metadata=self.await_keyboard_metadata
+            brain.gate._kouwen_c3_keyboard_verdict=self.note_keyboard_gate
         else:
             if self._c2:brain.gate._kouwen_c2_navigation_target=self.c2_navigation_target
             if self._c3_goal is not None and self._c3_goal.selection is not None:
@@ -355,9 +357,52 @@ class SessionSeed:
         return self.c3_pointer_profile() and C3_WINDOW_KEYBOARD_CAPABILITY in self._owner.capabilities
 
     def c3_window_keyboard_target(self,cmd,frame):
-        from .native_key_nav import window_keyboard_command
-        return (self.c3_window_keyboard_profile() and window_keyboard_command(cmd,scope=True)
+        from .native_key_nav import scope_keyboard_command
+        return (self.c3_window_keyboard_profile() and scope_keyboard_command(cmd)
                 and self.c2_target_current(frame,cmd))
+
+    def _desktop_key(self,cmd):
+        from .native_key_nav import scope_keyboard_command
+        return self.c3_window_keyboard_profile() and scope_keyboard_command(cmd)
+
+    async def await_keyboard_metadata(self,cmd):
+        # Exact existing <=50ms pairing grace, only on the genuine pending
+        # same-scope metadata. The current source and actual latest complete
+        # mapping must still pass the original gate and last-post checks.
+        if not self._desktop_key(cmd) or not self._task_current():return
+        from .native_frame_factory import native_factory
+        f=native_factory(self._owner)
+        if f is not None and f.pending_scope_observation(self.lease._age) is not None:
+            self._c2_count("native","c3KeyMetadataPending")
+            ok=await f.await_pending_metadata(self.lease._age)
+            self._c2_count("native","c3KeyMetadataReady" if ok else "c3KeyMetadataMiss")
+
+    def note_keyboard_gate(self,cmd,verdict):
+        if not self._desktop_key(cmd):return
+        # Classify locally, never record dynamic verdict text, typed value,
+        # app/title, target or identifiers. Known safety boundaries remain.
+        if verdict.action=="allow":label="c3KeyGateAllowed"
+        else:
+            reason=verdict.reason or ""
+            if reason.startswith("current C scope"):label="c3KeyGateScopeDenied"
+            elif "focused element is unknown" in reason:label="c3KeyGateUnknownFocus"
+            elif "line was recalled, pasted or edited" in reason:label="c3KeyGateUnseenLine"
+            elif "permission prompt" in reason or "system" in reason:label="c3KeyGateSystemDenied"
+            elif "always asks" in reason or "target is " in reason or "focused element is " in reason:label="c3KeyGateProtectedOrRisk"
+            elif "repeated action" in reason:label="c3KeyGateRepeated"
+            else:label="c3KeyGateOtherDenied"
+        self._c2_count("native",label)
+
+    def note_keyboard_dispatch(self,timing):
+        if not self.c3_window_keyboard_profile():return
+        if timing.command.split(" ",1)[0] not in ("type","press"):return
+        if timing.extra.get("verdict")=="deny":label="c3KeyDispatchDenied"
+        elif timing.extra.get("error"):label="c3KeyDispatchError"
+        else:label="c3KeyDispatchFinished"
+        self._c2_count("native",label)
+
+    def note_keyboard_post(self,cmd,ok):
+        if self._desktop_key(cmd):self._c2_count("native","c3KeyPrePostAdmitted" if ok else "c3KeyPrePostRejected")
 
     def _c3_key_nav_for(self,frame,cmd=None):
         from .native_key_nav import NativeKeyNav
@@ -516,6 +561,8 @@ class SessionSeed:
                 if proposal is None:
                     from .visual_grounding import key_proposal_hint
                     if key_proposal_hint(raw):self._c2_count("continuation","c3KeyProposalLineRejected")
+                    from .c3_goal_progress import continuation_rejection_code
+                    self._c2_count("continuation",continuation_rejection_code(raw,frame,self.space,action_parser=parse_action))
                     # Consume only the exact current progress turn; a stale
                     # response or missing scope cannot manufacture recovery.
                     if not self._c3_progress_memory.accept(turn,frame,C3Continuation("observe")):
@@ -579,6 +626,9 @@ class SessionSeed:
                 self._c2_plan=None;return recover(frame,i,"c2TargetRejected") if c3 else reject("c2TargetRejected")
             if c3:self._c3_plan_rejected=0
             self._c2_count("continuation","c2PlanAdmitted")
+            if c3 and cmd.verb in ("type","press"):
+                kind=("Type" if cmd.verb=="type" else "Return" if list(cmd.args.get("keys",()))==["return"] else "Nav")
+                self._c2_count("continuation","c3KeyAdmitted"+kind)
             return cmd.as_written
         except Exception:
             self._c2_plan=None;return reject("c2PlanContextRejected")

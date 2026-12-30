@@ -620,9 +620,9 @@ class DirectCScheduler:
                     if not configure_selected_goal(seed,brain,permit,prior_context=(claim.target.context if continuation and type(claim) is TargetClaim else "")):return False
                     seed._kouwen_c3_initial_speech_cue=permit.speech_cue_at_reserve
                 if c3:
-                    from .chained_trial import C3_CONTINUE_PROMPT
+                    from .chained_trial import c3_continue_prompt
                     from .c3_goal_progress import C3_CONTINUATION_PROMPT
-                    permit.provider._kouwen_c3_prompt=C3_CONTINUE_PROMPT+C3_CONTINUATION_PROMPT
+                    permit.provider._kouwen_c3_prompt=c3_continue_prompt(seed.space)+C3_CONTINUATION_PROMPT
                     from .c3_display_mark import C3_MARK_CAPABILITY
                     if C3_MARK_CAPABILITY in o.capabilities:
                         permit.provider._kouwen_c3_prompt+=(

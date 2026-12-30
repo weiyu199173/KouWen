@@ -16,7 +16,7 @@ from .chained_trial import C2_FOCUS_CAPABILITY,C3_POINTER_CAPABILITY,C3_WIRE_CAP
 from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
-from freefall.commands import NORM1000
+from freefall.commands import NORM1000,PIXELS
 
 DIRECT_MARKER="KOUWEN_DIRECT_FIRST_OWNER"
 GENERATION_SLOT="KOUWEN_DIRECT_OWNER_GENERATION"
@@ -67,10 +67,13 @@ def configure_direct_owner(cfg,selection):
     """Before creating the actual owner Session: explicit configured Key only."""
     if cfg.provider!=NAME or cfg.decider!="local" or cfg.stt!="off":
         raise ValueError("direct first requires the original selected provider, no legacy voice or risk decider")
-    if cfg.base_url("deepseek")!=BASE_URL or cfg.coordinate_space not in ("auto",NORM1000):
+    c3=is_c3_trial(selection.c_trial)
+    allowed=("auto",NORM1000,PIXELS) if c3 else ("auto",NORM1000)
+    if cfg.base_url("deepseek")!=BASE_URL or cfg.coordinate_space not in allowed:
         raise ValueError("wrong direct recipient or coordinates")
     cfg.key_envs=dict(cfg.key_envs,deepseek=[KEY_SLOT])
-    cfg.coordinate_space=NORM1000
+    cfg.coordinate_space=(PIXELS if c3 and cfg.coordinate_space=="auto" else
+                          NORM1000 if cfg.coordinate_space=="auto" else cfg.coordinate_space)
     cfg.max_tokens=selection.max_tokens
     if describe_direct_first(cfg) is None:
         raise ValueError("explicit direct first provider not configured")
@@ -599,6 +602,7 @@ class DirectOwnerBootstrap:
             p.provider._kouwen_c3_coordinate_frame=is_c3_trial(self.selection.c_trial)
             def current(h,b):return h==p.header and p.request_current() and (b is None or all(getattr(b,k)==h[k] for k in FIELDS))
             cap=int(self.owner.cfg.max_tokens)
+            coordinate_contract=self.owner.cfg.coordinate_space
             if not 1<=cap<=16384:raise ValueError("invalid direct token cap")
             def make(b,context,stop,consume,on_route,on_text):
                 p.binding=b;p.minimal_context=context
@@ -627,7 +631,8 @@ class DirectOwnerBootstrap:
                     if type(verbs) is not frozenset or not verbs or not verbs<=FIRST_VERBS:raise ValueError("original C verbs unavailable")
                 def owner_current(bound,provider,session,brain,space,max_tokens,actual_verbs):
                     return (bound==b and provider is p.provider and session is self.owner and brain is None
-                        and max_tokens==cap and space==NORM1000 and actual_verbs==verbs and p.request_current())
+                        and max_tokens==cap and space==coordinate_contract==self.owner.cfg.coordinate_space
+                        and actual_verbs==verbs and p.request_current())
                 prior_scroll=None
                 fact=self.c1_verified_scroll
                 if (not is_c3_trial(self.selection.c_trial) and direct_trial_source_allowed(self.selection.c_trial,header["source"]) and verbs==(frozenset({"click","scroll"}) if is_c2_trial(self.selection.c_trial) else frozenset({"scroll"}))

@@ -209,7 +209,7 @@ class MultiTargetDecisionTurn:
     content to the original strict parser. No additional model call, no
     post-output Binding substitution, no fallback to an unbound target.
     """
-    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None,allow_new_transition=False,allow_answer_overlay=False):
+    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None,allow_new_transition=False,allow_answer_overlay=False,answer_space="norm1000"):
         from .chained_trial import is_direct_trial,direct_trial_source_allowed,is_c3_trial
         if (type(envelope) is not TargetSet or type(allow_c_object_end) is not bool
                 or scroll_trial is not None and (not allow_c_object_end or not is_direct_trial(scroll_trial))):
@@ -239,6 +239,11 @@ class MultiTargetDecisionTurn:
                              and t1 is not None and t1.native_task_id is not None)
         self._goal_control=None
         self._allow_answer_overlay=allow_answer_overlay is True and envelope.request.frame_identity is not None
+        if self._allow_answer_overlay and answer_space not in ("norm1000","pixels"):
+            raise ValueError("explicit answer coordinate contract required")
+        self._answer_space=answer_space
+        mapping=envelope.request.frame_identity.mapping if self._allow_answer_overlay else None
+        self._answer_frame_size=(mapping.frame_width,mapping.frame_height) if mapping is not None else None
         self._answer_overlay=();self.answer_overlay_declared=False;self.answer_overlay_shape=None
         self._allow_c_object_end=allow_c_object_end
         self.c_object_without_newline=False
@@ -290,7 +295,7 @@ class MultiTargetDecisionTurn:
                 from .answer_overlay import inspect_plan
                 # A valid answer remains usable if presentation proposal is malformed.
                 self.answer_overlay_declared=True
-                self._answer_overlay,self.answer_overlay_shape=inspect_plan(raw_overlay)
+                self._answer_overlay,self.answer_overlay_shape=inspect_plan(raw_overlay,space=self._answer_space,frame_size=self._answer_frame_size)
             if set(obj)!={"v","route","disposition"}:raise ValueError("A has no execution target")
             if obj["disposition"] in ("pause","end"):
                 if not self._allow_control:raise ValueError("no exact C3 voice goal control target")

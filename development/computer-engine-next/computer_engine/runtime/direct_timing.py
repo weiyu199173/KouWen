@@ -42,7 +42,9 @@ FIRST_FAILURE_COUNTS=("aInkPlan","aInkOmitted","aInkMalformed","aInkNonReady","a
 
 C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",
     "c2TargetRejected","c2PlanAdmitted","c3PlanRecovery","c3PlainActionAccepted","c3FocusCapabilityAbsent","c3FocusReceiptMissing","c3FocusReceiptMismatch","c3FocusAnchorMissing","c3DesktopKeyboardScopeCurrent","c3DesktopKeyboardScopeUnavailable",
-    "c3KeyProposalParsed","c3KeyProposalLineRejected","c3KeyProposalScopeRejected")
+    "c3KeyProposalParsed","c3KeyProposalLineRejected","c3KeyProposalScopeRejected",
+    "c3KeyAdmittedType","c3KeyAdmittedReturn","c3KeyAdmittedNav","c3RejectEmptyOrSize","c3RejectWhitespaceOrMultiline",
+    "c3RejectActionLine","c3RejectNonEnvelope","c3RejectInvalidJSON","c3RejectEnvelopeVersion","c3RejectEnvelopeKind","c3RejectEnvelopeFields")
 C2_NATIVE_COUNTS=INK_FALLBACK_COUNTS+("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnIntent","c2ClickVerified","c2ScrollVerified","c2TypeVerified","c2ReturnVerified",
     "c2FocusAfterClick","c2FocusAfterClickAbsent","taskRetiredUnknown","taskGoalPaused","c3PointerReceiptRejected","c3KeyNavIntent","c3KeyNavReceiptRejected","c3DesktopKeyboardReceiptRejected","c3SettledObservation","c3SettledPointerFailure","displayMarkIntent","displayMarkAckTrue","displayMarkAckFalse","c3SettledDisplayMark",
     "c2QuietNoHeldReport","c2QuietReportedHeld","c2QuietStaleHeldReport","c2QuietLocalHeld",
@@ -60,6 +62,9 @@ C2_NATIVE_COUNTS=INK_FALLBACK_COUNTS+("c2ClickIntent","c2ScrollIntent","c2TypeIn
     "c3RecoveryUnavailable","c3RecoveryFrameMissing","c3RecoveryReleaseAttempt","c3RecoveryReleaseUnconfirmed",
     "c3RecoveryReleaseAcknowledged","c3RecoveryReleaseConfirmed","c3RecoveryObservationUnconfirmed",
     "c3OrphanPriorSettled","c3OrphanReleasePending","c3OrphanReleaseUnconfirmed","c3OrphanRecovered",
+    "c3KeyMetadataPending","c3KeyMetadataReady","c3KeyMetadataMiss","c3KeyGateAllowed","c3KeyGateScopeDenied","c3KeyGateUnknownFocus",
+    "c3KeyGateUnseenLine","c3KeyGateSystemDenied","c3KeyGateProtectedOrRisk","c3KeyGateRepeated","c3KeyGateOtherDenied",
+    "c3KeyDispatchDenied","c3KeyDispatchError","c3KeyDispatchFinished","c3KeyPrePostAdmitted","c3KeyPrePostRejected",
     "aInkMapped","aInkFallback","c3FirstMarkOffered","c3FirstMarkUnavailable","c3FirstTextMarkOffered","c3FirstTextMarkUnavailable","c3DocumentAfterClick","c3DocumentAfterClickAbsent")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
