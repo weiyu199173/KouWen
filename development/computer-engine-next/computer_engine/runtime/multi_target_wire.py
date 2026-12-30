@@ -107,7 +107,7 @@ def valid_header(value):
         TargetSet(base,targets)  # uniqueness, exact candidate, one old C owner
         g=value["direct_grant"]
         grant_keys={"configuration","dsh_configuration","screen","input","allowed"}
-        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new"}
+        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","c3_resume_suspended"}
                 or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
                 or not hex64(g["configuration"])
                 or g["dsh_configuration"] is not None and not hex64(g["dsh_configuration"])
@@ -137,6 +137,8 @@ def valid_header(value):
                     t.task_id,t.prior_revision,t.native_task_id,base.profile_ref,base.project_ref,base.owner_generation):
                     return False
                 if "c3_new_goal" in g and {t.alias for t in targets}!={"new","t1"}:return False
+                if "c3_resume_suspended" in g and (base.source!="voice" or len(targets)!=1
+                        or t.alias!="t1" or t.allowed!=frozenset({("C","continue")})):return False
         elif prior:return False  # no old native target from bare ID
         return value["target_set_hash"]==_manifest_digest(value)
     except (ValueError,TypeError,UnicodeError,KeyError,AttributeError,RecursionError):return False
@@ -192,7 +194,7 @@ def valid_v2_direct_accept(a):
     try:
         fields={"transition","retained_final","retained_goal_deadline_ns"}
         return (type(a) is dict and fields<=set(a) and a["route"]=="C" and a["relation"]=="new"
-                and type(a["transition"]) is str and a["transition"] in ("replace","queue")
+                and type(a["transition"]) is str and a["transition"] in ("replace","queue","suspend")
                 and hex64(a["retained_final"]) and _uint(a["retained_goal_deadline_ns"],1)
                 and valid_direct_accept({k:v for k,v in a.items() if k not in fields}))
     except (TypeError,ValueError,KeyError):return False
@@ -257,7 +259,7 @@ def valid_reply_wire(value):
                     or not 0<len(f)<=512 or f!=f.strip() or len(f.encode("utf-8"))>2048
                     or any(unicodedata.category(c)[0]=="C" or c in "\u2028\u2029" for c in f)):return False
         transition=value.get("transition")
-        if "transition" in value and (type(transition) is not str or transition not in ("replace","queue")
+        if "transition" in value and (type(transition) is not str or transition not in ("replace","queue","suspend")
                 or route!="C" or value.get("target_alias")!="new"
                 or op not in ("receipt","deferred","reobserve")
                 or op=="receipt" and (value.get("status")!="completed" or value.get("relation")!="new")):

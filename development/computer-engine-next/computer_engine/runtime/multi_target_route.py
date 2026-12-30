@@ -277,7 +277,7 @@ class MultiTargetDecisionTurn:
             if set(obj)!=fields or type(obj["target"]) is not str:raise ValueError("exact target field")
             if transition:
                 self._transition=obj.pop("transition")
-                if type(self._transition) is not str or self._transition not in ("replace","queue"):
+                if type(self._transition) is not str or self._transition not in ("replace","queue","suspend"):
                     raise ValueError("exact C3 new-goal transition required")
             self.diagnostic="firstHeaderTarget"
             target=self.envelope.target(obj.pop("target"))

@@ -108,7 +108,7 @@ GRANT_FIELDS={"configuration","dsh_configuration","screen","input","allowed"}
 ACCEPT_FIELDS={"route","relation","task_id","revision","authority_epoch","frame_hash","configuration","dsh_configuration"}
 
 def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,prior_c=None,target_signature=None,
-                 c3_new_goal=False,c3_reobserve_new=None):
+                 c3_new_goal=False,c3_reobserve_new=None,c3_resume_suspended=None):
     g=dict(configuration=configuration,dsh_configuration=dsh_configuration,screen=screen,input=input_scope,
            allowed=[[r,rel] for r,rel in sorted(allowed,key=lambda x:(x[0],x[1] or ""))])
     if prior_c is not None:g["prior_c"]=dict(prior_c)
@@ -116,17 +116,21 @@ def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,pr
     if type(c3_new_goal) is not bool:raise ValueError("typed C3 new goal flag required")
     if c3_new_goal:g["c3_new_goal"]=True
     if c3_reobserve_new is not None:g["c3_reobserve_new"]=c3_reobserve_new
+    if c3_resume_suspended is not None:g["c3_resume_suspended"]=c3_resume_suspended
     if not valid_direct_grant(g):raise ValueError("exact direct scope required")
     return g
 
 def valid_direct_grant(g):
     try:
-        if (type(g) is not dict or not GRANT_FIELDS<=set(g) or not set(g)<=GRANT_FIELDS|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new"}
-                or "c3_new_goal" in g and (g["c3_new_goal"] is not True or "c3_reobserve_new" in g
+        if (type(g) is not dict or not GRANT_FIELDS<=set(g) or not set(g)<=GRANT_FIELDS|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new","c3_resume_suspended"}
+                or "c3_new_goal" in g and (g["c3_new_goal"] is not True or "c3_reobserve_new" in g or "c3_resume_suspended" in g
                                            or "prior_c" not in g or g["screen"]!="selected-display"
                                            or g["input"]!="selected-display")
-                or "c3_reobserve_new" in g and (not hex64(g["c3_reobserve_new"]) or "prior_c" not in g
+                or "c3_reobserve_new" in g and (not hex64(g["c3_reobserve_new"]) or "prior_c" not in g or "c3_resume_suspended" in g
                                                 or g["screen"]!="selected-display" or g["input"]!="selected-display")
+                or "c3_resume_suspended" in g and (not hex64(g["c3_resume_suspended"]) or "prior_c" not in g
+                    or g["screen"]!="selected-display" or g["input"]!="selected-display"
+                    or not hex64(g.get("target_signature")) or g["dsh_configuration"] is not None)
                 or "prior_c" in g and not valid_native_c_ref(g["prior_c"])
                 or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
                 or not hex64(g["configuration"])
@@ -142,6 +146,7 @@ def valid_direct_grant(g):
                 and ("c3_new_goal" not in g or ("C","new") in pairs and ("C","continue") in pairs and ("C","revise") in pairs
                      and not any(r=="D" for r,_ in pairs))
                 and ("c3_reobserve_new" not in g or set(pairs)=={("A",None),("C","new")})
+                and ("c3_resume_suspended" not in g or set(pairs)=={("A",None),("C","continue")})
                 and (g["input"]!="none" or not any(r=="C" for r,_ in pairs))
                 and (g["dsh_configuration"] is not None or not any(r=="D" for r,_ in pairs)))
     except (ValueError,TypeError):return False
@@ -190,7 +195,7 @@ def valid_header(value):
         prior=g.get("prior_c") if type(g) is dict else None
         if prior is not None and (not valid_native_c_ref(prior) or any(prior[k]!=value[k] for k in ("profile_ref","task_id","project_ref","owner_generation"))
                 or prior["revision"]+1!=value["revision"] or prior["request_id"]==value["request_id"]):return False
-        if (not valid_direct_grant(g) or {"c3_new_goal","c3_reobserve_new"}&set(g)
+        if (not valid_direct_grant(g) or {"c3_new_goal","c3_reobserve_new","c3_resume_suspended"}&set(g)
                 or value["provider_name"]!="deepseek:deepseek-flash"
                 or value["want_frame"]!=(g["screen"]!="none")):return False
     try:

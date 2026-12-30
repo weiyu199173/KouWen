@@ -402,11 +402,12 @@ class FirstDecisionAttempt:
             if self._allow_new_transition:
                 self._prompt+=(
                     '\n同时有独立新目标 new 和原未完目标 t1。仅同一目标改口/继续用 t1；新的独立目标用 new，'
-                    '必须给出 transition 字段：replace 表示本次用户明确要求改做另一独立目标，先冻结旧操作；'
+                    '必须给出 transition 字段：replace 仅在用户明确放弃原目标或改做另一独立目标时结束旧目标；'
+                    'suspend 表示临时插入另一独立目标，先真实暂停旧任务、保留其任务与进度，再开始新目标。'
+                    '例如先停一下，然后请打开展示另一页面或先处理另一件事，应选择 suspend；不要等原目标完成，也不要永久终止原目标。'
                     'queue 仅用于用户明确说等原任务结束后再做、排队或稍后做。'
-                    '若用户现在直接要求另一独立任务（包括先说停一下，再要求点开其他页面），应选择 replace，而不是等旧任务完成。'
-                    '暂停的目标只有在用户明确要求继续原目标时才恢复；不能在新独立任务到来时自动续做旧目标。'
-                    '{"v":2,"route":"C","target":"new","relation":"new","transition":"replace","goal":"新独立目标","proposal":"click X Y left"}'
+                    '暂停的目标只有在用户明确要求继续原目标时才恢复；不自动续做旧目标。'
+                    '{"v":2,"route":"C","target":"new","relation":"new","transition":"suspend","goal":"临时新独立目标","proposal":"click X Y left"}'
                     '。新目标的当前动作仅提议，旧任务未实际释放前不会执行。'
                     '不要因为同一应用就合并不同目标；普通问答仍 A，未明确时 A 澄清。')
         if self._retained_goal is not None:
