@@ -23,7 +23,7 @@ class GoalPeer(base.AOnlyWriter):
         super().__init__(reader)
         self.plans={};self.defer_once=set();self.reobservations={};self.claimed={}
         self.accepted=[];self.held_text=set();self.observed_inputs={};self.app=None
-        self.replies=[];self.next_native_id=11;self.cancelled=[]
+        self.replies=[];self.next_native_id=11;self.cancelled=[];self.pauses=[]
 
     def write(self,raw):
         Writer.write(self,raw)
@@ -84,6 +84,8 @@ class GoalPeer(base.AOnlyWriter):
             n["phase"]="scheduled"
             self.claimed[rid]=dict(kw,native_ref=n)
             self._reply(wire.owner_reply(h,r,"claimed",dsh_session_ref=None,**self.claimed[rid]))
+        elif op=="pause":
+            self.pauses.append(d) # no fabricated released/paused result
         elif op=="cancel":
             self.cancelled.append(d)
             self._reply(wire.owner_reply(h,r,"retired",local_only=True))
@@ -150,6 +152,52 @@ class GoalHost(unittest.TestCase):
         self.assertIsNone(self.h._listening_fixture)
         self.assertEqual(len(self.processes),1)
         self.assertEqual(self.app.native_c_prior(),ref)
+
+    def test_sealed_voice_pause_continue_then_end_preserves_open_mic(self):
+        from desktop.voice.test_continuous import Driver
+        from computer_engine.runtime.c3_voice_control import voice_control_phrase
+        for text,expected in (("停。","pause"),("等一下！","pause"),("停止","pause"),("暂停","pause"),
+                              ("继续","continue"),("结束任务","end"),
+                              ("请介绍一下停止的含义",None),("等一下帮我打开网页",None)):
+            self.assertEqual(voice_control_phrase(text),expected)
+        self.warm();driver=Driver(self,ordered=True)
+        goal="synthetic long paper goal";start="合成任务目标"
+        self.writer.plans[start]=("C","new",goal);self.writer.plans["继续"]=("C","continue",goal)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,
+                          side_effect=[start,"停。","继续","结束任务"]):
+            src=self.open_voice(driver);activation=self.consent._active
+            driver.utterance(3700,voiced=10,quiet=33)
+            old=self.eventually(lambda:self.app.native_c_prior())
+            self.eventually(lambda:self.app.ingress._active_turn is None)
+            self.send_peer(self.writer.state(old.request_id,"running"))
+            self.eventually(lambda:self.app._c_observed[9]=="running")
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:self.writer.pauses)
+            self.assertEqual(self.writer.pauses[0],dict(self.app.native_c_cancel(old.task_id,old.revision),op="pause"))
+            self.assertFalse(any(m["text"]=="停。" for m in self.writer.model_requests))
+            self.assertEqual(self.app._c_observed[9],"running")
+            # Fast continue is retained, not prematurely routed on old inputs.
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:self.app._c3_pause_pending and self.app._c3_pause_pending[2] is not None)
+            self.assertFalse(any(m["text"]=="继续" for m in self.writer.model_requests))
+            self.send_peer(self.writer.state(old.request_id,"goal_paused"))
+            new=self.eventually(lambda:(r if (r:=self.app.native_c_prior()) and r.revision==2 else None))
+            self.eventually(lambda:self.app.ingress._active_turn is None)
+            self.assertEqual((new.task_id,new.native_task_id),(old.task_id,old.native_task_id))
+            self.assertEqual(self.latest_header()["targets"][0]["allowed"],[["C","continue"]])
+            self.assertEqual(len(self.latest_header()["targets"]),1)
+            self.assertEqual(self.app._c_observed[11],goal)
+            self.assertIs(self.consent._active,activation)
+            self.send_peer(self.writer.state(new.request_id,"running"))
+            self.eventually(lambda:self.app._c_observed[9]=="running")
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:self.writer.cancelled)
+            self.assertEqual(self.writer.cancelled[-1],self.app.native_c_cancel(new.task_id,new.revision))
+            self.assertFalse(any(m["text"]=="结束任务" for m in self.writer.model_requests))
+            self.send_peer(self.writer.state(new.request_id,"stopped"))
+            self.eventually(lambda:self.app._c_observed[9]=="stopped")
+            self.assertIs(self.consent._active,activation)
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
 
     def test_current_goal_identity_retained_voice_reobserve_and_late_old_reply(self):
         from desktop.voice.test_continuous import Driver

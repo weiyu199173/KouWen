@@ -313,6 +313,10 @@ class HostFirstIngress:
                 self._last_audio=(ids,receipt.source,receipt.token)
                 text_hash(receipt.text)
                 if not receipt.text.strip():return False
+                app=getattr(self.host,"_native_first_application",None)
+                if app is not None and app.ingress is self:
+                    handled=app.handle_voice_goal_control(receipt,self.selected())
+                    if handled is not None:return handled is True
                 return self._enqueue_locked(receipt.text,"voice",ids[0],ids[1],ids[2],receipt)
             except Exception:return False
 
@@ -1158,7 +1162,7 @@ class HostFirstProjection:
             if route=="A" and "inputText" not in row and "inputText" in prior:row["inputText"]=prior["inputText"]
             if route=="C" and prior["status"] in ("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused","computer_interrupted"):
                 if (prior["status"]!=status and
-                        (prior["status"],status)!=("computer_goal_paused","computer_stopped") and
+                        (prior["status"],status) not in (("computer_goal_paused","computer_stopped"),("computer_unknown","computer_stopped")) and
                         not (status=="computer_interrupted" and prior["status"] in ("computer_goal_paused","computer_unknown","computer_handoff"))):return
                 if "elapsedMs" in prior:row["elapsedMs"]=prior["elapsedMs"]
             if route=="A":return  # claimed complete answer immutable

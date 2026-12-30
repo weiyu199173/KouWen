@@ -133,6 +133,8 @@ class NativeFirstApplication:
         self._last_selected=None
         self._c_observed=None  # last typed native receipt, scoped to this selected execution owner only
         self._c_observed_voice_generation=None
+        self._c3_pause_pending=None # exact ref, activation, one already claimed continue final
+        self._c3_end_requested=None # exact original logical goal, not a native release proof
         self._c_trial_claim=None   # admitted C1 whose actual terminal may still be unknown
         self.projection=HostFirstProjection(host)
         from .official_owner_access import OfficialOwnerAccess
@@ -311,6 +313,56 @@ class NativeFirstApplication:
                         and admission.receipt.source._listening.approval.activation is a)
         except (AttributeError,TypeError):return False
 
+    def handle_voice_goal_control(self,receipt,scope):
+        """Only the original ingress after its one-use ListeningFinal claim."""
+        from computer_engine.runtime.c3_voice_control import voice_control_phrase
+        from computer_engine.runtime.multi_target_wire import valid_request_wire
+        command=voice_control_phrase(receipt.text)
+        if command is None or scope is None or scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS:return None
+        try:
+            activation=receipt.source._listening.approval.activation
+            ref=self.native_c_prior();entry=self._c_observed
+            if (not voice_activation_current(activation,scope,self.host._interaction_consent,receipt.generation)
+                    or ref is None or entry is None or entry[4]!=scope
+                    or self._c_observed_voice_generation!=activation.generation):return False
+            if command=="continue":
+                pending=self._c3_pause_pending
+                if pending is not None and pending[:2]==(ref,activation):
+                    if pending[2] is not None:return False
+                    self._c3_pause_pending=(ref,activation,receipt)
+                    return True
+                return None if entry[9]=="goal_paused" else False
+            if command=="end":
+                self._c3_pause_pending=None
+                return self.stop_task(ref.task_id,ref.revision) is True
+            if entry[9]=="goal_paused" or self._c3_pause_pending is not None:return True
+            if entry[9] not in ("running","scheduled"):return False
+            wire=self.native_c_cancel(ref.task_id,ref.revision)
+            if wire is None:return False
+            wire=dict(wire,op="pause")
+            if not valid_request_wire(wire):return False
+            self._c3_pause_pending=(ref,activation,None)
+            async def submit():
+                try:
+                    with self.host.lock:
+                        pending=self._c3_pause_pending
+                        if (pending is None or pending[:2]!=(ref,activation) or self.native_c_prior()!=ref
+                                or not voice_activation_current(activation,scope,self.host._interaction_consent,receipt.generation)):return
+                    await self.pipe.send("kouwen.first.v1",wire)
+                    # No missing or rejected control may leave the Host
+                    # permanently blocking subsequent turns. An actual
+                    # goal_paused/unknown/terminal receipt clears earlier.
+                    await asyncio.sleep(6)
+                    with self.host.lock:
+                        if self._c3_pause_pending is not None and self._c3_pause_pending[:2]==(ref,activation):
+                            self._c3_pause_pending=None
+                except Exception:
+                    with self.host.lock:
+                        if self._c3_pause_pending is not None and self._c3_pause_pending[:2]==(ref,activation):self._c3_pause_pending=None
+            asyncio.run_coroutine_threadsafe(submit(),self.loop)
+            return True
+        except Exception:return False
+
     def retire_voice_activation(self,activation):
         # Mute is the end of this voice control session. Veto only C from
         # that authentic generation, not a keyboard request, earlier A/D,
@@ -320,12 +372,15 @@ class NativeFirstApplication:
                     or not voice_control_trial(activation.scope.c_trial)
                     or activation.text_only or activation.local_current()):return False
             if activation.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+                if self._c3_pause_pending is not None and self._c3_pause_pending[1] is activation:self._c3_pause_pending=None
                 self.ingress.retire_c3_voice(activation)
             else:
                 self._retire_c2_voice(activation)
             entry=self._c_observed;ref=self.native_c_prior()
+            stoppable=("scheduled","running","unknown","goal_paused","handoff") if activation.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS else ("scheduled","running","unknown")
             if (entry is not None and ref is not None and self._c_observed_voice_generation==activation.generation
-                    and entry[4]==activation.scope and entry[9] in ("scheduled","running","unknown")):
+                    and entry[4]==activation.scope and entry[9] in stoppable):
+                if activation.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:self._c3_end_requested=ref
                 self._stop_c(ref.task_id,ref.revision)
             return True
 
@@ -344,6 +399,8 @@ class NativeFirstApplication:
         h=self.host;fresh=set();targets=[];priors=[]
         candidate_id=admission.request_id;allow_new_transition=False
         if cap.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+            from computer_engine.runtime.c3_voice_control import voice_control_phrase
+            exact_continue=admission.source=="voice" and voice_control_phrase(admission.text)=="continue"
             # Outer listening is independent. An unfinished goal permits
             # both same-goal correction and a distinct new goal whose
             # model declares replace/queue. Actual input waits for old
@@ -355,17 +412,17 @@ class NativeFirstApplication:
                     if self._c3_resume_new_current(admission,scope,c_prior,starting=True):
                         candidate_id=resume.execution_ref.task_id;fresh.add(("C","new"))
                 else:
-                    if self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial):
+                    if not exact_continue and self._c3_pause_pending is None and self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial):
                         fresh.add(("C","new"))
-                    if self._c3_prior_selectable(c_prior,scope):
+                    if not exact_continue and self._c3_pause_pending is None and self._c3_prior_selectable(c_prior,scope):
                         allow_new_transition=self._c3_new_transition_permitted(c_prior,admission.request_id)
                         if allow_new_transition:fresh.add(("C","new"))
-                if resume is None and self._c3_prior_selectable(c_prior,scope):
+                if resume is None and self._c3_pause_pending is None and self._c3_prior_selectable(c_prior,scope) and (not exact_continue or self._c_observed[9]=="goal_paused" and self._c_observed_voice_generation==admission.source_generation):
                     entry=self._c_observed
                     raw=entry[11] if len(entry)>11 else ""
                     context=raw.encode()[:256].decode("utf-8","ignore") if cap.context_allowed else ""
                     targets.append(ExecutionTarget("t1",c_prior.task_id,c_prior.revision+1,
-                        frozenset({("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
+                        frozenset({("C","continue")} if exact_continue else {("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
                         native_task_id=c_prior.native_task_id,context=context,context_allowed=cap.context_allowed))
         elif cap.c_trial is not None:
             # Exact reviewed C1 input sources only; no continuation,
@@ -820,7 +877,9 @@ class NativeFirstApplication:
                             and entry[4].c_trial==C_TRIAL_GOAL_CONTINUOUS and receipt.get("v")==2)
             interrupted=(new=="interrupted" and old in ("goal_paused","unknown","handoff")
                          and entry[4].c_trial==C_TRIAL_GOAL_CONTINUOUS and receipt.get("v")==2)
-            if old not in ("scheduled","running") and not (paused_stopped or interrupted) or new==old:return True
+            requested_end=(old=="unknown" and new=="stopped" and self._c3_end_requested==ref
+                           and entry[4].c_trial==C_TRIAL_GOAL_CONTINUOUS and receipt.get("v")==2)
+            if old not in ("scheduled","running") and not (paused_stopped or interrupted or requested_end) or new==old:return True
             if self._display_key!=(entry[0],entry[2],entry[1],entry[3],entry[5]):return True
             # This is the existing scoped three-record projection. A final
             # receipt can return after an ordinary A evicted the progress
@@ -836,6 +895,14 @@ class NativeFirstApplication:
                 if feedback is not None:row["goalFeedback"]=feedback
             self.projection.conversation_status(rid,ref.task_id,ref.revision,"computer_"+("unknown" if new=="retired_unknown" else new),goal_feedback=feedback)
             self._c_observed=(*entry[:9],new,*entry[10:])
+            pending=self._c3_pause_pending
+            if new=="stopped" and self._c3_end_requested==ref:self._c3_end_requested=None
+            if pending is not None and pending[0]==ref and new not in ("running","scheduled"):
+                self._c3_pause_pending=None
+                activation,final=pending[1:]
+                if new=="goal_paused" and final is not None and voice_activation_current(activation,entry[4],self.host._interaction_consent,final.generation):
+                    # The source was already claimed exactly once. No second ASR.
+                    self.ingress._enqueue_locked(final.text,"voice",final.generation,final.epoch,final.ordinal,final)
             return True
 
     def publish_answer(self,ticket,answer,disposition):
@@ -922,10 +989,15 @@ class NativeFirstApplication:
     def stop_task(self,task_id,revision):
         # Exact scoped Stop; not a microphone mute, blanket app reset, or
         # assertion about a prior action whose readback is still unknown.
+        with self.host.lock:
+            pending=self._c3_pause_pending
+            if pending is not None and (pending[0].task_id,pending[0].revision)==(task_id,revision):self._c3_pause_pending=None
         retained=self.ingress.retained_prior_for_stop(task_id,revision)
         current_c=self.native_c_prior()
         target_c=(current_c if current_c is not None and current_c.task_id==task_id
                   and revision in (current_c.revision,current_c.revision+1) else None)
+        with self.host.lock:
+            if target_c is not None and self._c_observed is not None and self._c_observed[4].c_trial==C_TRIAL_GOAL_CONTINUOUS:self._c3_end_requested=target_c
         pending=self.ingress.stop(task_id,revision,c_prior=target_c)
         if retained is not None and current_c==retained:
             try:return self._stop_c(retained.task_id,retained.revision) is True or pending
