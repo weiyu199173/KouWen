@@ -1304,10 +1304,10 @@ class NativeFirstApplication:
             old,new=entry[9],receipt["status"]
             feedback=receipt.get("goal_feedback")
             mechanical=ref==self._c3_fenced_ref
-            if mechanical and new=="stopped":
-                # Actual native Stop closes old mechanics. In this case
-                # user did not semantically command "end"; preserve that
-                # old goal as interrupted historical context only.
+            if mechanical and new=="stopped" and self._c3_end_requested!=ref:
+                # Mechanical-only Stop closes the old execution. An exact
+                # later model end (or explicit session closure) is different
+                # and must retain its actual stopped terminal evidence.
                 new="interrupted";feedback=None
             if "goal_feedback" in receipt and (receipt.get("v")!=2 or new!="verified" or entry[4].c_trial!=C_TRIAL_GOAL_CONTINUOUS):return False
             if new=="retired_unknown" and (receipt.get("v")!=2 or entry[4].c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION):return False
