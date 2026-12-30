@@ -441,6 +441,8 @@ class FirstOwnerIPC:
         self._pending_frame_wait=pending_frame_wait
         self._supersede_unsent=supersede_unsent
         self._transfer_stops=set()
+        self._c3_claim_jobs={}
+        self._c3_claim_lock=asyncio.Lock()
         self._active={}
         self._seen={}
         self._observing=set()
@@ -499,6 +501,11 @@ class FirstOwnerIPC:
 
     def _cancel(self,e):
         e.stop.set()
+        # Retire a not-yet-entered claim worker rather than allowing a
+        # canceled queued native claim to accumulate behind the allocator.
+        claim=self._c3_claim_jobs.get(e.header["request_id"])
+        if claim is not None and claim is not asyncio.current_task() and e.state=="await_claim":
+            claim.cancel()
         # In-flight iterator observes Stop before any completion. Its actual
         # close path retains the lease until local retirement; no broad reset.
         if e.state!="running":self._retire(e)
@@ -526,6 +533,46 @@ class FirstOwnerIPC:
                 return None
             return self._reply(e,"retired",local_only=True)
         except Exception:return None
+
+    def dispatch_c3_claim(self,value):
+        # The existing authenticated session reader must not await a C
+        # physical scheduler after the model's terminal receipt. Preserve
+        # the original wire, exact entry and one native claim worker per
+        # request. Actual physical scheduler remains serialized and must
+        # independently verify every grant/lease/barrier before allocation.
+        from .chained_trial import is_c3_trial
+        from .multi_target_wire import valid_request_wire
+        rt=getattr(self.session,"_direct_owner_runtime",None)
+        if (self._closed or type(value) is not dict or value.get("v")!=2
+                or value.get("op")!="accept" or not self._multi_target
+                or not is_c3_trial(getattr(getattr(rt,"selection",None),"c_trial",None))
+                or not valid_request_wire(value)):return False
+        rid=value["request_id"];e=self._active.get(rid)
+        if (e is None or e.receipt is None or e.receipt.get("route")!="C"
+                or value["receipt_hash"]!=digest(e.receipt)
+                or any(value.get(k)!=e.reserved.get(k) for k in ("nonce","header_hash","target_set_hash"))):return False
+        if rid in self._c3_claim_jobs:return True
+        if e.state!="await_claim":return False
+        # The original bounded _active ledger limits simultaneous workers.
+        # A newer model can classify independently; only C allocation work
+        # waits this lock. No extra provider POST or alternate execution.
+        exact_request=deepcopy(value)
+        async def run():
+            try:
+                async with self._c3_claim_lock:
+                    reply=await self.receive(exact_request)
+                    if reply is not None:self.publish_ack(reply)
+            except asyncio.CancelledError:raise
+            except Exception:
+                # Existing exact retire/cancel semantics prove no success.
+                # Do not manufacture local-only retirement after allocation.
+                if self._active.get(rid) is e:self._cancel(e)
+        job=asyncio.create_task(run())
+        self._c3_claim_jobs[rid]=job
+        def done(t):
+            if self._c3_claim_jobs.get(rid) is t:self._c3_claim_jobs.pop(rid,None)
+        job.add_done_callback(done)
+        return True
 
     async def receive(self,value):
         if (type(value) is not dict or type(value.get("v")) is not int
@@ -1073,12 +1120,14 @@ class FirstOwnerIPC:
     def retire(self):
         self._closed=True
         for job in tuple(self._observing):job.cancel()
+        for job in tuple(self._c3_claim_jobs.values()):job.cancel()
         for e in list(self._active.values()):self._cancel(e)
 
     async def close(self):
         tasks=[e.task for e in self._active.values() if e.task is not None and not e.task.done()]
         tasks.extend(self._observing)
         tasks.extend(self._transfer_stops)
+        tasks.extend(self._c3_claim_jobs.values())
         self.retire()
         if tasks:await asyncio.gather(*tasks,return_exceptions=True)
         for e in list(self._active.values()):self._retire(e)

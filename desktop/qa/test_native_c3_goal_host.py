@@ -281,6 +281,68 @@ class GoalHost(unittest.TestCase):
         self.app.capture_hint(generation,412,True);time.sleep(.07)
         self.assertFalse(any(e["ordinal"]==412 for e in hints()))
 
+    def test_c3_terminal_claim_gap_does_not_block_next_voice_model_or_cancel_on_a(self):
+        from desktop.voice.test_continuous import Driver
+        self.warm();driver=Driver(self,ordered=True)
+        first="old goal has no claim receipt";question="independent ordinary question";new="new distinct goal"
+        self.writer.plans[first]=("C","new","Old synthetic goal")
+        self.writer.plans[new]=("C","new","New synthetic goal")
+        self.writer.hold_claim_text.add(first)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,side_effect=[first,question,new]):
+            src=self.open_voice(driver)
+            driver.utterance(3700,voiced=10,quiet=33)
+            rid=self.eventually(lambda:next(iter(self.writer.delayed_claims),None))
+            self.eventually(lambda:self.app.ingress._claim_lane(self.app.ingress._turns[rid]))
+            self.assertIsNone(self.app.ingress._active_turn)
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:self.answered(question),timeout=3)
+            self.assertIn(rid,self.app.ingress._turns) # old ACK still absent
+            self.assertFalse(any(c["request_id"]==rid for c in self.writer.cancelled))
+            self.assertIsNone(self.app.native_c_prior())
+            driver.utterance(3700,voiced=10,quiet=33)
+            newer=self.eventually(lambda:self.app.native_c_prior(),timeout=3)
+            self.assertNotEqual(newer.request_id,rid)
+            self.assertEqual(self.app._c_observed_goal,"New synthetic goal")
+            # Genuine old exact claim arrives only after a genuinely newer
+            # physical identity. It cannot override current foreground.
+            self.send_peer(self.writer.delayed_claims[rid])
+            self.eventually(lambda:rid not in self.app.ingress._turns)
+            self.assertEqual(self.app.native_c_prior(),newer)
+            self.assertEqual(self.app._c_observed_goal,"New synthetic goal")
+            self.send_peer(self.writer.state(rid,"running"))
+            self.send_peer(self.writer.state(rid,"stopped"))
+            self.assertEqual([r["text"] for r in self.writer.model_requests[-3:]],[first,question,new])
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+
+    def test_c3_pending_claim_retired_on_exact_voice_mute(self):
+        from desktop.voice.test_continuous import Driver
+        self.warm();driver=Driver(self,ordered=True)
+        first="old goal pending mute"
+        self.writer.plans[first]=("C","new","Old goal")
+        self.writer.hold_claim_text.add(first)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value=first):
+            src=self.open_voice(driver);driver.utterance(3700,voiced=10,quiet=33)
+            rid=self.eventually(lambda:next(iter(self.writer.delayed_claims),None))
+            self.eventually(lambda:self.app.ingress._claim_lane(self.app.ingress._turns[rid]))
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+            self.eventually(lambda:rid not in self.app.ingress._turns)
+            self.eventually(lambda:any(c["request_id"]==rid for c in self.writer.cancelled))
+            self.send_peer(self.writer.delayed_claims[rid])
+            self.native_send("ordinary keyboard after mute")
+            self.eventually(lambda:self.answered("ordinary keyboard after mute"))
+            self.assertIsNone(self.app.native_c_prior())
+
+    def test_c3_pending_claim_is_closed_on_app_shutdown(self):
+        self.warm();first="old pending on exit"
+        self.writer.plans[first]=("C","new","Old goal")
+        self.writer.hold_claim_text.add(first)
+        self.native_send(first)
+        rid=self.eventually(lambda:next(iter(self.writer.delayed_claims),None))
+        self.eventually(lambda:self.app.ingress._claim_lane(self.app.ingress._turns[rid]))
+        self.h.begin_shutdown()
+        self.eventually(lambda:self.app.ingress._closed and not self.app.ingress._turns)
+        self.assertIsNone(self.app.native_c_prior())
+
     def test_capture_failure_in_native_claim_gap_does_not_orphan_new_goal_model_admission(self):
         from desktop.voice.test_continuous import Driver
         self.warm();driver=Driver(self,ordered=True)
@@ -296,10 +358,11 @@ class GoalHost(unittest.TestCase):
             # Model accepted and native peer has its actual scheduled
             # identity, but the Host has not consumed the claim. Reproduce
             # real source retirement while original await is in the gap.
-            self.assertTrue(self.app.ingress._active_turn.accepted)
+            self.assertTrue(self.app.ingress._turns[rid].accepted)
+            self.assertTrue(self.app.ingress._claim_lane(self.app.ingress._turns[rid]))
             self.assertIsNone(self.app.native_c_prior())
             self.assertTrue(src.stop("capture_failed"));self.assertTrue(src.join(2))
-            self.eventually(lambda:self.app.ingress._active_turn is None)
+            self.eventually(lambda:rid not in self.app.ingress._turns)
             self.eventually(lambda:any(c["request_id"]==rid for c in self.writer.cancelled))
             self.assertIsNone(self.app.native_c_prior())
             self.assertIsNone(self.app._c_trial_claim)

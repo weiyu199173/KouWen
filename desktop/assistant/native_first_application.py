@@ -153,6 +153,7 @@ class NativeFirstApplication:
         self._dsh_retired_on_shutdown=False
         self._last_selected=None;self._last_cap=None;self._last_selection=None
         self._physical_detached=False;self._enable_intent_only=enable_intent_only
+        self._c_observed_seq=0  # newest exact native claim; older delayed ACK historical only
         self._c_observed=None  # last typed native receipt, scoped to this selected execution owner only
         self._c_observed_voice_generation=None
         self._c_observed_voice_activation=None
@@ -1120,6 +1121,11 @@ class NativeFirstApplication:
                             # A continued goal keeps the original full
                             # identity/goal, not the short "continue" final.
                             if fact is None or type(fact.goal) is not str:return
+                            if ticket.input.request_seq<self._c_observed_seq:
+                                # This actual older physical claim is only
+                                # historical. It cannot replace newer exact
+                                # current owner state or claim latch.
+                                return
                             old=self._c_observed;goal=fact.goal
                             if p.suspended_resume is not None:
                                 parked=p.suspended_resume
@@ -1157,6 +1163,7 @@ class NativeFirstApplication:
                         self._c_observed_goal=goal;self._c3_user_paused=None
                         if p.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
                             self._c_trial_claim=value.request_id
+                            self._c_observed_seq=ticket.input.request_seq
                         if self._c_observed_voice_generation is not None and not self._voice_c_live(ticket.input,p.scope,p.consent):
                             self._stop_c(value.task_id,value.revision)
                 self.projection.report(ticket,status,value)

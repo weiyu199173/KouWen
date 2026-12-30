@@ -314,7 +314,7 @@ class DirectNativeLauncher:
         a=s.application
         if a is None or not self.os_permission(s.scope):return False
         t=a.ingress._turns.get(ticket.binding.request_id)
-        return bool(t is not None and t is a.ingress._active_turn and t.ticket is ticket and t.accepted
+        return bool(t is not None and (t is a.ingress._active_turn or a.ingress._claim_lane(t)) and t.ticket is ticket and t.accepted
                     and not t.veto.is_set() and ticket.selection.target.route=="C")
     def _stop_c(self,s,task_id,revision):
         a=s.application

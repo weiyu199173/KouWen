@@ -63,6 +63,37 @@ class NoFrameHost(unittest.TestCase):
         self.addCleanup(lambda:__import__('asyncio').run(self.client.aclose()))
     def frame(self,n=1):
         self.launcher.loop.call_soon_threadsafe(self.writer.push,dict(type="frame",sent=True,frame_seq=n))
+    def test_native_claim_wait_and_new_voice_intent_use_one_pinned_cloud_path(self):
+        from desktop.voice.test_continuous import Driver
+        from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess
+        old="old C awaiting native receipt";question="question while old physical claim is pending"
+        new="replace with independent goal";goal="Open calculator after pending physical claim"
+        self.writer.plans[old]=("C","new","Old synthetic goal")
+        self.writer.hold_claim_text.add(old)
+        self.outputs[question]='{"v":2,"route":"A","disposition":"ready"}\nanswer while physical claim pending'
+        self.outputs[new]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=goal))
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,side_effect=[old,question,new]):
+            driver=Driver(self,ordered=True);src=self.open_voice(driver)
+            driver.utterance(3700,voiced=10,quiet=33)
+            rid=self.eventually(lambda:next(iter(self.writer.delayed_claims),None))
+            self.eventually(lambda:self.app.ingress._claim_lane(self.app.ingress._turns[rid]))
+            # The real native reader responds unavailable before POST while
+            # its sole physical permit is held. Same pinned provider's
+            # intent-only path sees the original new final, once.
+            self.writer.blind=True
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:any(r.get("text")=="answer while physical claim pending" for r in self.app.projection.view()),timeout=3)
+            self.assertEqual(self.calls,[question]);self.assertIn(rid,self.app.ingress._turns)
+            self.assertFalse(any(c["request_id"]==rid for c in self.writer.cancelled))
+            driver.utterance(3700,voiced=10,quiet=33)
+            kept=self.eventually(lambda:self.app.ingress._intent_wait,timeout=3)
+            self.assertEqual(kept.goal,goal);self.assertEqual(self.calls,[question,new])
+            self.assertEqual(len(self.writer.model_requests),self.initial+1)
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+            self.eventually(lambda:rid not in self.app.ingress._turns)
+            self.assertIsNone(self.app.ingress._intent_wait)
+            self.assertIsNone(self.app.native_c_prior())
+
     def test_keyboard_answer_during_frame_outage(self):
         self.writer.blind=True;self.outputs["question"]='{"v":2,"route":"A","disposition":"ready"}\nreal text-only answer'
         self.native_send("question")

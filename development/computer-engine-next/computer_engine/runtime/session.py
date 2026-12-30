@@ -264,6 +264,7 @@ class ComputerSession(TargetedStopMixin,Session):
             if len(msg.encode("utf-8"))>131072:
                 raise ValueError("oversize first request")
             event=json.loads(msg,object_pairs_hook=strict_pairs)
+            if self._first_ipc.dispatch_c3_claim(event['data']):return None
             reply=await self._first_ipc.receive(event['data'])
             if reply is not None and not self._first_ipc.publish_ack(reply):return None
             return reply

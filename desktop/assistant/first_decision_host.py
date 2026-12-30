@@ -172,6 +172,7 @@ class _Turn:
     request_sent:bool=False
     terminal_seen:bool=False
     accepted:bool=False
+    claim_pending:bool=False  # exact C3 terminal model; independent native claim receipt lane
     c3_declined:bool=False  # exact local-only native retirement before claim
     deferred:bool=False
     stopped_c:bool=False
@@ -358,7 +359,7 @@ class HostFirstIngress:
 
     def _enqueue_locked(self,text,source,generation,epoch,ordinal,receipt,*,kept=None,offline=False):
         scope=self._offline_scope() if offline and self._offline_scope is not None else self.selected()
-        if (scope is None or not offline and not self.ready(scope) or len(self._turns)>=MAX_ACTIVE
+        if (scope is None or not offline and not self.ready(scope) or sum(not t.claim_pending for t in self._turns.values())>=MAX_ACTIVE
                 or self._seq>=2**63-2):return False
         self._seq+=1
         now=self._now()
@@ -553,9 +554,26 @@ class HostFirstIngress:
             t=self._turns.get(header.get("request_id")) if type(header) is dict else None
             return t is not None and t is self._active_turn and t.header==header and self._live(t)
 
+    def _claim_lane(self,t):
+        # Original authenticated turn remains in the exact ledger. This
+        # fact only changes reply demux/scheduling, never grants input.
+        return (t.claim_pending and t.accepted and t.terminal_seen
+                and t.ticket.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
+                and self._turns.get(t.ticket.binding.request_id) is t)
+
+    def _begin_claim_lane_locked(self,t):
+        if (t is not self._active_turn or not t.accepted or not t.terminal_seen
+                or t.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or self.gateway is not None
+                or not self.host._native_direct_only):return False
+        t.claim_pending=True
+        self._active_turn=None
+        self._mark(t,"claimPending")
+        self._advance_locked()
+        return True
+
     def _finish_queued_locked(self,t,status="queue_retired"):
         rid=t.ticket.binding.request_id
-        if self._turns.get(rid) is not t or t is self._active_turn:return
+        if self._turns.get(rid) is not t or t is self._active_turn or self._claim_lane(t):return
         if t.ticket.input.retained_new is not None:
             self._finish_resume_new(t.ticket.input.retained_new,"computer_update_unverified")
         if t.expiry is not None:t.expiry.cancel();t.expiry=None
@@ -569,7 +587,7 @@ class HostFirstIngress:
 
     def _expire_queued(self,t):
         with self.host.lock:
-            if t is not self._active_turn and self._turns.get(t.ticket.binding.request_id) is t:
+            if t is not self._active_turn and not self._claim_lane(t) and self._turns.get(t.ticket.binding.request_id) is t:
                 if self._now()>=t.ticket.binding.deadline_ns or t.veto.is_set():
                     try:self._finish_queued_locked(t)
                     finally:self._advance_locked()
@@ -577,6 +595,7 @@ class HostFirstIngress:
     def _advance_locked(self):
         if self._closed or self._active_turn is not None:return
         for t in tuple(self._turns.values()):
+            if self._claim_lane(t):continue
             offline=(self._physical_detached and not t.request_sent and t.ticket.input.intent_plan is None
                      and t.ticket.input.retained_new is None and self._intent_live(t.ticket) and not t.veto.is_set())
             if not offline and (not self._refresh_queued_c3_locked(t) or not self._live(t)):
@@ -670,7 +689,7 @@ class HostFirstIngress:
         # Only a fresh native reserve can make this sealed intent executable.
         # Frame event is a wakeup hint, not visual or physical authority.
         k=self._intent_wait
-        if self._physical_detached or k is None or self._active_turn is not None or self._turns or not self._intent_frame_cue:return
+        if self._physical_detached or k is None or self._active_turn is not None or any(not self._claim_lane(t) for t in self._turns.values()) or not self._intent_frame_cue:return
         self._intent_frame_cue=False
         if self._now()>=k.deadline or not self._intent_live(k.original):
             self._intent_wait=None;return
@@ -749,7 +768,7 @@ class HostFirstIngress:
                 # The ordered native claim may be queued but the Host has
                 # not resumed its await yet. Keep only bounded metadata,
                 # never allow a progress receipt to create a claimed target.
-                if (t is not None and t is self._active_turn and t.accepted
+                if (t is not None and (t is self._active_turn or self._claim_lane(t)) and t.accepted
                         and t.reserved is not None and r["nonce"]==t.reserved["nonce"]
                         and r["header_hash"]==digest(t.header) and r["v"]==t.header["v"]
                         and r.get("target_set_hash")==t.header.get("target_set_hash")
@@ -772,7 +791,7 @@ class HostFirstIngress:
             return True
         with self.host.lock:
             t=self._turns.get(r["request_id"])
-            if (t is None or t is not self._active_turn or r["v"]!=t.header["v"]
+            if (t is None or (t is not self._active_turn and not self._claim_lane(t)) or r["v"]!=t.header["v"]
                     or r.get("target_set_hash")!=t.header.get("target_set_hash")
                     or r["header_hash"]!=digest(t.header) or
                     t.reserved is not None and r.get("nonce")!=t.reserved["nonce"] and not (
@@ -1008,7 +1027,7 @@ class HostFirstIngress:
                     # Cancel its exact nonce; no unrelated turn retirement.
                     t.veto.set()
                     try:
-                        if t is self._active_turn:
+                        if t is self._active_turn or self._claim_lane(t):
                             self.loop.call_soon_threadsafe(lambda turn=t:asyncio.create_task(self._cancel(turn)))
                         else:self.loop.call_soon_threadsafe(self._expire_queued,t)
                     except RuntimeError:pass
@@ -1065,7 +1084,7 @@ class HostFirstIngress:
                 if t.ticket.input.retained_new is not None:
                     self._finish_resume_new(t.ticket.input.retained_new,"computer_update_stopped")
                 try:
-                    if t is self._active_turn:
+                    if t is self._active_turn or self._claim_lane(t):
                         self.loop.call_soon_threadsafe(lambda turn=t:asyncio.create_task(self._cancel(turn)))
                     else:self.loop.call_soon_threadsafe(self._expire_queued,t)
                 except RuntimeError:pass
@@ -1287,6 +1306,11 @@ class HostFirstIngress:
                          and target.alias not in t.target_veto))
         try:
             with self.host.lock:
+                if (route=="C" and tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
+                        and sum(self._claim_lane(x) for x in self._turns.values())>=MAX_ACTIVE):
+                    # Model already understood this final. Bound only
+                    # physical pending receipt memory, not model admission.
+                    self._status(t,"blocked_owner_input");return False
                 plan=tkt.input.intent_plan
                 if plan is not None and (route!="C" or rel!=plan.decision.relation or receipt.get("goal")!=plan.goal
                         or receipt.get("target_alias")!=plan.decision.alias
@@ -1318,7 +1342,10 @@ class HostFirstIngress:
                 if route=="C" or route=="A" and receipt.get("disposition") in ("pause","end"):
                     self._intent_wait=None
             await self._send(t,message)
+            if route=="C" and tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+                with self.host.lock:self._begin_claim_lane_locked(t)
             reply=await self._next(t)
+            if route=="C":self._mark(t,"claimReceipt")
             with self.host.lock:
                 from .native_c_trial import native_focus_trial
                 if (route=="C" and (tkt.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
@@ -1411,7 +1438,7 @@ class HostFirstIngress:
             turns=list(self._turns.values())
             for t in turns:
                 t.veto.set()
-                if t is not self._active_turn:
+                if t is not self._active_turn and not self._claim_lane(t):
                     try:self._finish_queued_locked(t)
                     except Exception:pass
         await asyncio.gather(*(self._cancel(t) for t in turns if t.task is not None),return_exceptions=True)

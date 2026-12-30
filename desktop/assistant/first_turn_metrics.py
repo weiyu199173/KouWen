@@ -14,7 +14,7 @@ class FirstTurnMetrics:
     """
     CAP=128
     EVENTS=frozenset(("admitted","drive","reserved","requestWriteStart","requestWritten","submitted","routeHint",
-        "terminalA","terminalC","terminalD","claimedA","claimedC","claimedD","scheduledC",
+        "terminalA","terminalC","terminalD","claimPending","claimReceipt","claimedA","claimedC","claimedD","scheduledC",
         "deferredC","publishedA","submittedD","unknownD","deniedD","unavailable","nonterminal",
         "cancelled","queuedRetired","unknown","rejected","replyDeltaCoalesced","replyQueueFull",
         "replyWaitRetired","replyWaitDeadline","replyWaitAuthorityLost","replyStreamMismatch",
@@ -22,6 +22,7 @@ class FirstTurnMetrics:
     SPANS=(("admitted","drive","queue"),("drive","reserved","reserveIPC"),
         ("requestWriteStart","routeHint","requestToRoute"),("requestWriteStart","terminalA","requestToA"),
         ("requestWriteStart","terminalC","requestToC"),("requestWriteStart","terminalD","requestToD"),
+        ("terminalC","claimPending","terminalCToAcceptWritten"),("claimPending","claimReceipt","nativeClaimWait"),
         ("admitted","publishedA","admitToAPublished"),("admitted","scheduledC","admitToCScheduled"),
         ("admitted","submittedD","admitToDSubmitted"),("claimedD","submittedD","dSubmit"),
         ("voiceSealed","routeHint","voiceSealToRoute"),("voiceObserved","publishedA","voiceObservedToAPublished"),
