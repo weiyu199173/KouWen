@@ -529,7 +529,12 @@ class SessionSeed:
                 witness=(f.create_c3_target_witness(self.binding,frame,cmd,identity=i,max_age_ns=self.lease._age)
                     if c3 else f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
                                                    identity=i,max_age_ns=self.lease._age))
-                if not callable(witness):return recover(frame,i,"c2TargetRejected") if c3 else reject("c2TargetRejected")
+                if not callable(witness):
+                    if self.c3_window_keyboard_profile() and (key_nav_command(cmd) or window_keyboard_command(cmd)):
+                        self._c2_count("continuation","c3DesktopKeyboardScopeUnavailable")
+                    return recover(frame,i,"c2TargetRejected") if c3 else reject("c2TargetRejected")
+                if self.c3_window_keyboard_profile() and (key_nav_command(cmd) or window_keyboard_command(cmd)):
+                    self._c2_count("continuation","c3DesktopKeyboardScopeCurrent")
                 focus=None
             else:
                 focus=self.scoped_focus_for(frame,cmd)
@@ -715,7 +720,7 @@ class SessionSeed:
                 from .native_key_nav import key_nav_command,key_nav_receipt_matches,window_keyboard_command,window_keyboard_receipt_matches
                 if (ok and self.c3_window_keyboard_profile() and window_keyboard_command(self._c2_action_cmd)
                         and not window_keyboard_receipt_matches(self._c2_action_cmd,reply)):
-                    self._c2_count("native","c3WindowKeyboardReceiptRejected");return
+                    self._c2_count("native","c3DesktopKeyboardReceiptRejected");return
                 if (ok and key_nav_command(self._c2_action_cmd)
                         and not key_nav_receipt_matches(self._c2_action_cmd,reply)):
                     self._c2_count("native","c3KeyNavReceiptRejected")
