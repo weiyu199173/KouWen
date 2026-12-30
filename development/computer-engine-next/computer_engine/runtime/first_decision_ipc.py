@@ -510,6 +510,23 @@ class FirstOwnerIPC:
         return {"v":1,"op":op,"request_id":e.reserved["request_id"],
                 "nonce":e.reserved["nonce"],"header_hash":e.reserved["header_hash"],**data}
 
+    def _c3_preallocation_retired(self,e,m):
+        """Actual completed C decision, exact authenticated accept, no C
+        scheduler invocation/transfer yet. This receipt does not attest old
+        input release, goal effect, or any new allocation. It prevents a
+        physical-frame/claim failure from occupying the Host model FIFO.
+        """
+        try:
+            from .chained_trial import is_c3_trial
+            rt=getattr(self.session,"_direct_owner_runtime",None)
+            if (e.header.get("v")!=2 or not is_c3_trial(getattr(getattr(rt,"selection",None),"c_trial",None))
+                    or e.state not in ("await_claim","claiming") or e.execution_barrier is not None
+                    or e.receipt is None or e.receipt.get("route")!="C" or m.get("receipt_hash")!=digest(e.receipt)
+                    or self._active.get(e.header["request_id"]) is not e or self._closed or self._channel() is not True):
+                return None
+            return self._reply(e,"retired",local_only=True)
+        except Exception:return None
+
     async def receive(self,value):
         if (type(value) is not dict or type(value.get("v")) is not int
                 or value["v"] not in (1,2) or value["v"]==2 and not self._multi_target):
@@ -553,8 +570,9 @@ class FirstOwnerIPC:
             self._cancel(e)
             return self._reply(e,"retired",local_only=True)
         if not self._live(e):
+            reply=self._c3_preallocation_retired(e,value) if op=="accept" else None
             self._cancel(e)
-            return None
+            return reply
         if op=="request" and exact(value,base|{"text","context"}):
             return self._request(e,value)
         if op=="accept" and validate(value):
@@ -906,13 +924,13 @@ class FirstOwnerIPC:
             exact_accept=accept_message(e.header,e.reserved,e.receipt,retained_final=token,
                 retained_goal_deadline_ns=m.get("direct_accept",{}).get("retained_goal_deadline_ns"))
             if (m!=exact_accept or not callable(e.reservation.accept_authority)
-                    or e.reservation.accept_authority(deepcopy(exact_accept["direct_accept"]),r) is not True):return None
+                    or e.reservation.accept_authority(deepcopy(exact_accept["direct_accept"]),r) is not True):return self._c3_preallocation_retired(e,m)
             a=e.reservation.authority(e.binding)
-            if type(a) is not Authority or a.binding!=e.binding or not self._live(e):return None
+            if type(a) is not Authority or a.binding!=e.binding or not self._live(e):return self._c3_preallocation_retired(e,m)
             grants=()
             target=env.target(p.alias)
             if p.route!="A":
-                if target is None or p.relation!=a.accepted_relation:return None
+                if target is None or p.relation!=a.accepted_relation:return self._c3_preallocation_retired(e,m)
                 grants=(TargetGrant(target,p.route,p.relation,computer_allowed=a.computer_allowed,
                        input_allowed=a.input_allowed,dsh_allowed=a.dsh_allowed,dsh_create_allowed=a.dsh_create_allowed),)
             def target_current(bound,selected,relation):
@@ -927,14 +945,14 @@ class FirstOwnerIPC:
                 return r.lease is not None and e.binding.frame_identity==identity and r.lease.original_for_owner() is not None
             claim=r.turn.claim(TargetAuthority(env,a.model_allowed,a.image_allowed,grants),
                      now_ns=self._now(),target_current=target_current,frame_current=frame_current)
-            if claim is None or not self._live(e):return None
+            if claim is None or not self._live(e):return self._c3_preallocation_retired(e,m)
             native_ref=None
             if p.route=="C":
                 # Same real C scheduler receives exact selected ExecutionRef
                 # alongside original request Binding/frame, not rewritten b.
                 from .c_scheduler import CDispatchReceipt,CExecutionBarrier,NativeCTaskRef
+                if token is not None and len(self._observing)>=MAX_ACTIVE:return self._c3_preallocation_retired(e,m)
                 barrier=e.execution_barrier=CExecutionBarrier()
-                if token is not None and len(self._observing)>=MAX_ACTIVE:return None
                 accepted=self._accept_c(r,claim,barrier)
                 if inspect.isawaitable(accepted):accepted=await accepted
                 if type(accepted) is not CDispatchReceipt:return None
@@ -949,7 +967,8 @@ class FirstOwnerIPC:
                     c2=(accepted.status=="owner_input_unavailable" and p.alias=="new"
                         and p.relation=="new" and token is None and is_chain_trial(trial))
                     if ((c3 or c2) and accepted.native_ref is None and accepted.job is None
-                            and barrier.pending and not barrier.bound and self._live(e)):
+                            and barrier.pending and not barrier.bound and self._active.get(e.header["request_id"]) is e
+                            and not self._closed and self._channel() is True):
                         return self._reply(e,"retired",local_only=True)
                     return None
                 if accepted.status=="deferred":
@@ -995,7 +1014,7 @@ class FirstOwnerIPC:
                 if self._retire(e,transfer=True) is not True:return None
                 return reply
             return owner_claimed(e.header,e.reserved,e.receipt,claim)
-        except (ValueError,TypeError,AttributeError):return None
+        except (ValueError,TypeError,AttributeError):return self._c3_preallocation_retired(e,m)
         finally:self._retire(e)
 
     def bind_output(self,emit):

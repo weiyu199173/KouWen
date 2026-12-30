@@ -175,7 +175,7 @@ class DirectCScheduler:
                 if (not orphan_ready and (permit.runtime._c3_new_goal is not None or old is not None and (
                         getattr(old[3]._c3_goal,"state",None) not in ("completed","stopped","interrupted")
                         or getattr(old[3],"_c3_terminal_status",None) not in ("verified","stopped","interrupted")))):
-                    if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalPriorMismatch")
+                    if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalNewNeedsReplacement")
                     return reject("exact replacement transition required for prior goal","owner_input_unavailable")
             if c2 and (not c3 or d.relation=="new") and not (slot is not None and slot.handoff is not None):
                 from .c2_quiescence import new_c_issue
@@ -211,7 +211,7 @@ class DirectCScheduler:
                     if (old is None or old[1]!=previous or old[3].binding.authority_epoch!=b.authority_epoch
                             or old[3]._owner is not o or getattr(old[3]._c3_goal,"selection",None) is not permit.runtime.selection
                             or old[3]._c3_goal.state in ("completed","stopped","interrupted")):
-                        if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalPriorMismatch")
+                        if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3PhysicalStaleContinuation")
                         return reject("stale old context cannot authorize native continuation","owner_input_unavailable")
                 if c3 and h["source"]=="voice" and suspended is None:
                     old=permit.runtime._c2_last_transfer
