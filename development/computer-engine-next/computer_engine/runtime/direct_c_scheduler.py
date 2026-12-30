@@ -163,7 +163,7 @@ class DirectCScheduler:
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")
-            suspended=permit._c3_resume_suspended
+            suspended=permit._c3_resume_suspended if c3 else None
             if suspended is not None:
                 from .c3_suspended_goals import latest_physical_terminal
                 from .c2_quiescence import new_c_issue
