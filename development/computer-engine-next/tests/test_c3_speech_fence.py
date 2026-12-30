@@ -77,9 +77,21 @@ class SpeechFence(SelectedGoal):
         rt.connection_hint(hint)
         rt.connection_hint(dict(hint,active=False))  # ordinary answer already decided
         self.assertFalse(rt.speech_hold_active(seed))
-        self.release_continuation.set()
-        async with asyncio.timeout(2):
-            while not self.plan_count or getattr(seed,"_kouwen_c3_speech_veto",None) is None:await asyncio.sleep(.005)
+        # The real reobserver consumes and clears the veto synchronously.
+        # Observe that edge, not a flag that may live for less than one poll.
+        from unittest.mock import patch
+        from computer_engine.runtime import c3_speech_fence as fence
+        original=fence.reobserve_unposted
+        discarded=asyncio.Event()
+        async def observe(actual,brain):
+            self.assertIs(actual,seed)
+            self.assertIsInstance(actual._kouwen_c3_speech_veto,fence.SpeechVeto)
+            discarded.set()
+            return await original(actual,brain)
+        with patch.object(fence,"reobserve_unposted",observe):
+            self.release_continuation.set()
+            await asyncio.wait_for(discarded.wait(),2)
+        self.assertTrue(self.plan_count)
         self.assertEqual(len(self.physical()),1)
         await self.frame("cyan",self.at+.15);await self.native_state()
         await self.finish()
