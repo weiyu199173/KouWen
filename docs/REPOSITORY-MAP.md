@@ -1,5 +1,7 @@
 # KouWen · 仓库文件分区与文档索引
 
+**2026-12-31 当前实证入口：** [C3 真人里程碑](C3-LIVE-MILESTONE-20261231.md)，[集成与软件验证](C3-LINUX-INTEGRATION-20261231.md)。从最新 main 开发；检查点分支为只读回退证据，旧 R9、C1/C2 及实验文件不作现行目标路径。
+
 此索引解决“代码在哪里、哪些资料仍可作为开发依据”。它不定义新需求，也不复制开发计划。以 [START-HERE](../START-HERE.md) 开始；[CORE](../CORE.md) 决定产品要求，[PROJECT-STATUS](PROJECT-STATUS.md) 是主线实证状态，[TASKS](../TASKS.md) 是七阶段 × 八小目标唯一编号、当前优先级和验收。文件路径为仓库相对路径。原 [xukong-kouwen](https://github.com/weiyu199173/xukong-kouwen) 为只读存档，禁止在其中进行新的开发。
 
 **07:24 全库文档交叉复核：** 以 b72473e（102 份已跟踪 Markdown 含中文旧兼容页）为基线，复查启动/贡献/模型优先/许可、桌面/声源/原生/任务与 QA 当前入口、历史阶段计划和固定实验。现行入口统一跳转 CORE/TASKS/PROJECT-STATUS、交互与 NOCA 评估；历史实验/USB兼容/官网快照不重写其证据。未来每个小步按用户要求在真实可见入口验证后更新受影响说明。

@@ -1,5 +1,7 @@
 # 虚空叩问 · 自主开发
 
+**2026-12-31 接手优先级（负责人已确认）：** 从最新可信 main 的 [START-HERE](START-HERE.md) 和 [C3 真人里程碑](docs/C3-LIVE-MILESTONE-20261231.md) 开始；先核对冻结点与实际运行源，再读 CORE、TASKS、实证状态。C1/C2、旧 Stage 9、旧 DSH 入口是历史及回归材料，不是新开发默认。C3 成功链路不可因坐标问题重构；当前明确冻结，待负责人讨论确认才继续。后续由新独立分支修正坐标，对真实权限、输入释放、Stop、A/C/ASR、原 VIS 与标记保留回归。不得把设备 ACK 当业务完成、把软件测试当真人验收。
+
 ## 接手与合入职责
 
 **全界面 VIS（2026-12-30）：** 当前原生向导、键盘、权限、菜单与 Web 桌宠表面均消费 [唯一界面 token](docs/echo/tokens.json) 和 [共享界面规范](docs/VIS-INTERFACE-SYSTEM-20261229.md)。仅 `desktop/qa/native_startup_guide.py` 是当前 GUI 引导，不恢复历史单页/旧渲染器或复制私有配色表。原 native_direct_entry 仅为可信执行接缝与开发诊断，不要求普通用户手填长指纹。
