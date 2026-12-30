@@ -455,10 +455,14 @@ class InteractionActivation:
         # microphone generation and mute. Actual native OS/target/task
         # authority remains an additional witness, never inferred here.
         return self.controller.owner_scope_current(self)
-    def owner_lost(self):
+    def owner_lost(self,*,physical_loss=False):
         # Trusted actual owner monitor detected OS/peer loss. This exact
         # witness can retire only its own original execution generation.
-        return self.controller.owner_lost(self)
+        return self.controller.owner_lost(self,physical_loss=physical_loss)
+    def dialogue_current(self):
+        # The direct C3 text/audio decision lane may remain available
+        # while its physical owner is retiring. Never an input grant.
+        return self.controller.dialogue_current(self)
     def authority_current(self):
         # Not for PortAudio callbacks. Recheck the private persisted version
         # and current provider/OS scope before any media/execution admission.
@@ -473,12 +477,14 @@ class NativeInteractionConsent:
     """
     def __init__(self,app,owner,*,selected,ready,os_permission,start,retire,released,
                  preflight=None,prepare=None,revoke_owner=None,owner_released=None,
-                 current_ready_scope=None,current_preflight_scope=None):
+                 current_ready_scope=None,current_preflight_scope=None,dialogue_scope_current=None):
         if (type(owner) is not object or not all(callable(x) for x in (selected,ready,os_permission,start,retire,released))
                 or (preflight is None)!=(prepare is None)
                 or preflight is not None and not all(callable(x) for x in (preflight,prepare))
                 or (current_ready_scope is not None or current_preflight_scope is not None) and (
                     prepare is None or not callable(current_ready_scope) or not callable(current_preflight_scope))
+                or dialogue_scope_current is not None and (prepare is None or revoke_owner is None
+                                                            or not callable(dialogue_scope_current))
                 or (revoke_owner is None)!=(owner_released is None)
                 or revoke_owner is not None and not all(callable(x) for x in (revoke_owner,owner_released))):
             raise ValueError("exact trusted native owner required")
@@ -492,6 +498,9 @@ class NativeInteractionConsent:
         # No persisted approval, timeout or positive cache comes from them.
         self._current_ready_scope=current_ready_scope
         self._current_preflight_scope=current_preflight_scope
+        # Only a trusted actual installed Host can supply an independent
+        # text-intent ingress. With no such ingress keep old lifecycle.
+        self._dialogue_scope_current=dialogue_scope_current
         self._revoke_owner,self._owner_released=revoke_owner,owner_released
         self._owner_authority=None;self._owner_retirement=None;self._owner_release_unknown=None
         self._lock=threading.RLock();self._active=None;self._busy=None;self._generation=0
@@ -600,12 +609,46 @@ class NativeInteractionConsent:
             self._request_owner_retirement(reason,expected=a)
         return valid
 
-    def owner_lost(self,a):
+    def dialogue_lane_available(self,scope):
+        # Independent first-intent ingress, not a screen/input grant.
+        return (scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and self._dialogue_scope_current is not None
+                and self._yes(self._dialogue_scope_current,scope))
+
+    def dialogue_current(self,a):
+        # Legacy paths and unbound C3 retain their original full checks.
+        if not self.dialogue_lane_available(a.scope):return self.current(a)
+        def still_live():
+            with self._lock:
+                return (a is self._active and not self._closed and not self._durable_unknown
+                        and not a.preparing and not a.text_only and a.local_current())
+        if not still_live():return False
+        stored=self._fresh_scope_state(a,still_live)
+        # Fresh exact durable scope/receiver review, not a cached positive
+        # or a synthetic owner. Actual Capture owns the microphone itself.
+        valid=stored=="current" and self._preflight_matches(a.scope) and self.dialogue_lane_available(a.scope)
+        if not still_live():return False
+        if valid:return True
+        with self._lock:
+            if a is not self._active or not a.local_current():return False
+            retire=self._retire_locked(a)
+        self._request_owner_retirement("authority_unconfirmed" if stored in ("busy","unavailable") else "authority_lost")
+        if retire is not None:self._yes(self._retire,retire)
+        return False
+
+    def owner_lost(self,a,*,physical_loss=False):
         with self._lock:
             if a is not self._owner_authority:return False
+            active=self._active
+        # Only a diagnosed physical transport loss (not a changed/unknown
+        # review), exact current same-scope mic and real independent ingress.
+        # Otherwise original complete retirement remains.
+        if (physical_loss is True and active is not None and active.scope==a.scope
+                and active.revision==a.revision and self.dialogue_lane_available(active.scope)
+                and self.dialogue_current(active)):
+            return self._request_owner_retirement("native_owner_lost_keep_dialogue",expected=a,preserve_dialogue=active)
         return self._request_owner_retirement("native_owner_lost",expected=a)
 
-    def _request_owner_retirement(self,reason,*,retry=False,expected=None):
+    def _request_owner_retirement(self,reason,*,retry=False,expected=None,preserve_dialogue=None):
         # Set the local authority veto before asking the exact process
         # owner to Stop. Callbacks must be bounded/nonblocking and idempotent.
         with self._lock:
@@ -616,10 +659,26 @@ class NativeInteractionConsent:
                 if not retry:return True
                 a=self._owner_retirement;retire=None
             else:
-                self._owner_retirement=a;self._serial+=1
                 active=self._active
-                retire=self._retire_locked(active) if active is not None and active.scope==a.scope and active.revision==a.revision else None
+                keep=(reason=="native_owner_lost_keep_dialogue" and preserve_dialogue is not None
+                      and active is preserve_dialogue and active.scope==a.scope and active.revision==a.revision
+                      and not self._closed and not self._durable_unknown and not active.preparing
+                      and not active.text_only and active.local_current())
+                self._owner_retirement=a
+                if keep:
+                    # Veto the entire old physical owner before cleanup;
+                    # do not touch the independently authorized mic epoch.
+                    retire=None
+                else:
+                    self._serial+=1
+                    retire=self._retire_locked(active) if active is not None and active.scope==a.scope and active.revision==a.revision else None
+                    if reason=="native_owner_lost_keep_dialogue":reason="native_owner_lost"
         notified=self._yes(self._revoke_owner,a,reason)
+        if not notified and reason=="native_owner_lost_keep_dialogue":
+            with self._lock:
+                if self._active is preserve_dialogue:
+                    self._serial+=1
+                    retire=self._retire_locked(preserve_dialogue)
         if retire is not None:self._yes(self._retire,retire)
         return notified
 

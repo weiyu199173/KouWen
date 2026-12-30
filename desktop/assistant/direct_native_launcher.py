@@ -109,6 +109,7 @@ class _Owned:
     release_unknown:bool=False    # reaped != actual confirmed input release
     retire_dsh:bool=False          # explicit scope/profile/app retirement only
     closing:object=None
+    dialogue_detached:bool=False
 
 class DirectNativeLauncher:
     # Metadata refresh is local authenticated official IPC only, never a
@@ -126,6 +127,10 @@ class DirectNativeLauncher:
         self.profile=host.assistant;self.project=host.dsh_project
         self.owner=object();self.access=None if direct else OfficialOwnerAccess(gateway)
         self.lock=threading.RLock();self.state=None;self.closed=False;self._loop_stop_requested=False
+        # Launcher-lifetime logical ingress (explicitly bound by the actual
+        # Host assembly, never selected by model, user text or renderer).
+        # No callback => preserve the existing complete-retirement path.
+        self._offline_intent=None;self._offline_retire=None;self._offline_available=None;self._offline_detach=None;self._voice_highwater=None
         self._meta=None;self._meta_at=0.
         self.loop=asyncio.new_event_loop()
         # Keep the actual owned-process cleanup alive on ordinary app exit.
@@ -223,6 +228,53 @@ class DirectNativeLauncher:
         # Exact local config, metadata and original artifact verification.
         # No permission file writes, capture, provider request or subprocess.
         return self.selected()==scope and self._base_current()
+    def bind_offline_intent(self,handler,retire,available,detach):
+        """Private installed Host intent arbiter, never a native-input grant.
+
+        Handler is responsible for strict same-receiver model intent,
+        one-send ledger and logical projection; it must not route an input
+        through the retired owner. Retire cancels that independent carrier.
+        """
+        if (self.config.c_trial!=C_TRIAL_GOAL_CONTINUOUS or self.gateway is not None
+                or not all(callable(x) for x in (handler,retire,available,detach)) or not self._base_current()):return False
+        with self.lock:
+            if self.closed or self._offline_intent is not None:return False
+            self._offline_intent,self._offline_retire=handler,retire
+            self._offline_available,self._offline_detach=available,detach
+            return True
+
+    def dialogue_scope_current(self,scope):
+        # Positive *configured text/ASR path* and same scope only. Actual
+        # durable review remains separately freshly checked by consent.
+        with self.lock:available=self._offline_available
+        return (available is not None and self.config.c_trial==C_TRIAL_GOAL_CONTINUOUS
+                and self._base_current() and self.selected()==scope and self.gateway is None
+                and available(scope) is True)
+
+    def _clear_offline_binding(self,reason):
+        with self.lock:
+            retire=self._offline_retire
+            self._offline_intent=self._offline_retire=self._offline_available=self._offline_detach=None
+        if retire is not None:
+            try:retire(reason)
+            except Exception:pass
+
+    def _physical_scope_matches_or_absent(self,s):
+        # EOF/dead process/no fresh native evidence can detach the physical
+        # lane. Actual positive mismatching OS/target evidence is not this.
+        try:
+            if s.process is None:return True
+            e=s.process.owner.direct_evidence
+            if e is None:return True
+            r=e["review"]
+            return (r["scope_revision"]==s.activation.revision and r["receiver"]["owner_generation"]==s.generation
+                    and r["screen"]==s.scope.screen and r["input"]==s.scope.input
+                    and native_review_matches(s.scope.c_trial,r)
+                    and r["receiver"]["configuration"]==s.scope.model_receiver.configuration
+                    and r.get("target_signature")==self.config.target_signature
+                    and e.get("target_signature")==self.config.target_signature)
+        except (ValueError,KeyError,AttributeError,TypeError):return False
+
     def _evidence(self,s):
         if (s is None or s.retiring or s.released or s.process is None or not self._base_current()
                 or s.process.brain.returncode is not None or s.process.client.process.returncode is not None):return None
@@ -300,7 +352,7 @@ class DirectNativeLauncher:
                 observed("ownerPollFirstWireRejected" if getattr(s.process.owner,"first_reply_wire_rejected",0)>0 else "ownerPollProtocolRejected")
         finally:
             if not s.retiring:
-                s.activation.owner_lost()
+                s.activation.owner_lost(physical_loss=self._physical_scope_matches_or_absent(s))
                 await self._release(s)
     async def _monitor(self,s):
         while self.state is s and not s.retiring:
@@ -312,7 +364,7 @@ class DirectNativeLauncher:
                 if not scope or self._evidence(s) is None:
                     metric=getattr(s.activation,"startup_trace",None)
                     if metric is not None:metric.owner_failure("ownerMonitorEvidenceLost" if scope else "ownerMonitorScopeLost")
-                    s.activation.owner_lost()
+                    s.activation.owner_lost(physical_loss=bool(scope and self._physical_scope_matches_or_absent(s)))
                     await self._release(s)
                     return
             await asyncio.sleep(.15)
@@ -331,6 +383,9 @@ class DirectNativeLauncher:
                 return ok if ok else failed("ownerReuseRejected")
             s=self.state=_Owned(a,a.scope,secrets.randbits(62) or 1)
             if metric is not None:metric.owner_attempt(reused=False)
+        # A fresh explicit activation after positive old physical release
+        # must never inherit the retired native application/controller.
+        self._clear_offline_binding("new_activation")
         stage="selection"
         try:
             # Recovery is limited to one *proved* pre-native brain exit in
@@ -409,9 +464,13 @@ class DirectNativeLauncher:
                 close_owner=lambda:self._release(s),
                 dsh_describe=self.describe_d if self.config.dsh_enabled else None,
                 dsh_dispatch=self.access.dispatch if self.config.dsh_enabled else None,
-                dsh_owner_access=self.access if self.config.dsh_enabled else None)
+                dsh_owner_access=self.access if self.config.dsh_enabled else None,
+                enable_intent_only=self.config.c_trial==C_TRIAL_GOAL_CONTINUOUS)
             s.application=app
             if not self.host.attach_prepared_native_first_application(self.owner,a,app):return failed("ownerAttachRejected")
+            if self.config.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+                if not self.bind_offline_intent(app.admit_offline,lambda reason:app.shutdown(wait=False,retire_dsh=False),
+                        app.offline_scope_available,app.detach_physical):return failed("ownerAttachRejected")
             s.poller=asyncio.create_task(self._poll(s));s.monitor=asyncio.create_task(self._monitor(s))
             return True
         except (OSError,ValueError,RuntimeError,asyncio.TimeoutError) as exc:
@@ -457,7 +516,7 @@ class DirectNativeLauncher:
         def observed(name):
             if metric is not None:metric.owner_failure(name)
         try:
-            if s.application is not None:
+            if s.application is not None and not s.dialogue_detached:
                 s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
             confirmed=True
             if s.process is not None:
@@ -500,7 +559,9 @@ class DirectNativeLauncher:
         finally:s.closing=None
     def _retire(self,a,reason="preparation_cancelled"):
         with self.lock:s=self.state
-        if s is None:return True
+        if s is None:
+            if reason!="native_owner_lost_keep_dialogue":self._clear_offline_binding(reason)
+            return True
         if s.activation is not a:return False
         s.retiring=True
         retire_dsh=reason in ("revoked","shutdown")
@@ -513,17 +574,51 @@ class DirectNativeLauncher:
         with self.lock:
             if self.state is not s:return True
             s.retire_dsh=s.retire_dsh or retire_dsh
-        if s.application is not None:s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
+        keep=reason=="native_owner_lost_keep_dialogue"
+        if keep and not s.dialogue_detached:
+            with self.lock:detach=self._offline_detach
+            try:s.dialogue_detached=detach is not None and detach() is True
+            except Exception:s.dialogue_detached=False
+        if not keep or not s.dialogue_detached:
+            self._clear_offline_binding(reason)
+            if s.application is not None:s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
+            s.dialogue_detached=False
         # Do not rely exclusively on an earlier app.shutdown future: a
         # transient local process close failure must be explicitly retryable.
         job=self._release(s)
         try:asyncio.run_coroutine_threadsafe(job,self.loop)
         except RuntimeError:job.close();return False
-        return True
+        return not keep or s.dialogue_detached
     def released(self,a):
         with self.lock:s=self.state
         return s is None or s.activation is not a or s.released
     def admit(self,r):
+        # Callback is already behind the original Host ListeningFinal.claim.
+        # Select exactly ONE transport while this final is still current,
+        # never try the other carrier if admission/backpressure/error occurs.
+        if self.config.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+            from .ordinary_audio_consent import ListeningFinal
+            from desktop.voice.continuous import ContinuousSpeechSource
+            if type(r) is not ListeningFinal or type(r.source) is not ContinuousSpeechSource:return False
+            source=r.source
+            try:
+                with source._cond:
+                    if (source._stream_receipt is not r or source._stream_claimed is not True
+                            or source._listening_owner is not self.owner or r.token is not source._token):return False
+                    a=source._listening.approval.activation
+                if a is None or not a.dialogue_current():return False
+                order=(r.generation,r.epoch,r.ordinal)
+                with self.lock:
+                    last=self._voice_highwater
+                    if (last is not None and (order<=last[0] or
+                            order[:2]==last[0][:2] and (source is not last[1] or r.token is not last[2]))):return False
+                    self._voice_highwater=(order,source,r.token)
+                    s=self.state;offline=self._offline_intent
+                if s is not None and not s.retiring and s.application is not None:
+                    return s.application.ingress.admit(r) is True
+                if offline is None or not self.dialogue_scope_current(a.scope):return False
+                return offline(r) is True
+            except Exception:return False
         with self.lock:s=self.state
         return bool(s is not None and not s.retiring and s.application is not None and s.application.ingress.admit(r))
     def capture_hint(self,*args):
@@ -531,6 +626,7 @@ class DirectNativeLauncher:
         if s is not None and s.application is not None and not s.retiring:s.application.capture_hint(*args)
     def close(self):
         self.closed=True;self._metadata.cancel()
+        self._clear_offline_binding("shutdown")
         with self.lock:s=self.state
         if s is not None:
             self._retire(s.activation,"shutdown")
@@ -552,12 +648,15 @@ class DirectNativeLauncher:
         return PreparedNativeFirstBinding(self.owner,NativeFirstInputBinding(self.selected,self.ready,self.os_permission,
             self.admit,self.capture_hint,preflight=self.preflight,prepare=self.prepare,
             retire_preparation=self._retire,preparation_released=self.released,
-            revoke_owner=lambda a,reason:self._retire(a),owner_released=self.released,
+            revoke_owner=lambda a,reason:self._retire(a,reason if self.config.c_trial==C_TRIAL_GOAL_CONTINUOUS else "preparation_cancelled"),
+            owner_released=self.released,
             # ready() already verifies exact live OS evidence, original app
             # and the same selected signed ASR receiver on EVERY call;
             # preflight() independently checks exactly the same selection.
             # Only periodic authoritative reads use these combined checks.
-            current_ready_scope=self.ready,current_preflight_scope=self.preflight,audio_enabled=self.config.audio_enabled,
+            current_ready_scope=self.ready,current_preflight_scope=self.preflight,
+            dialogue_scope_current=self.dialogue_scope_current if self.config.c_trial==C_TRIAL_GOAL_CONTINUOUS else None,
+            audio_enabled=self.config.audio_enabled,
             audio_transport=self.config.audio_transport,c_trial=self.config.c_trial),self.close)
 
 def installed_factory(config):

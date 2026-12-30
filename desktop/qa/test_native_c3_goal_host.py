@@ -154,6 +154,59 @@ class GoalHost(unittest.TestCase):
         self._voice_driver=driver;self._voice_src=src
         return src
 
+    def test_exact_owner_eof_keeps_bound_dialogue_and_same_voice_receipt(self):
+        self._exercise_owner_eof_dialogue(exit_code=0)
+
+    def test_unknown_physical_release_keeps_dialogue_without_new_owner(self):
+        self._exercise_owner_eof_dialogue(exit_code=7)
+
+    def _exercise_owner_eof_dialogue(self,exit_code):
+        from desktop.voice.test_continuous import Driver
+        from freefall.providers import _http
+        from computer_engine.runtime.direct_first_provider import ENDPOINT
+        import asyncio,httpx
+        self.warm();driver=Driver(self,ordered=True)
+        received=[]
+        async def respond(req):
+            self.assertEqual(str(req.url),ENDPOINT)
+            p=json.loads(await req.aread())
+            self.assertNotIn("image_url",json.dumps(p))
+            content=p["messages"][1]["content"]
+            if type(content) is list:content=content[-1]["text"]
+            received.append(json.loads(content)["utterance"])
+            raw='{"v":2,"route":"A","disposition":"ready"}\nreal offline synthetic answer'
+            chunks=[{"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash","choices":[{"index":0,"delta":{"role":"assistant","content":raw},"finish_reason":None}]},
+                    {"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}]
+            return httpx.Response(200,headers={"content-type":"text/event-stream"},content="".join("data: "+json.dumps(x)+"\n\n" for x in chunks)+"data: [DONE]\n\n")
+        client=httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        self.addCleanup(lambda:asyncio.run(client.aclose()))
+        with patch.object(_http,"client",return_value=client),patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,return_value="offline synthetic question"):
+            src=self.open_voice(driver);a=self.consent._active;owner=self.consent._owner_authority
+            requests=len(self.writer.model_requests)
+            self.processes[0].exit_code=exit_code
+            self.launcher.loop.call_soon_threadsafe(self.writer.reader.feed_eof)
+            self.eventually(lambda:self.app.ingress._physical_detached)
+            if exit_code:
+                self.eventually(lambda:self.consent._owner_release_unknown is owner)
+                self.assertIsNotNone(self.launcher.state)
+            else:self.eventually(lambda:self.launcher.state is None)
+            self.assertIs(self.consent._active,a)
+            self.assertTrue(a.dialogue_current())
+            self.assertFalse(owner.owner_scope_current())
+            self.assertIs(self.h._native_first_application,self.app)
+            driver.utterance(3700,voiced=10,quiet=33)
+            self.eventually(lambda:any(r.get("text")=="real offline synthetic answer" for r in self.app.projection.view()))
+            self.assertEqual(received,["offline synthetic question"])
+            self.assertIs(self.h._listening_fixture._source,src)
+            self.assertEqual(len(self.writer.model_requests),requests)
+            self.assertEqual(len(self.processes),1)
+            self.assertTrue(self.consent.revoke(self.owner))
+            self.assertTrue(src.join(2))
+            self.assertFalse(a.dialogue_current())
+            if exit_code:
+                self.assertFalse(self.consent.enable(self.owner)) # no positive physical release
+                self.assertEqual(len(self.processes),1)
+
     def test_isolated_c3_old_ui_and_dsh_records_do_not_block_model_new_or_a(self):
         self.warm()
         with self.h.lock:

@@ -76,6 +76,7 @@ class NativeFirstInputBinding:
     owner_released:object=None  # actual owning process reaped, not just ready=false
     current_ready_scope:object=None  # exact live ready + OS + signed ASR and selected scope in ONE fresh sample
     current_preflight_scope:object=None  # exact selected scope + signed ASR preflight in ONE fresh sample
+    dialogue_scope_current:object=None  # actual independent Host intent ingress, no input grant
     audio_enabled:bool=True
     audio_transport:str="paired"
     c_trial:str|None=None
@@ -88,6 +89,8 @@ class NativeFirstInputBinding:
                 or not valid_c_trial(self.c_trial) or self.c_trial is not None and self.audio_transport!="direct"
                 or not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit))
                 or self.capture_hint is not None and not callable(self.capture_hint)
+                or self.dialogue_scope_current is not None and
+                    (self.audio_transport!="direct" or self.prepare is None or not callable(self.dialogue_scope_current))
                 or any(x is not None for x in prep) and not all(callable(x) for x in prep)
                 or any(x is not None for x in lifecycle) and not all(callable(x) for x in lifecycle)
                 or (self.current_ready_scope is not None or self.current_preflight_scope is not None)
@@ -164,7 +167,7 @@ class CompanionHost(Host):
 
     def bind_native_interaction_consent(self,owner,*,selected,ready,os_permission,start,retire,released,
                                         preflight=None,prepare=None,revoke_owner=None,owner_released=None,
-                                        current_ready_scope=None,current_preflight_scope=None):
+                                        current_ready_scope=None,current_preflight_scope=None,dialogue_scope_current=None):
         # Private launcher binding only. The concrete installed adapter is
         # responsible for real provider readiness, native OS permissions,
         # device release, task authority and per-segment signed requests.
@@ -191,7 +194,8 @@ class CompanionHost(Host):
                     prepare=None if prepare is None else lambda a:same_owner() and prepare(a) is True,
                     revoke_owner=revoke_owner,owner_released=owner_released,
                     current_ready_scope=None if current_ready_scope is None else lambda scope:same_owner() and current_ready_scope(scope) is True and same_owner(),
-                    current_preflight_scope=None if current_preflight_scope is None else lambda scope:same_owner() and current_preflight_scope(scope) is True and same_owner())
+                    current_preflight_scope=None if current_preflight_scope is None else lambda scope:same_owner() and current_preflight_scope(scope) is True and same_owner(),
+                    dialogue_scope_current=None if dialogue_scope_current is None else lambda scope:same_owner() and dialogue_scope_current(scope) is True and same_owner())
             except (ValueError,OSError,TypeError):return False
             startup=getattr(self,"_native_startup_metrics",None)
             if startup is not None:c._native_startup_metrics=startup
@@ -270,8 +274,12 @@ class CompanionHost(Host):
         v=project_native_mic(c,controller)
         if not self._native_audio_enabled:
             return replace(v,stage="off",active=False,action=None,hint="本轮仅键盘，麦克风未授权。")
-        with c._lock:input_unknown=c._owner_release_unknown is not None
+        with c._lock:
+            input_unknown=c._owner_release_unknown is not None
+            active=c._active
         if input_unknown:
+            if v.active and active is not None and c.dialogue_lane_available(active.scope):
+                return replace(v,notice="电脑输入释放未核实；语音仍可用，暂不执行电脑操作。")
             return replace(v,stage="release_unknown",active=False,action=None,
                 hint="电脑输入释放未核实，不能重新开启。请核对本机输入状态。",
                 notice="电脑输入释放未核实，不能重新开启。请核对本机输入状态。")
@@ -603,12 +611,13 @@ class CompanionHost(Host):
             retire_preparation=binding.retire_preparation,preparation_released=binding.preparation_released,
             revoke_owner=binding.revoke_owner,owner_released=binding.owner_released,
             current_ready_scope=binding.current_ready_scope,current_preflight_scope=binding.current_preflight_scope,
+            dialogue_scope_current=binding.dialogue_scope_current,
             audio_enabled=binding.audio_enabled,audio_transport=binding.audio_transport,c_trial=binding.c_trial)
 
     def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real,capture_hint=None,
                                  preflight=None,prepare=None,retire_preparation=None,preparation_released=None,
                                  revoke_owner=None,owner_released=None,current_ready_scope=None,current_preflight_scope=None,
-                                 audio_enabled=True,audio_transport="paired",c_trial=None):
+                                 dialogue_scope_current=None,audio_enabled=True,audio_transport="paired",c_trial=None):
         # One explicit private NativeInteractionConsent -> original ordered
         # Capture -> paired signed ASR -> exact original Host admission.
         from desktop.assistant.continuous_listening import ListeningFixtureController
@@ -651,7 +660,8 @@ class CompanionHost(Host):
             # The native owner already checked old release and scope; no
             # dialog or task creation here. A delayed start cannot revive an
             # activation whose Event or durable scope was withdrawn.
-            if not audio_enabled or activation.scope.audio_receiver is None or not activation.authority_current():return False
+            if (not audio_enabled or activation.scope.audio_receiver is None
+                    or not (activation.dialogue_current() if direct else activation.authority_current())):return False
             if direct:
                 if not audio_matches(activation.scope):return False
                 approval=activated_listening_direct(owner,activation,c_trial=c_trial)
@@ -721,7 +731,8 @@ class CompanionHost(Host):
             os_permission=os_permission,start=start,retire=retire,released=released,
             preflight=None if preflight is None else selected_preflight,prepare=prepare,
             revoke_owner=revoke_owner,owner_released=None if owner_released is None else original_owner_released,
-            current_ready_scope=current_ready_scope,current_preflight_scope=current_preflight_scope)
+            current_ready_scope=current_ready_scope,current_preflight_scope=current_preflight_scope,
+            dialogue_scope_current=None if dialogue_scope_current is None else lambda scope:audio_matches(scope) and dialogue_scope_current(scope))
         if bound:self._native_audio_enabled=audio_enabled
         return bound
 
@@ -752,7 +763,7 @@ class CompanionHost(Host):
         # it is not an official DSH/native control or authorization result.
         from desktop.assistant.ordinary_audio_consent import ListeningFinal
         activation=controller._approval.activation
-        if activation is not None and not activation.authority_current():return False
+        if activation is not None and not controller._approval.authority_current(owner):return False
         with self.lock:
             if (self._closing or self._listening_fixture is not controller
                     or activation is not None and (activation.controller is not self._interaction_consent

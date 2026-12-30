@@ -434,7 +434,7 @@ class ListeningFixtureApproval:
         if mint is _LISTENING_ACTIVATED_FIXTURE or real:
             if (seconds is not None or type(activation) is not InteractionActivation
                     or activation.text_only or activation.controller._owner is not owner
-                    or not activation.authority_current()):raise ValueError("exact native activation required")
+                    or not (activation.dialogue_current() if direct else activation.authority_current())):raise ValueError("exact native activation required")
             if direct:
                 from .direct_listening_asr import direct_recipient
                 scope=activation.scope
@@ -467,7 +467,8 @@ class ListeningFixtureApproval:
 
     def authority_current(self,owner):
         # Reader/transport/Host boundary only, never PortAudio callback.
-        return self.current(owner) and (self.activation is None or self.activation.authority_current())
+        return self.current(owner) and (self.activation is None or
+            (self.activation.dialogue_current() if self.direct_asr else self.activation.authority_current()))
 
     def next_source(self,owner):
         # The previous *actual* source must have retired and released both
