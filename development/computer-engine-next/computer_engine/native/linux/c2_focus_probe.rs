@@ -48,6 +48,28 @@ fn obj(v:(String,OwnedObjectPath))->Option<ObjRef>{
     (!bus.is_empty()&&bus.len()<=128&&!path.is_empty()&&path.len()<=1024&&path!="/org/a11y/atspi/accessible/null")
         .then_some(ObjRef{bus,path})
 }
+// Geometry-guided fallback with finite work and unique candidate. The
+// callback reads only role/state/rect and same-window child identities.
+enum FocusWalk{Skip,Field,Children(Vec<ObjRef>)}
+fn unique_clicked_field(root:&ObjRef,mut classify:impl FnMut(&ObjRef,usize)->Option<FocusWalk>)->Option<ObjRef>{
+    let mut candidate=None;
+    let mut seen=HashSet::new();
+    let mut stack=vec![(root.clone(),0usize)];
+    let mut visited=0usize;
+    while let Some((node,depth))=stack.pop(){
+        if visited>=MAX_ITEMS||depth>=MAX_DEPTH||node.bus!=root.bus||!seen.insert(node.path.clone()){return None}
+        visited+=1;
+        match classify(&node,depth)?{
+            FocusWalk::Skip=>{},
+            FocusWalk::Field=>{if candidate.replace(node).is_some(){return None}},
+            FocusWalk::Children(children)=>{
+                if stack.len()+children.len()+visited>MAX_ITEMS{return None}
+                stack.extend(children.into_iter().rev().map(|child|(child,depth+1)));
+            }
+        }
+    }
+    candidate
+}
 pub(crate) struct FocusProbe{conn:Connection}
 impl FocusProbe{
     pub(crate) fn connect()->Option<Self>{
@@ -93,6 +115,30 @@ impl FocusProbe{
     fn at_point(&self,end:Instant,o:&ObjRef,p:[i32;2])->Option<ObjRef>{
         obj(self.item(end,o,C,"GetAccessibleAtPoint",&(p[0],p[1],0u32))?)
     }
+    /// Some AT-SPI providers return only the top-level window from
+    /// GetAccessibleAtPoint. Recover using a bounded geometry-guided walk
+    /// under that same verified window, never names, values, text, or other
+    /// windows. A unique positively focused editable candidate still has to
+    /// pass the original independent ancestor and field checks.
+    fn focused_at_click(&self,end:Instant,root:&ObjRef,click:[i32;2])->Option<ObjRef>{
+        unique_clicked_field(root,|node,depth|{
+            if Instant::now()>=end{return None}
+            let states=self.states(end,node)?;
+            if !visible(&states){return Some(FocusWalk::Skip)}
+            if depth!=0 {
+                let Some(rect)=self.extents(end,node)else{return Some(FocusWalk::Skip)};
+                if !rect_contains(rect,click){return Some(FocusWalk::Skip)}
+            }
+            let role=self.role(end,node)?;
+            if role==ROLE_PASSWORD_TEXT||role==60{return None}
+            if matches!(role,61|77|79)&&has_state(&states,12){
+                let interfaces:Vec<String>=self.item(end,node,A,"GetInterfaces",&())?;
+                if !editable(role,&states,&interfaces){return None}
+                return Some(FocusWalk::Field)
+            }
+            Some(FocusWalk::Children(self.children(end,node)?))
+        })
+    }
     /// Query only the process currently owning native keyboard focus. The
     /// exact clicked coordinate narrows traversal to one window and field.
     /// Every D-Bus call and the overall query are bounded; no full tree scan.
@@ -134,6 +180,9 @@ impl FocusProbe{
             let Some(next)=self.at_point(end,&node,click)else{break};
             if next==node{break}
             node=next;
+        }
+        if node==root{
+            node=self.focused_at_click(end,&root,click)?;
         }
         let mut candidate=None;let mut parent_seen=HashSet::new();let mut reached=false;let mut toolbar=false;let mut unsafe_container=false;
         for _ in 0..MAX_DEPTH{
@@ -186,6 +235,25 @@ mod tests{
   assert!(navigation_location(true,false));assert!(!navigation_location(false,false));
   for role in [2,16,19,60,82,87,92,93,94,95,96]{assert!(submission_container(role));assert!(!navigation_location(true,submission_container(role)))}
   assert!(!submission_container(63));
+ }
+ fn objref(path:&str)->ObjRef{ObjRef{bus:":1.50".into(),path:path.into()}}
+ #[test]fn fallback_finds_unique_clicked_editable_under_window(){
+  let root=objref("/root");let field=objref("/field");
+  let result=unique_clicked_field(&root,|node,_|match node.path.as_str(){
+   "/root"=>Some(FocusWalk::Children(vec![objref("/other"),objref("/pane")])),
+   "/pane"=>Some(FocusWalk::Children(vec![field.clone()])),
+   "/field"=>Some(FocusWalk::Field),
+   _=>Some(FocusWalk::Skip),
+  });
+  assert_eq!(result,Some(field));
+ }
+ #[test]fn fallback_rejects_ambiguity_cycles_foreign_bus_and_protected_branch(){
+  let root=objref("/root");
+  for nodes in [vec![objref("/a"),objref("/b")],vec![root.clone()],vec![ObjRef{bus:":9.50".into(),path:"/else".into()}],vec![objref("/blocked")]]{
+   let result=unique_clicked_field(&root,|node,_|if node==&root{Some(FocusWalk::Children(nodes.clone()))}else if node.path=="/blocked"{None}else{Some(FocusWalk::Field)});
+   assert!(result.is_none());
+  }
+  assert!(unique_clicked_field(&root,|_,_|Some(FocusWalk::Children((0..MAX_ITEMS).map(|i|objref(&format!("/n{i}"))).collect()))).is_none());
  }
  #[test]fn field_and_click_must_fit_exact_display_no_overflow(){
   assert!(rect_inside([-90,2,30,10],[-100.,0.,100.,200.]));

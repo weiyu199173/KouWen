@@ -517,7 +517,20 @@ class SessionSeed:
                 focus=None
             else:
                 focus=self.scoped_focus_for(frame,cmd)
-                if focus is None:return recover(frame,i,"c2FocusUnavailable") if c3 else reject("c2FocusUnavailable")
+                if focus is None:
+                    if c3:
+                        from .chained_trial import C2_FOCUS_CAPABILITY
+                        from .native_document_focus import C3_DOCUMENT_CAPABILITY
+                        if not {C2_FOCUS_CAPABILITY,C3_DOCUMENT_CAPABILITY}&self._owner.capabilities:
+                            reason="c3FocusCapabilityAbsent"
+                        elif f.focus_for(frame) is None and f.document_focus_for(frame) is None:
+                            reason="c3FocusReceiptMissing"
+                        elif not ((f.focus_for(frame) is not None and f.focus_for(frame).same_field(f.focus_for(f.latest_frame)))
+                                  or (f.document_focus_for(frame) is not None and f.document_focus_for(frame).same_field(f.document_focus_for(f.latest_frame)))):
+                            reason="c3FocusReceiptMismatch"
+                        else:reason="c3FocusAnchorMissing"
+                        self._c2_count("continuation",reason)
+                    return recover(frame,i,"c2FocusUnavailable") if c3 else reject("c2FocusUnavailable")
                 witness=None
             self._c2_plan=(frame,i,self.scoped_action_key(cmd),witness,focus)
             if not self.c2_target_current(frame,cmd):
@@ -1007,6 +1020,9 @@ class SessionSeed:
             self._c2_focus=after if l<=x<l+w and t<=y<t+h else None
         elif cmd.verb=="type" and valid and after.same_field(self._c2_focus):self._c2_focus=after
         else:self._c2_focus=None
+        if cmd.verb=="click":
+            self._c2_count("native","c2FocusAfterClick" if self._c2_focus is not None else "c2FocusAfterClickAbsent")
+            self._c2_count("native","c3DocumentAfterClick" if self._c3_document_focus is not None else "c3DocumentAfterClickAbsent")
 
     def note_verified(self, frame, p):
         from .verified_readback import VerifiedReadback,native_clock_required

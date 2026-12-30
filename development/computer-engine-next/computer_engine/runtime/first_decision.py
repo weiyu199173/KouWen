@@ -522,6 +522,11 @@ class FirstDecisionAttempt:
         if self._spent:
             return FirstDecisionResult("not_admitted")
         self._spent = True
+        if is_c3_trial(self._c_trial):
+            metrics=getattr(self.provider,"_kouwen_timing",None)
+            if metrics is not None:
+                metrics.count("native","c3FirstMarkOffered" if self.verbs & MARK_VERBS else "c3FirstMarkUnavailable")
+                metrics.count("native","c3FirstTextMarkOffered" if "text" in self.verbs else "c3FirstTextMarkUnavailable")
         allow_c_object_end=(direct_trial_source_allowed(self._c_trial,self.binding.source)
             and self.verbs==(c3_first_verbs(getattr(self.session,"capabilities",())) if is_c3_trial(self._c_trial) else
                              frozenset({"click","scroll"}) if is_c2_trial(self._c_trial) else frozenset({"scroll"}))
@@ -629,6 +634,9 @@ class FirstDecisionAttempt:
                         from .direct_timing import VISUAL_LEASE_COUNTS
                         action_issue,command=(None,None) if original is None else _proposal_check(
                             d,original,self.space,self.verbs,c_trial=self._c_trial)
+                        if is_c3_trial(self._c_trial) and command is not None:
+                            self._first_failure_count("c3FirstMarkProposed" if command.verb in MARK_VERBS else
+                                "c3FirstPointerProposed" if command.verb in C3_POINTER_VERBS else "c3FirstKeyProposed")
                         if (allow_c_object_end and proposal is not None
                                 and ((d.relation=="new" and proposal.alias=="new")
                                      or (is_c3_trial(self._c_trial) and d.relation in ("continue","revise") and proposal.alias=="t1"))
