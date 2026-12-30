@@ -227,8 +227,12 @@ def parse_geometry(owner,raw,event):
     expected_scale=g["frame_size"][0]/g["region"][2]
     if not finite_time(d.get("scale")) or not math.isclose(d["scale"],expected_scale,rel_tol=1e-12,abs_tol=1e-12):
         raise ValueError("native frame scale mismatch")
-    factor=(g["source_size"][0]+g["width_cap"]-1)//g["width_cap"]
-    if tuple(g["frame_size"])!=(g["source_size"][0]//factor,g["source_size"][1]//factor):
+    sw,sh=g["source_size"];cap=g["width_cap"]
+    factor=(sw+cap-1)//cap
+    dw=min(sw,cap);dh=max(1,(sh*dw+sw//2)//sw)
+    # Precise owner encoder or previous pinned integer-factor encoder;
+    # neither accepts arbitrary dimensions or a guessed scale.
+    if tuple(g["frame_size"]) not in ((sw//factor,sh//factor),(dw,dh)):
         raise ValueError("native encoder receipt dimensions mismatch")
     now=time.monotonic_ns()
     portal_diagnostic=None

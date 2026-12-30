@@ -150,6 +150,17 @@ def c3_pointer_receipt_matches(cmd,reply):
         return (p["kind"],p["motion_count"],p["button_pairs"],p["wheel_pairs"])==(kind,motion,buttons,wheel)
     except (TypeError,KeyError,ValueError):return False
 
+# Direct DeepSeek uses the pinned Freefall NORM1000 parser. Make the
+# independent horizontal/vertical scale and target-centre convention explicit
+# in both first and continuation planning; never send local screen pixels.
+C3_COORDINATE_PROMPT=(
+    "\nFor pointer coordinates use integer X,Y on the attached full screenshot's 0–1000 grid, "
+    "not JPEG pixels, desktop pixels or a square padded image. X is the fraction across the actual image width; "
+    "Y is independently the fraction down the actual image height. (500,500) is the image centre. "
+    "Choose the centre of the visible target; do not use the region's edge or infer from an old image. "
+    "For scroll only X,Y use this grid; DX,DY are scroll amounts, not positions."
+)
+
 C3_CONTINUE_PROMPT=(
     "\nC3 exact reviewed native pointer profile: for the JSON action field exactly ONE complete action line, no prose or second line. "
     "move X Y, click X Y [left|right|middle] (single), double X Y or click X Y left x2, "
@@ -161,4 +172,5 @@ C3_CONTINUE_PROMPT=(
     "native acknowledgement, settled input and a fresh actual observation before the next. "
     "Settlement is not semantic effect success. Only the independent whole-goal check establishes completion; "
     "a planning resource slice or one action never establishes it."
+    + C3_COORDINATE_PROMPT
 )

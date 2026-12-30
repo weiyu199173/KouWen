@@ -26,17 +26,17 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     self.addCleanup(self.patch.stop)
  async def frame(self,seq,color="blue",*,source=(1920,1080),layout=1,epoch=1,scope="b"*64,
                  clock=CLOCK,kind="x11_sync",mono=None,missing=False,session=None,portal_diagnostic=None,
-                 target_signature=None,bad_target_source=False):
-    s=self.s;data=jpeg(color);relative=seq+0.25
+                 target_signature=None,bad_target_source=False,size=(960,540),region=(0.,0.,1920.,1080.)):
+    s=self.s;data=jpeg(color,*size);relative=seq+0.25
     await s.receive(HEADER.pack(1,relative+.01,seq)+data)
     f=s.ring.newest()
     g={"v":1,"native_session":s.id,"seq":seq,"display":1,"scope_kind":"screen","scope_ref":scope,"source_ref":"c"*64,
        "source_kind":kind,"clock_ref":clock,"capture_epoch":epoch,"layout_revision":layout,
-       "source_size":list(source),"frame_size":[f.width,f.height],"region":[0.,0.,1920.,1080.],
+       "source_size":list(source),"frame_size":[f.width,f.height],"region":list(region),
        "width_cap":1280,"captured_mono_ns":(time.monotonic_ns()-1000 if mono is None else mono) if kind=="x11_sync" else None,
        "buffer_observed_ns":11 if kind=="portal_cached" else None,"buffer_seq":3 if kind=="portal_cached" else None,
        "native_captured":relative}
-    d={"seq":seq,"width":f.width,"height":f.height,"display":1,"scale":f.width/1920,"captured":relative}
+    d={"seq":seq,"width":f.width,"height":f.height,"display":1,"scale":f.width/region[2],"captured":relative}
     if portal_diagnostic is not None:g["portal_diagnostic"]=portal_diagnostic
     if target_signature is not None:
         g["target_signature"]=target_signature
@@ -70,6 +70,33 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     self.assertIsNone(lease.original_for_owner())
     await self.frame(4,"blue")
     self.assertIsNone(lease.original_for_owner()) # never revive through intervening changed pixels
+ async def test_precise_owner_frame_mapping_and_native_coordinate_packet(self):
+    from freefall.commands import NORM1000
+    from computer_engine.runtime.chained_trial import parse_c3_line
+    import math
+    f,_=await self.frame(1,source=(1440,900),size=(1280,800),region=(0.,0.,1440.,900.))
+    factory=self.bind();self.assertIsNotNone(factory.latest)
+    mapping=factory.latest.mapping
+    # Exact original parser -> canonical pixel command -> existing native
+    # global centre formula/floor, never scaling the normalized grid twice.
+    for grid,px,point in (((0,0),(0,0),(0,0)),((500,500),(640,400),(720,450)),
+                          ((250,750),(320,600),(360,675)),((999,999),(1278,799),(1438,899))):
+        cmd=parse_c3_line(f"click {grid[0]} {grid[1]} left",f,NORM1000)
+        self.assertIsNotNone(cmd);self.assertEqual((cmd.args["x"],cmd.args["y"]),px)
+        self.assertEqual(cmd.raw,f"click {px[0]} {px[1]} left")
+        self.assertEqual(tuple(map(math.floor,mapping.to_region(*px))),point)
+    # A differently-sized JPEG cannot be relabelled with a guessed scale.
+    with self.assertRaises(ValueError):await self.frame(2,source=(1440,900),size=(1279,800),region=(0.,0.,1440.,900.))
+ async def test_precise_odd_frame_origin_and_aspect_rounding(self):
+    from freefall.commands import NORM1000
+    from computer_engine.runtime.chained_trial import parse_c3_line
+    import math
+    f,_=await self.frame(1,source=(1441,901),size=(1280,800),region=(173.,29.,1441.,901.))
+    factory=self.bind();mapping=factory.latest.mapping
+    cmd=parse_c3_line("move 500 500",f,NORM1000)
+    self.assertEqual(cmd.raw,"move 640 400")
+    self.assertEqual(tuple(map(math.floor,mapping.to_region(640,400))),(894,480))
+    with self.assertRaises(ValueError):mapping.to_region(1280,800)
  async def test_actual_source_layout_revision_and_scope_retirement(self):
     await self.frame(1);factory=self.bind();b,lease=self.lease(factory);lease.take()
     old_mailbox=factory.mailbox

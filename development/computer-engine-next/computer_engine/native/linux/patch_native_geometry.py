@@ -17,7 +17,12 @@ impl CaptureGeometry{
             || size.contains(&0)||self.width_cap==0||self.region.into_iter().any(|v|!v.is_finite())
             || self.region[2]<=0.||self.region[3]<=0. {return false}
         let f=self.source_size[0].div_ceil(self.width_cap);
-        if size!=[self.source_size[0]/f,self.source_size[1]/f]{return false}
+        let [sw,sh]=self.source_size.map(u64::from);
+        let dw=sw.min(u64::from(self.width_cap));
+        let dh=((sh*dw+sw/2)/sw).max(1);
+        // Exact new owner or pinned old integer-factor encoder dimensions;
+        // both require the actual JPEG dimensions and the same region.
+        if size!=[self.source_size[0]/f,self.source_size[1]/f]&&size!=[dw as u32,dh as u32]{return false}
         match self.source_kind{
             "x11_sync"=>self.captured_mono_ns.is_some()&&self.clock_ref.is_some()&&self.buffer_seq.is_none()&&self.buffer_observed_ns.is_none(),
             "portal_cached"=>self.captured_mono_ns.is_none(),
@@ -94,7 +99,7 @@ def patch_pixels(s):
     s=once(s,"Self{profile,pending:None,ready:None}","Self{profile,pending:None,ready:None,geometry:None,clock_ref:crate::owner_clock::clock_ref()}")
     s=once(s,"    pub fn take(&mut self)->Option<CaptureDetailImage>{self.ready.take()}","""    pub fn take(&mut self)->Option<CaptureDetailImage>{self.ready.take()}
     pub fn take_geometry(&mut self)->Option<CaptureGeometry>{self.geometry.take()}""")
-    s=once(s,"        canvas.fit_width(self.profile.cap())\n    }","""        canvas.fit_width(self.profile.cap())
+    s=once(s,"        fit_owner_width(canvas,self.profile.cap())\n    }","""        fit_owner_width(canvas,self.profile.cap())
     }
     pub fn fit_native(&mut self,canvas:Canvas,region:[f64;4],source_kind:&'static str,
         captured_mono_ns:Option<u64>,buffer:Option<crate::frames::BufferObservation>)->Canvas{
@@ -118,7 +123,7 @@ mod native_geometry_tests {
         let stamp=crate::owner_clock::monotonic_ns();
         let main=p.fit_native(Canvas::black(source[0],source[1]),region,"x11_sync",stamp,None);
         let g=p.take_geometry().unwrap();
-        assert_eq!(g.source_size,source);assert_eq!(g.frame_size,[960,540]);assert_eq!(g.region,region);
+        assert_eq!(g.source_size,source);assert_eq!(g.frame_size,[1280,720]);assert_eq!(g.region,region);
         assert_eq!([main.width,main.height],g.frame_size);
         if crate::owner_clock::clock_ref().is_some(){assert!(g.valid(region,g.frame_size));}
         assert!(p.take_geometry().is_none());
