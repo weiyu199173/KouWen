@@ -1,0 +1,42 @@
+"""Exact edits of original prepared Brain/WireSink; no alternate dispatcher."""
+def patch_tree(root,once):
+    p=root/"freefall/server/dispatch.py";s=p.read_text()
+    s=once(s,'''        if seed is not None and not seed.before_post(cmd, frame, item, s):
+            return ExecResult(cmd, error="prepared_scope_unavailable: no input posted")''','''        if seed is not None:
+            from computer_engine.runtime.c3_speech_fence import before_post as speech_fence
+            if await speech_fence(seed,cmd,frame):
+                return ExecResult(cmd,error="user_speech_pending: no input posted")
+        if seed is not None and not seed.before_post(cmd, frame, item, s):
+            return ExecResult(cmd, error="prepared_scope_unavailable: no input posted")''')
+    p.write_text(s)
+    p=root/"freefall/brain/loop.py";s=p.read_text()
+    s=once(s,'''        prepared = seed if turn == 1 else None
+        if seed is None:
+            frames = self.ring.latest''','''        prepared = seed if turn == 1 else None
+        if seed is not None:
+            from computer_engine.runtime.c3_speech_fence import before_plan
+            if not await before_plan(seed):return 0,True
+        if seed is None:
+            frames = self.ring.latest''')
+    s=once(s,'''            if prepared is not None:
+                prepared.end_first_turn()
+            if prepared is None and seed is not None and seed._c3_noninput is not None:''','''            if prepared is not None:
+                prepared.end_first_turn()
+            if seed is not None and getattr(seed,"_kouwen_c3_speech_veto",None) is not None:
+                from computer_engine.runtime.c3_speech_fence import reobserve_unposted
+                # Zero additional physical input: no credit spent, no replay.
+                # First proposal without mechanical observation is parked
+                # rather than relabelled as successful or retried.
+                recovered=prepared is None and await reobserve_unposted(seed,self)
+                if self._stopping():
+                    result.status,result.summary="stopped","interrupted"
+                    break
+                if recovered:
+                    self._turn_mutated=False
+                    turn-=1
+                    continue
+                seed._kouwen_c3_speech_veto=None
+                result.status,result.summary="goal_paused","goal retained; speech interrupted before input"
+                break
+            if prepared is None and seed is not None and seed._c3_noninput is not None:''')
+    p.write_text(s)

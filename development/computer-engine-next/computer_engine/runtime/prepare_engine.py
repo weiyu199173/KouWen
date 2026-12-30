@@ -33,6 +33,8 @@ def prepare(dest):
     patch_actions(dest/'src',once)
     from .native_detail_upstream import patch_tree as patch_detail
     patch_detail(dest/'src',once)
+    from .speech_fence_upstream import patch_tree as patch_speech_fence
+    patch_speech_fence(dest/'src',once)
     # Keep timing in the actual original provider transport, after constructing
     # its request, not in an IPC dispatch or stand-in HTTP client.
     p=dest/'src/freefall/providers/_http.py';s=p.read_text()
