@@ -327,28 +327,6 @@ fn nav_sample(x:&X11,secret:&str,bounds:[f64;4])->Option<freefall_client_core::b
     Some(OwnerC3KeyNavSample{token:freefall_client_core::owner::sha256_hex(&data),global_only,
         observed_mono_ns:crate::owner_clock::monotonic_ns()?})
 }
-// Ordinary typing/Return must target an actual mapped native application
-// client, not a root/shell override popup or owner. This uses only X11
-// window/process metadata, never app accessibility or content.
-fn keyboard_window_live(x:&X11,bounds:[f64;4])->bool{
-    if !nav_single_root(x,bounds){return false}
-    let Some(focus)=x.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).map(|r|r.focus) else{return false};
-    if focus<=1||focus==x.root{return false}
-    let mut node=focus;let mut client=false;
-    for _ in 0..24{
-        let Some(attrs)=x.conn.get_window_attributes(node).ok().and_then(|c|c.reply().ok()) else{return false};
-        if attrs.map_state!=MapState::VIEWABLE||attrs.override_redirect{return false}
-        if let Some(pid)=x.prop32(node,x.atoms.wm_pid,AtomEnum::CARDINAL,1).first().copied(){
-            if pid==0||pid==std::process::id()||pid==unsafe{libc::getppid()} as u32||ProcProbe.start_time(pid).is_none(){return false}
-            client=true;
-        }
-        let Some(tree)=x.conn.query_tree(node).ok().and_then(|c|c.reply().ok()) else{return false};
-        if tree.root!=x.root{return false}
-        if tree.parent==x.root{return client&&x.conn.get_input_focus().ok().and_then(|c|c.reply().ok()).is_some_and(|r|r.focus==focus)}
-        if tree.parent<=1||tree.parent==node{return false}node=tree.parent;
-    }
-    false
-}
 struct KeyNavProbe<'a>{x:&'a X11,secret:&'a str,bounds:[f64;4],expected:&'a freefall_client_core::protocol::NativeC3KeyNav}
 impl crate::c3_key_nav_native::Probe for KeyNavProbe<'_>{
     fn code(&mut self,key:&str)->Option<u8>{
@@ -395,8 +373,6 @@ impl Input for XTestInput {
             // Owner core already checked the exact retained frame and command,
             // and this backend positively rechecks focus + each own key pair.
             let mut p=KeyNavProbe{x:&self.x,secret,bounds,expected:&expected};
-            if (matches!(events,[PlannedEvent::Unicode{..}])||matches!(events,[PlannedEvent::KeyDown{key},PlannedEvent::KeyUp{..}] if key=="return"))
-                &&!keyboard_window_live(&self.x,bounds){return Err("C3 actual application keyboard focus unavailable".into())}
             if let [PlannedEvent::Unicode{text}]=events{
                 use crate::c3_key_nav_native::Probe;
                 if expected.global_only||!freefall_client_core::backend::c3_window_text_allowed(text)
@@ -407,7 +383,7 @@ impl Input for XTestInput {
                 // between characters, no application API or AX field needed.
                 let mut count=0u16;
                 for ch in text.chars(){
-                    if !p.focus_current()||!p.held_exact(&[])||!keyboard_window_live(&self.x,bounds){return Err("C3 actual window focus changed while typing".into())}
+                    if !p.focus_current()||!p.held_exact(&[]){return Err("C3 actual window focus changed while typing".into())}
                     let mut buf=[0u8;4];
                     if let Err(err)=checked_unicode_text(&self.x,ch.encode_utf8(&mut buf),focus){self.release_unknown=true;return Err(err)}
                     count+=1;
