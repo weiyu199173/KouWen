@@ -632,6 +632,22 @@ class NativeInteractionConsent:
         if retire is not None:self._yes(self._retire,retire)
         return valid
 
+    def _await_activation_release(self,old,busy,serial,wait):
+        # A new native click is already explicit. Brief ordinary teardown
+        # latency is not a reason to require another click. Wait only on
+        # the asynchronous C3 startup worker, never with the owner lock
+        # held; local mute/revoke/close wins immediately. No release proof
+        # is inferred from elapsed time or a stale status.
+        end=time.monotonic()+(1.5 if wait else 0.)
+        while True:
+            with self._lock:
+                if (self._busy is not busy or self._serial!=serial or self._closed
+                        or self._durable_unknown):return False
+            if self._owner_release_confirmed() and (old is None or self._yes(self._released,old)):
+                return True
+            if time.monotonic()>=end:return False
+            time.sleep(.02)
+
     def enable(self,owner,*,expected_serial=None,text_only=False):
         with self._lock:
             if (owner is not self._owner or self._closed or self._busy is not None
@@ -643,13 +659,15 @@ class NativeInteractionConsent:
         try:
             with self._lock:previous_owner=self._owner_authority
             if previous_owner is not None:self.owner_scope_current(previous_owner)
-            if not self._owner_release_confirmed():return False
-            if old is not None and not self._yes(self._released,old):return False
+            c3_reopen=(expected_serial is not None and not text_only
+                       and any(a is not None and a.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS
+                               for a in (old,previous_owner)))
+            if not self._await_activation_release(old,busy,serial,c3_reopen):return False
             with self._lock:
                 if self._owner_release_unknown is old:self._owner_release_unknown=None
                 if self._owner_release_unknown is not None:return False
             scope=self._scope()
-            if scope is None or (scope.audio_receiver is None and not text_only) or not self._yes(self._preflight,scope):return False
+            if scope is None or (scope.audio_receiver is None and not text_only) or not self._preflight_matches(scope):return False
             expected=self.store.observe()
             if self.store.matches(expected,scope):row=expected.row
             else:
@@ -670,9 +688,8 @@ class NativeInteractionConsent:
             # For the actual lazy owner, reviewed exact scope authorizes
             # *preparation* only. Then actual OS/runtime readiness must
             # be verified before Capture/start. Legacy ready-first stays.
-            if (self._scope()!=scope or not self._yes(self._preflight,scope)
-                    or not self.store.current(scope,row.revision)):return False
-            if self._prepare is None and (not self._yes(self._ready,scope) or not self._yes(self._os,scope)):return False
+            if not self._preflight_matches(scope) or not self.store.current(scope,row.revision):return False
+            if self._prepare is None and not self._ready_matches(scope):return False
             with self._lock:
                 if self._busy is not busy or self._serial!=serial or self._closed or self._durable_unknown:return False
                 self._generation+=1
@@ -680,8 +697,7 @@ class NativeInteractionConsent:
                     preparing=self._prepare is not None,text_only=text_only);self._active=a
             if self._prepare is not None:
                 if not a.starting_current() or not self._yes(self._prepare,a):return False
-                if (not a.starting_current() or not self._yes(self._ready,scope)
-                        or not self._yes(self._os,scope)):return False
+                if not a.starting_current() or not self._ready_matches(scope):return False
                 # Serial, exact persisted revision and local cancellation
                 # are checked again by authority_current after promotion.
                 with self._lock:

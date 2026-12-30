@@ -327,6 +327,36 @@ class PreparedScope(unittest.TestCase):
         self.assertFalse(self.c.enable(self.owner));self.assertEqual(self.prepares,[a])
         self.released.add(a);self.release=True;self.runtime=False
         self.assertTrue(self.c.enable(self.owner));self.assertEqual(len(self.reviews),1)
+    def test_c3_native_single_reopen_click_waits_for_real_previous_mic_release(self):
+        from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS,C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS
+        import threading
+        self.scope=replace(self.scope,screen="selected-display",input="selected-display",
+                           target_signature="a"*64,c_trial=C_TRIAL_GOAL_CONTINUOUS,
+                           c3_max_actions=C3_GOAL_MAX_ACTIONS,c3_max_seconds=C3_GOAL_MAX_SECONDS)
+        self.assertTrue(self.c.enable(self.owner));old=self.starts[-1]
+        self.release=False;self.assertTrue(self.c.mute(self.owner))
+        # Native async gesture carries exact serial. Real previous mic release
+        # is initially absent and then arrives, no second approval/click.
+        timer=threading.Timer(.06,lambda:self.released.add(old));self.addCleanup(timer.cancel);timer.start()
+        self.assertTrue(self.c.enable(self.owner,expected_serial=self.c._serial))
+        self.assertEqual(len(self.reviews),1)
+        self.assertEqual(self.starts[-1].revision,old.revision)
+        self.assertNotEqual(self.starts[-1].generation,old.generation)
+
+    def test_c3_native_reopen_wait_obeys_mute_serial(self):
+        from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS,C3_GOAL_MAX_ACTIONS,C3_GOAL_MAX_SECONDS
+        import threading
+        self.scope=replace(self.scope,screen="selected-display",input="selected-display",
+                           target_signature="a"*64,c_trial=C_TRIAL_GOAL_CONTINUOUS,
+                           c3_max_actions=C3_GOAL_MAX_ACTIONS,c3_max_seconds=C3_GOAL_MAX_SECONDS)
+        self.assertTrue(self.c.enable(self.owner));old=self.starts[-1]
+        self.release=False;self.assertTrue(self.c.mute(self.owner))
+        serial=self.c._serial
+        timer=threading.Timer(.04,lambda:self.c.mute(self.owner));self.addCleanup(timer.cancel);timer.start()
+        self.assertFalse(self.c.enable(self.owner,expected_serial=serial))
+        self.assertEqual(len(self.starts),1);self.assertEqual(len(self.reviews),1)
+        self.released.add(old)
+
     def test_scope_changed_during_start_and_stale_native_click(self):
         serial=self.c._serial;self.assertTrue(self.c.mute(self.owner))
         self.assertFalse(self.c.enable(self.owner,expected_serial=serial));self.assertEqual(self.events,[])
