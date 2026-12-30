@@ -32,6 +32,7 @@ impl Input for Actual{
  fn held(&self)->Vec<String>{self.inner.held()}
  fn release_is_unknown(&self)->bool{self.unknown.get()}
  fn owner_c3_pointer_supported(&self)->bool{true}
+ fn release_receipt_supported(&self)->bool{true}
  fn owner_c2_pointer(&self,_:[f64;4])->Option<Point>{
     // Actual backend fixture value: not a hardcoded state emitted by Client.
     self.probes.set(self.probes.get()+1);self.pointer.get()
