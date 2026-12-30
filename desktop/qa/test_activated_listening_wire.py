@@ -87,6 +87,29 @@ class ActivatedWire(unittest.TestCase):
         row=InteractionScopeStore(self.app).observe().row
         self.assertFalse(row.approved)
         self.assertEqual(self.driver.device.names().count("close"),2)
+    def test_direct_reader_mutex_contention_does_not_retire_capture_or_reauthorize(self):
+        # Production persistent activation -> original driver callback, held
+        # reader condition, then real ordered consumer and signed final.
+        c,s=self.open();capture=s._capture;seen=s.diagnostic_view()["validFrames"]
+        errors=[]
+        def feed():
+            try:
+                for _ in range(3):self.driver.device.feed(self.driver.frame(0))
+            except Exception as e:errors.append(type(e).__name__)
+        with capture._cond:
+            callback=threading.Thread(target=feed);callback.start();callback.join(.25)
+            self.assertFalse(callback.is_alive(),"real-time callback must not wait on reader mutex")
+            self.assertEqual(errors,[])
+            self.assertIsNone(capture.failure_observation())
+            self.assertIsNotNone(capture.sequence_boundary(s._scope))
+        self.assertTrue(wait(lambda:s.diagnostic_view()["validFrames"]>=seen+3))
+        self.assertIsNone(s.reason)
+        self.say();self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.assertEqual(len(self.reviews),1)
+        self.assertEqual(self.driver.device.names().count("open"),1)
+        self.assertTrue(self.h.native_interaction_actions()["mute"]())
+        self.assertTrue(s.join(2) and s.release_known is True)
+
     def test_native_revoke_closes_inflight_signed_socket_and_no_late_host_input(self):
         self.hold=threading.Event();c,s=self.open();self.say()
         self.assertTrue(wait(lambda:len(self.sent)==1))

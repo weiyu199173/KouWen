@@ -241,6 +241,22 @@ class Scope(unittest.TestCase):
                     self.assertEqual(c.read_chunk(0),bytes(960))
                 finally: c.close()
 
+    def test_direct_callback_startup_floor_and_real_overflow_remain_fail_closed(self):
+        c=self.open()
+        # Private synthetic mode fixture; real activation integration tests
+        # separately exercise Capture.start's exact direct lease claim.
+        c._ordered_direct_only=True
+        self.p.feed()
+        scope=c.arm_sequence(local_text_only=True)
+        with c._cond:
+            c._queue.append((None,bytes(mic.BYTES_PER_CHUNK),None,scope.floor))
+        self.p.feed()
+        self.assertEqual(c.read_sequence(scope,0).sequence,scope.floor+1)
+        for _ in range(mic.MAX_DIRECT_QUEUE):self.p.feed()
+        with self.assertRaises(Abort):self.p.feed()
+        self.assertEqual(c.failure_observation(),"callback_queue_full")
+        with self.assertRaises(mic.MicrophoneOverflow):c.read_sequence(scope,0)
+
     def test_ordered_sequence_is_never_timed_or_legacy_and_scope_cannot_be_forged(self):
         self.p=PortAudio(44100);c=self.open()
         self.p.time=0

@@ -16,6 +16,7 @@ BLOCK_MS = 30
 SAMPLES = RATE * BLOCK_MS // 1000
 BYTES_PER_CHUNK = SAMPLES * 2
 MAX_QUEUE = 16  # 480 ms
+MAX_DIRECT_QUEUE = 32  # 960 ms bounded SPSC buffer, normally near empty
 SESSION_LIMIT = 30.0
 ORDINARY_LONG_CAPTURE_LIMIT = 60.0  # distinct explicitly approved one-utterance ordered audio preview
 LOCAL_WAKE_PREVIEW_LIMIT = 90.0  # explicitly authorized local ordered-only wake QA
@@ -45,7 +46,7 @@ def _tag_capture_error(error,kind):
     error.capture_failure_kind=kind
     return error
 
-def _callback_rejection(status,frames,data,expected,queued):
+def _callback_rejection(status,frames,data,expected,queued,limit=MAX_QUEUE):
     # Preserve the original short-circuit validation order. Only a positive
     # PortAudio input-overflow flag supports that specific diagnosis.
     if status:
@@ -54,7 +55,7 @@ def _callback_rejection(status,frames,data,expected,queued):
         return "callback_input_overflow" if overflow else "callback_status"
     if frames != expected:return "callback_frame_count"
     if len(data) != expected*2:return "callback_byte_count"
-    if len(queued)>=MAX_QUEUE:return "callback_queue_full"
+    if len(queued)>=limit:return "callback_queue_full"
     return None
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -316,7 +317,33 @@ class Capture:
             reduce = False
             if self._ended():
                 raise sd.CallbackAbort
-            # Do not block PortAudio's callback on a contended reader/UI lock.
+            if self._ordered_direct_only and sys.implementation.name=="cpython":
+                # The explicitly authorized ordered direct stream is one
+                # PortAudio producer, one original reader. CPython deque
+                # append/popleft are thread-safe; no consumer adds frames.
+                # Never turn an ordinary consumer mutex collision into a
+                # microphone disconnect. A notification is best effort;
+                # the reader already polls at <=50 ms. Real overflow and
+                # invalid data still fail closed, no inserted silence.
+                if self._fault is not None:raise sd.CallbackAbort
+                rejection=_callback_rejection(status,frames,data,expected,self._queue,MAX_DIRECT_QUEUE)
+                if rejection is not None:
+                    self._fault=(MicrophoneOverflow,"录音帧不完整，本次语音未采纳。",rejection)
+                    raise sd.CallbackAbort
+                raw=bytes(data)
+                if self._ended():raise sd.CallbackAbort
+                # Sequence is reserved before append; a concurrent arm may
+                # conservatively discard this startup frame (<= its floor).
+                # It never accepts audio from before that callback boundary.
+                self._callback_sequence+=1
+                self._queue.append((None,raw,None,self._callback_sequence))
+                if self._cond.acquire(blocking=False):
+                    try:self._cond.notify()
+                    finally:self._cond.release()
+                if self._ended():raise sd.CallbackAbort
+                return
+            # Legacy/timed capture still honors its original atomic ADC
+            # queue boundary and rejects lock contention without blocking.
             if not self._cond.acquire(blocking=False):
                 self._fault = (MicrophoneOverflow,"录音处理来不及，本次语音未采纳。","callback_reader_busy")
                 raise sd.CallbackAbort
@@ -496,6 +523,12 @@ class Capture:
         A busy/invalid source cannot establish a new fixture boundary.
         This says nothing about driver-buffered physical capture time.
         """
+        if self._ordered_direct_only and sys.implementation.name=="cpython":
+            # A conservative callback-order floor is a single integer
+            # snapshot, not an ADC timestamp or a permission grant.
+            n=self._callback_sequence
+            return n if (self.sequence_scope_is_live(scope) and type(n) is int
+                         and scope.floor<=n<2**53) else None
         if not self._cond.acquire(blocking=False):return None
         try:
             n=self._callback_sequence
@@ -547,6 +580,13 @@ class Capture:
                     self._ensure_live()
                     if self._queue:
                         _,raw,_,sequence=self._queue.popleft()
+                        if (self._ordered_direct_only and self._sequence_previous is None
+                                and type(sequence) is int and sequence<=scope.floor):
+                            # A direct callback reserved a sequence before
+                            # arm's exact boundary but appended after the
+                            # queue was cleared. Startup backlog is not
+                            # admitted; later duplicates/gaps still fail.
+                            continue
                         expected=(scope.floor if self._sequence_previous is None else self._sequence_previous)+1
                         if type(sequence) is not int or sequence!=expected:fail("sequence_order")
                         if len(raw)!=scope.input_rate*BLOCK_MS//1000*2:fail("sequence_byte_count")
