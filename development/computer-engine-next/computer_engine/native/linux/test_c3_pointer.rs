@@ -67,6 +67,7 @@ impl Fixture{
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.pointer.v1"),c3&&support);
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.first-wire.v2"),c3&&support);
       assert_eq!(caps.iter().any(|v|v=="kouwen.c3.pause.v2"),c3&&support);
+      assert_eq!(caps.iter().any(|v|v=="kouwen.c3.suspend.v2"),c3&&support);
       let nonce=m["data"]["owner_nonce"].as_str().unwrap();
       send(&mut b,"session.created",json!({"session":"c3-fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce)}));b});
    f.c.start(T).unwrap();f.b=t.join().unwrap();
@@ -160,6 +161,50 @@ impl Fixture{
  let Control::Input{event:UiInput::FirstDecision{request}}=rx.recv_timeout(T).unwrap()else{panic!("wrong native pause event")};
  assert!(matches!(&request,FirstRequest::Pause{..}));assert_eq!(serde_json::to_value(request).unwrap(),p);
  assert!(!stop.load(Ordering::Acquire)); // writer open, pause must not retire microphone owner
+ writer.write_all(b"{\"kind\":\"stop\"}\n").unwrap();
+ assert!(rx.recv_timeout(T).is_err());assert!(stop.load(Ordering::Acquire));
+}
+
+#[test]fn exact_suspended_restore_wire_actual_native_pipe_is_not_global_stop(){
+ use freefall_client_core::{app_wire::{read_control,spawn_reader,write_event,Control,UiInput,UiEvent},protocol::{FirstRequest,BrainEvent}};
+ use std::io::{Cursor,BufReader,Write};
+ use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+ use std::os::unix::net::UnixStream;
+ let c:std::collections::BTreeMap<String,Value>=serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_suspend_cases.json")).unwrap();
+ let encode=|v:&Value|{
+    let mut raw=serde_json::to_vec(&json!({"kind":"input","event":{"type":"first_decision","request":v}})).unwrap();raw.push(b'\n');raw
+ };
+ let resume=c.values().find(|v|v["op"]=="reserve"&&v["direct_grant"]["c3_resume_suspended"].is_string()).unwrap();
+ let mut wrong=resume.clone();wrong["source"]=json!("text");assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+ let mut wrong=resume.clone();wrong["direct_grant"]["c3_new_goal"]=json!(true);assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+ let mut wrong=resume.clone();wrong["direct_grant"]["dsh_configuration"]=json!("a".repeat(64));assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+ let mut wrong=resume.clone();wrong["direct_grant"].as_object_mut().unwrap().remove("target_signature");assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+ let mut wrong=resume.clone();wrong["targets"][0]["alias"]=json!("t2");assert!(read_control(&mut Cursor::new(encode(&wrong))).is_err());
+ let (reader,mut writer)=UnixStream::pair().unwrap();let stop=Arc::new(AtomicBool::new(false));
+ let rx=spawn_reader(BufReader::new(reader),stop.clone()).unwrap();
+ let mut requests=vec![];let mut suspend_ops=std::collections::BTreeSet::new();
+ for (name,v) in &c{
+    if v["transition"]=="suspend"||v["direct_accept"]["transition"]=="suspend"{
+        suspend_ops.insert(v["op"].as_str().unwrap().to_owned());
+    }
+    if matches!(v["op"].as_str(),Some("reserve"|"request"|"accept"|"cancel"|"pause")){
+        let m:FirstRequest=serde_json::from_value(v.clone()).unwrap_or_else(|e|panic!("{name}: {e}"));
+        assert!(m.valid(),"{name}");assert_eq!(serde_json::to_value(m).unwrap(),*v);
+        writer.write_all(&encode(v)).unwrap();requests.push(v.clone())
+    }else{
+        let wire=json!({"type":"kouwen.first.v1","id":"synthetic","session":"fixture","ts":1.0,"data":v}).to_string();
+        let event=BrainEvent::parse(&wire).unwrap_or_else(|e|panic!("{name}: {e}"));
+        let BrainEvent::FirstDecision(data)=event else{panic!("wrong original Brain event")};
+        let mut out=vec![];write_event(&mut out,&UiEvent::FirstDecision{data}).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&out).unwrap(),json!({"type":"first_decision","data":v}),"{name}");
+    }
+ }
+ for op in ["receipt","accept","deferred","reobserve"]{assert!(suspend_ops.contains(op),"{op}")}
+ for expected in &requests{
+    let Control::Input{event:UiInput::FirstDecision{request}}=rx.recv_timeout(T).unwrap()else{panic!("wrong original native control")};
+    assert_eq!(serde_json::to_value(request).unwrap(),*expected);
+ }
+ assert!(!stop.load(Ordering::Acquire)); // actual open pipe, not EOF
  writer.write_all(b"{\"kind\":\"stop\"}\n").unwrap();
  assert!(rx.recv_timeout(T).is_err());assert!(stop.load(Ordering::Acquire));
 }

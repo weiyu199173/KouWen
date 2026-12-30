@@ -138,6 +138,7 @@ def patch_core(core):
     p.write_text(new);lib.write_text(plib);target.write_text(wire);test.write_text(TEST);disclosure.write_text(d)
     target.with_name("first_wire_c3_cases.json").write_bytes(HERE.with_name("first_wire_c3_cases.json").read_bytes())
     target.with_name("first_wire_c3_pause_case.json").write_bytes(HERE.with_name("first_wire_c3_pause_case.json").read_bytes())
+    target.with_name("first_wire_c3_suspend_cases.json").write_bytes(HERE.with_name("first_wire_c3_suspend_cases.json").read_bytes())
 TEST=r'''use std::{thread,time::Duration};
 use freefall_client_core::{Client,ClientConfig,fakes,owner::{self,Role},session::{SpeechEvent,SpeechScope},transport::{mem_pair,Incoming,Transport,MemTransport}};
 use freefall_client_core::protocol::Mode;

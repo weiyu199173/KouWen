@@ -135,10 +135,13 @@ mod c3_python_pipe_parity{
     use std::io::Cursor;
     use serde_json::{json,Value};
     fn cases()->std::collections::BTreeMap<String,Value>{
-        serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_cases.json")).unwrap()
+        let mut data:std::collections::BTreeMap<String,Value>=serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_cases.json")).unwrap();
+        let suspend:std::collections::BTreeMap<String,Value>=serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_suspend_cases.json")).unwrap();
+        for (name,v) in suspend{assert!(data.insert(format!("suspend/{name}"),v).is_none());}
+        data
     }
     fn inputs()->Vec<Vec<u8>>{
-        let mut values:Vec<Value>=cases().into_values().filter(|v|matches!(v["op"].as_str(),Some("reserve"|"accept"|"request"|"cancel"))).collect();
+        let mut values:Vec<Value>=cases().into_values().filter(|v|matches!(v["op"].as_str(),Some("reserve"|"accept"|"request"|"cancel"|"pause"))).collect();
         // Exact Python private v2 pause is an ordinary typed input; the
         // local pipe must stay open, never interpret it as global Stop.
         values.push(serde_json::from_str(include_str!("../../protocol/src/first_wire_c3_pause_case.json")).unwrap());
@@ -155,7 +158,7 @@ mod c3_python_pipe_parity{
             assert_eq!(serde_json::to_value(request).unwrap(),expected["event"]["request"]);
         }
         for (name,v) in cases(){
-            if matches!(v["op"].as_str(),Some("reserve"|"accept"|"request"|"cancel")){continue}
+            if matches!(v["op"].as_str(),Some("reserve"|"accept"|"request"|"cancel"|"pause")){continue}
             let raw=json!({"type":crate::protocol::first_wire::KIND,"id":"synthetic","session":"fixture","ts":1.0,"data":v}).to_string();
             let event=crate::protocol::BrainEvent::parse(&raw).unwrap_or_else(|e|panic!("{name}: {e}"));
             let crate::protocol::BrainEvent::FirstDecision(data)=event else{panic!("wrong Brain receipt")};

@@ -30,19 +30,27 @@ pub struct DirectGrant{
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub target_signature:Option<String>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_new_goal:Option<bool>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_reobserve_new:Option<String>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub c3_resume_suspended:Option<String>,
 }
 impl DirectGrant{
     fn valid(&self,want_frame:bool)->bool{
         hex(&self.configuration,64,64)&&self.dsh_configuration.as_ref().is_none_or(|s|hex(s,64,64))
         && scope_rank(&self.screen).zip(scope_rank(&self.input)).is_some_and(|(a,b)|b<=a)
         &&self.prior_c.as_ref().is_none_or(NativeCRef::valid)
-        &&self.c3_new_goal.is_none_or(|flag|flag&&self.c3_reobserve_new.is_none()&&self.prior_c.is_some()
+        &&self.c3_new_goal.is_none_or(|flag|flag&&self.c3_reobserve_new.is_none()&&self.c3_resume_suspended.is_none()&&self.prior_c.is_some()
             &&self.screen=="selected-display"&&self.input=="selected-display"
             &&["new","continue","revise"].iter().all(|rel|self.allowed.iter().any(|(r,e)|r=="C"&&e.as_deref()==Some(*rel)))
             &&!self.allowed.iter().any(|(r,_)|r=="D"))
         &&self.c3_reobserve_new.as_ref().is_none_or(|h|hex(h,64,64)&&self.prior_c.is_some()
-            &&self.screen=="selected-display"&&self.input=="selected-display"&&self.allowed.len()==2
+            &&self.c3_resume_suspended.is_none()&&self.screen=="selected-display"&&self.input=="selected-display"&&self.allowed.len()==2
             &&self.allowed.iter().any(|(r,rel)|r=="C"&&rel.as_deref()==Some("new")))
+        // Opaque parked goal token: no new authority, only the exact old
+        // reviewed C target. Actual stack/source/scope verified by owner.
+        &&self.c3_resume_suspended.as_ref().is_none_or(|h|hex(h,64,64)&&self.prior_c.is_some()
+            &&self.c3_new_goal.is_none()&&self.c3_reobserve_new.is_none()
+            &&self.target_signature.is_some()&&self.dsh_configuration.is_none()
+            &&self.screen=="selected-display"&&self.input=="selected-display"&&self.allowed.len()==2
+            &&self.allowed.iter().any(|(r,rel)|r=="C"&&rel.as_deref()==Some("continue")))
         &&self.target_signature.as_ref().is_none_or(|s|self.screen=="selected-display"&&hex(s,64,64))
         &&want_frame==(self.screen!="none")
         &&(1..=7).contains(&self.allowed.len())&&self.allowed.iter().any(|(r,rel)|r=="A"&&rel.is_none())
@@ -133,6 +141,11 @@ fn valid_targets(ts:&[TargetManifest],g:&DirectGrant,task:&str,profile:&str,proj
                 && &p.project_ref==project&&p.owner_generation==generation&&p.task_id!=task&&p.request_id!=request);
     }
     if g.c3_new_goal.is_some()&&!(ts.len()==2&&ts.iter().any(|t|t.alias=="new")&&ts.iter().any(|t|t.alias=="t1")){return false}
+    if g.c3_resume_suspended.is_some()&&!(ts.len()==1&&ts[0].alias=="t1"&&ts[0].task_id!=task
+        &&ts[0].allowed.len()==1&&ts[0].allowed[0].0=="C"&&ts[0].allowed[0].1=="continue"
+        &&native.len()==1){return false}
+    // Same existing exact old TaskID/nativeTaskID/prior revision + owner
+    // generation/project/profile/request distinction; never a fresh task.
     match (native.as_slice(),g.prior_c.as_ref()){
         ([],None)=>true,
         ([t],Some(p))=>p.valid()&&p.profile_ref==profile&& &p.project_ref==project
@@ -208,10 +221,11 @@ impl FirstRequest{
                 &&clock_ref.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:-".contains(&b))
                 &&match *v{
                     1=>targets.is_none()&&direct_grant.as_ref().is_none_or(|g|provider_name=="deepseek:deepseek-flash"&&g.valid(*want_frame)
-                       &&g.c3_new_goal.is_none()&&g.c3_reobserve_new.is_none()&&g.prior_c.as_ref().is_none_or(|p| &p.profile_ref==profile_ref && &p.task_id==task_id &&
+                       &&g.c3_new_goal.is_none()&&g.c3_reobserve_new.is_none()&&g.c3_resume_suspended.is_none()&&g.prior_c.as_ref().is_none_or(|p| &p.profile_ref==profile_ref && &p.task_id==task_id &&
                         &p.project_ref==project_ref && p.owner_generation==*owner_generation && p.revision.checked_add(1)==Some(*revision) && &p.request_id!=request_id)),
                     2=>*revision==1&&dsh_session_ref.is_none()&&*context_allowed&&provider_name=="deepseek:deepseek-flash"
                         &&targets.as_ref().zip(direct_grant.as_ref()).is_some_and(|(ts,g)|g.valid(*want_frame)
+                          &&(g.c3_resume_suspended.is_none()||source=="voice")
                           &&valid_targets(ts,g,task_id,profile_ref,project_ref,*owner_generation,request_id)),
                     _=>false,
                 }
@@ -288,7 +302,7 @@ pub enum FirstReply{
         #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]native_ref:Option<NativeCRef>,
         #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_set_hash:Option<String>,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]target_alias:Option<String>,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]execution_ref:Option<ExecutionReference>,#[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]receipt_hash:Option<String>,},
 }
-fn transition(s:&str)->bool{matches!(s,"replace"|"queue")}
+fn transition(s:&str)->bool{matches!(s,"replace"|"queue"|"suspend")}
 /// C3 v2 retained new target differs from the old continuation token.
 fn deferred_retention(v:u8,t:&Option<String>,d:&Option<u64>,target:&Option<String>,execution:&Option<ExecutionReference>)->bool{
     if v==1{return t.is_none()&&d.is_none()}
@@ -788,6 +802,78 @@ mod c3_python_wire_parity{
         }
         let mut bad=p.clone();bad["scope"]=json!("task");assert!(!request(&bad));
         let mut bad=p;bad["command"]=json!("pause");assert!(!request(&bad));
+    }
+    fn suspend_cases()->std::collections::BTreeMap<String,Value>{
+        serde_json::from_str(include_str!("first_wire_c3_suspend_cases.json")).unwrap()
+    }
+    #[test]fn actual_python_suspend_and_restore_same_old_target_wire_roundtrips(){
+        let data=suspend_cases();let mut resume=false;let mut suspend_ops=std::collections::BTreeSet::new();
+        for (name,v) in data{
+            if v["direct_grant"]["c3_resume_suspended"].is_string(){resume=true;}
+            if v["transition"]=="suspend"||v["direct_accept"]["transition"]=="suspend"{
+                suspend_ops.insert(v["op"].as_str().unwrap().to_owned());
+            }
+            match v["op"].as_str().unwrap(){
+                "reserve"|"request"|"accept"|"cancel"|"pause"=>{
+                    let m:FirstRequest=serde_json::from_value(v.clone()).unwrap_or_else(|e|panic!("{name}: {e}"));
+                    assert!(m.valid(),"{name}");assert_eq!(serde_json::to_value(m).unwrap(),v,"{name}");
+                },
+                _=>{
+                    let m:FirstReply=serde_json::from_value(v.clone()).unwrap_or_else(|e|panic!("{name}: {e}"));
+                    assert!(m.valid(),"{name}");assert_eq!(serde_json::to_value(m).unwrap(),v,"{name}");
+                }
+            }
+        }
+        assert!(resume);
+        for op in ["receipt","accept","deferred","reobserve"]{assert!(suspend_ops.contains(op),"{op}")}
+    }
+    #[test]fn resume_suspended_only_voice_exact_old_t1_selected_display_and_opaque_token(){
+        let c=suspend_cases();
+        let r=c.values().find(|v|v["op"]=="reserve"&&v["direct_grant"]["c3_resume_suspended"].is_string()).unwrap();
+        for (key,bad) in [
+            ("c3_resume_suspended",Value::Null),("c3_resume_suspended",json!(false)),("c3_resume_suspended",json!("bad")),
+            ("c3_new_goal",json!(true)),("c3_reobserve_new",json!("a".repeat(64))),
+            ("prior_c",Value::Null),("target_signature",Value::Null),("target_signature",json!("bad")),
+            ("dsh_configuration",json!("a".repeat(64))),("input",json!("none")),
+            ("screen",json!("selected-window")),("allowed",json!([["A",null],["C","revise"]]))]{
+            let mut v=r.clone();v["direct_grant"][key]=bad;assert!(!request(&v),"{key}");
+        }
+        for field in ["prior_c","target_signature"]{
+            let mut v=r.clone();v["direct_grant"].as_object_mut().unwrap().remove(field);assert!(!request(&v),"{field}");
+        }
+        let mut v=r.clone();v["source"]=json!("text");assert!(!request(&v));
+        let mut v=r.clone();v["v"]=json!(1);v.as_object_mut().unwrap().remove("targets");v.as_object_mut().unwrap().remove("target_set_hash");assert!(!request(&v));
+        for (key,bad) in [("alias",json!("t2")),("native_task_id",json!(9999)),
+            ("task_id",json!("other")),("prior_revision",json!(0)),("allowed",json!([["C","revise"]]))]{
+            let mut v=r.clone();v["targets"][0][key]=bad;assert!(!request(&v),"{key}");
+        }
+        let mut v=r.clone();v["direct_grant"]["prior_c"]["owner_generation"]=json!(999);assert!(!request(&v));
+        let mut v=r.clone();v["direct_grant"]["prior_c"]["request_id"]=v["request_id"].clone();assert!(!request(&v));
+        let mut v=r.clone();v["direct_grant"]["prior_c"]["task_id"]=v["task_id"].clone();assert!(!request(&v));
+    }
+    #[test]fn suspend_transition_only_exact_new_C_retention_never_old_target_or_v1(){
+        let c=suspend_cases();
+        for v in c.values().filter(|v|v["transition"]=="suspend"||v["direct_accept"]["transition"]=="suspend"){
+            if v["op"]=="accept"{
+                for field in ["transition","retained_final","retained_goal_deadline_ns"]{
+                    let mut x=v.clone();x["direct_accept"].as_object_mut().unwrap().remove(field);assert!(!request(&x),"{field}");
+                }
+                let mut x=v.clone();x["target_alias"]=json!("t1");assert!(!request(&x));
+                let mut x=v.clone();x["direct_accept"]["retained_goal_deadline_ns"]=json!(0);assert!(!request(&x));
+                let mut x=v.clone();x["direct_accept"]["relation"]=json!("continue");assert!(!request(&x));
+                let mut x=v.clone();x["v"]=json!(1);x.as_object_mut().unwrap().remove("target_set_hash");x.as_object_mut().unwrap().remove("target_alias");assert!(!request(&x));
+            }else{
+                let mut x=v.clone();x["target_alias"]=json!("t1");assert!(!reply(&x));
+                let mut x=v.clone();x["route"]=json!("D");assert!(!reply(&x));
+                let mut x=v.clone();x["transition"]=Value::Null;assert!(!reply(&x));
+                if v["op"]=="receipt"{
+                    let mut x=v.clone();x["relation"]=json!("continue");assert!(!reply(&x));
+                }else{
+                    let mut x=v.clone();x.as_object_mut().unwrap().remove("retained_goal_deadline_ns");assert!(!reply(&x));
+                    let mut x=v.clone();x["retained_goal_deadline_ns"]=json!(0);assert!(!reply(&x));
+                }
+            }
+        }
     }
     #[test]fn c3_active_and_retained_new_grants_only_exact_v2_selected_scope(){
         let c=cases();let a=&c["replace_reserve"];let b=&c["resume_new_reserve"];
