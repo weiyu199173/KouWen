@@ -725,10 +725,10 @@ mod tests{
         let old=json!({"v":2,"op":"receipt","request_id":"a".repeat(32),"nonce":"b".repeat(64),
             "header_hash":"c".repeat(64),"target_set_hash":"d".repeat(64),"status":"completed",
             "model_terminal":true,"route":"A","disposition":"ready","answer":"real answer"});
-        let valid=|v:Value|serde_json::from_value::<FirstReply>(v).is_ok_and(|m|m.valid());
+        let valid=|v:serde_json::Value|serde_json::from_value::<FirstReply>(v).is_ok_and(|m|m.valid());
         assert!(valid(old.clone()));
         let mut present=old.clone();present["overlay_count"]=json!(2);assert!(valid(present.clone()));
-        for n in [json!(0),json!(9),json!(true),Value::Null]{let mut v=present.clone();v["overlay_count"]=n;assert!(!valid(v));}
+        for n in [json!(0),json!(9),json!(true),serde_json::Value::Null]{let mut v=present.clone();v["overlay_count"]=n;assert!(!valid(v));}
         let mut v=present.clone();v["disposition"]=json!("clarify");assert!(!valid(v));
         let mut v=present;v["v"]=json!(1);v.as_object_mut().unwrap().remove("target_set_hash");assert!(!valid(v));
         let mut claim=json!({"v":2,"op":"claimed","request_id":"a".repeat(32),"nonce":"b".repeat(64),
