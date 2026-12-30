@@ -16,7 +16,9 @@ TRANSPORT_FAILURE_COUNTS=("http401","http402","http403","http404","http429","htt
 PARSER_FAILURE_COUNTS=("firstHeaderFormat","firstHeaderJSON","firstHeaderVersion","firstHeaderFields",
     "firstHeaderTarget","firstHeaderRoute","firstHeaderBounds","firstParserProvider",
     "firstHeaderOrBodyRejected","firstBodyRejected","firstTerminalMissingHeader",
-    "firstTerminalStreamRejected","firstTerminalBodyRejected")
+    "firstTerminalStreamRejected","firstTerminalBodyRejected",
+    "firstShapeEmpty","firstShapePlainText","firstShapeIncompleteObject","firstShapeInvalidObject",
+    "firstShapeAWithoutAnswer","firstShapeTaskHeaderOnly","firstShapeFenceIncomplete","firstShapeTrailingData")
 VISUAL_LEASE_COUNTS={
     "authority":"firstVisualLeaseAuthority","original_mismatch":"firstVisualOriginalMismatch",
     "ring_evicted":"firstVisualRingEvicted","latest_mismatch":"firstVisualLatestMismatch",
@@ -31,7 +33,7 @@ VISUAL_LEASE_COUNTS={
 }
 VISUAL_FAILURE_COUNTS=(*VISUAL_LEASE_COUNTS.values(),"firstVisualActionInvalid",
     "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified","firstVisualC2TargetBound","firstVisualC2TargetUnavailable","c3FirstMarkProposed","c3FirstPointerProposed","c3FirstKeyProposed")
-FIRST_FAILURE_COUNTS=("aInkPlan","aInkOmitted","firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
+FIRST_FAILURE_COUNTS=("aInkPlan","aInkOmitted","aInkMalformed","firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
     "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS
 
 C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",

@@ -16,15 +16,19 @@ VERBS=ANNOTATION_VERBS|TEXT
 MAX_LINES=8
 MAX_BYTES=6000
 MODEL_PROMPT=(
-    '\n独立的屏幕讲解层可用。普通问答、理解或解释画面默认由你直接写屏，走 A，不启动 C，不打开应用。'
-    '首行使用 '+json.dumps(dict(v=2,route="A",disposition="ready",
-        overlay=['text18 X Y "精简内容"']),ensure_ascii=False,separators=(",",":"))+
-    '。X Y 换成本图左上角起算的 0–1000 横纵独立整数坐标，代表文字左上角。'
+    '\n本轮唯一最终输出格式：恰好一个 JSON 对象，不要 Markdown、围栏、前言或在对象外追加文字。'
+    '独立的屏幕讲解层可用，普通问答、理解或解释画面默认直接写屏，走 A，不启动 C，不打开应用。'
+    'A 示例 '+json.dumps(dict(v=2,route="A",disposition="ready",
+        answer="完整解答与过程",overlay=['text18 X Y "精简内容"']),ensure_ascii=False,separators=(",",":"))+
+    '。answer 必须是完整自然语言答案的 JSON 字符串（供详情与失败回退）；overlay 是可选的视觉布局命令数组。'
+    '无需另起一行写答案；只有一个对象。普通澄清、暂停和结束也使用 answer 字符串，但不带 overlay。'
+    'X Y 换成本图左上角起算的 0–1000 横纵独立整数坐标，代表文字左上角。'
     '你决定留白、行距、布局和内容，每行用 text、text18、text24 选择 13、18、24 磅。'
-    '用简短 Unicode 文字和公式，每行不超过120字，至多8条。可加 arrow、stroke、line、highlight。'
+    '用简短 Unicode 文字和公式，每行不超过120字，至多8条；可加 arrow、stroke、line、highlight。'
     '默认保留旧字，需要清除时把 clear 放在数组开头。不要覆盖题目、重要控件或超出屏幕。'
-    '无适合留白或用户要求不写时省略 overlay。澄清、暂停、结束不写屏。'
-    '换行给出供详情查看的完整答案，不宣称已显示。'
+    '无适合留白或用户要求不写时省略 overlay；澄清、暂停、结束不写屏。'
+    '在本次响应预算内完整结束 JSON，先写 answer，overlay 只写必要的短行，不重复全文，不宣称已显示。'
+    '若选择 C，严格按上述 C 格式输出一个对象，不带 answer 或 overlay。'
 )
 
 

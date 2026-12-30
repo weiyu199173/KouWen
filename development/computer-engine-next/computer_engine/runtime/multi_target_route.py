@@ -12,7 +12,7 @@ from dataclasses import dataclass,field,replace
 from hashlib import sha256
 import json,re,threading
 from freefall.providers.base import StreamTiming
-from .unified_route import (Binding,Decision,DecisionTurn,MAX_HEADER_BYTES,
+from .unified_route import (Binding,Decision,DecisionTurn,MAX_HEADER_BYTES,MAX_BODY_BYTES,
                             _line,_pairs,_nonfinite,_size,_uint,NATURAL_UTTERANCE)
 
 MAX_TARGETS=8
@@ -239,7 +239,7 @@ class MultiTargetDecisionTurn:
                              and t1 is not None and t1.native_task_id is not None)
         self._goal_control=None
         self._allow_answer_overlay=allow_answer_overlay is True and envelope.request.frame_identity is not None
-        self._answer_overlay=()
+        self._answer_overlay=();self.answer_overlay_declared=False
         self._allow_c_object_end=allow_c_object_end
         self.c_object_without_newline=False
         self.envelope=envelope;self._legacy=DecisionTurn(envelope.request)
@@ -247,6 +247,9 @@ class MultiTargetDecisionTurn:
         self._header="";self._header_seen=False;self._alias=None
         self._finished=self._attempted=False;self._failure=None;self._proposal=None
         self.diagnostic=None
+        # Fixed failure categories, never source text or arbitrary labels.
+        self.failure_shape=None
+        self._inline_answer=False;self._inline_fence=False;self._inline_tail=""
     @property
     def binding(self):return self.envelope.request
     @property
@@ -283,6 +286,7 @@ class MultiTargetDecisionTurn:
                     raise ValueError("answer overlay not negotiated")
                 from .answer_overlay import plan_lines
                 # A valid answer remains usable if presentation proposal is malformed.
+                self.answer_overlay_declared=True
                 self._answer_overlay=plan_lines(obj.pop("overlay"))
             if set(obj)!={"v","route","disposition"}:raise ValueError("A has no execution target")
             if obj["disposition"] in ("pause","end"):
@@ -310,6 +314,97 @@ class MultiTargetDecisionTurn:
         obj["v"]=1
         return json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False)+"\n"
 
+    def _answer_header(self,delta):
+        """Only negotiated C3 presentation: one JSON A object with answer.
+
+        Complete exact old A header + LF + text remains supported. JSON
+        whitespace/pretty printing and an exact fenced *single A object*
+        are transport framing, not route inference. C/D keep original
+        compact first-line and task-only trailing content contract.
+        """
+        self._header+=delta
+        raw=self._header
+        if _size(raw)>MAX_HEADER_BYTES+MAX_BODY_BYTES+128:
+            self.diagnostic="firstHeaderBounds";raise ValueError("bounded first object")
+        stripped=raw.lstrip(" \t\r\n")
+        fenced=False
+        for prefix in ("```json\n","```\n","```json\r\n","```\r\n"):
+            if stripped.startswith(prefix):
+                fenced=True;stripped=stripped[len(prefix):].lstrip(" \t\r\n");break
+            if stripped and prefix.startswith(stripped):
+                self.failure_shape="firstShapeFenceIncomplete";return None
+        if not stripped:
+            self.failure_shape="firstShapeFenceIncomplete" if fenced else "firstShapeEmpty";return None
+        if not stripped.startswith("{"):
+            self.failure_shape="firstShapePlainText"
+            raise ValueError("no explicit route object")
+        try:
+            obj,end=json.JSONDecoder(object_pairs_hook=_pairs,parse_constant=_nonfinite).raw_decode(stripped)
+        except json.JSONDecodeError:
+            self.failure_shape="firstShapeIncompleteObject";return None
+        except (ValueError,TypeError,RecursionError):
+            self.failure_shape="firstShapeInvalidObject";raise
+        if type(obj) is not dict:
+            self.failure_shape="firstShapeInvalidObject";raise ValueError("route object required")
+        self.failure_shape=None
+        body=stripped[end:]
+        object_text=stripped[:end]
+        if obj.get("route")!="A":
+            # Never extend the physical/delegation grammar via the answer parser.
+            if fenced or raw!=stripped or "\n" in object_text or "\r" in object_text:
+                self.failure_shape="firstShapeInvalidObject";raise ValueError("original task framing required")
+            prefix,sep,tail=raw.partition("\n")
+            if not sep:
+                if not self._allow_c_object_end or obj.get("route")!="C":
+                    self.failure_shape="firstShapeTaskHeaderOnly";return None
+                if body.strip(" \t\r"):
+                    self.failure_shape="firstShapeTrailingData";raise ValueError("unexpected task body")
+                self.c_object_without_newline=True
+                result=self._normalize_header(object_text)+body
+            else:
+                result=self._normalize_header(prefix)+tail
+            self._header="";self._header_seen=True;self.failure_shape=None
+            return result
+        if "answer" in obj:
+            answer=obj.pop("answer")
+            if type(answer) is not str or not answer.strip() or _size(answer)>MAX_BODY_BYTES:
+                self.failure_shape="firstShapeAWithoutAnswer";raise ValueError("bounded explicit answer required")
+            # Header is strictly validated after removing only the new answer
+            # field; duplicate keys / extra fields / invalid overlay remain
+            # subject to the old authenticated validators.
+            header=json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+            result=self._normalize_header(header)+answer
+            self._inline_answer=True;self._inline_fence=fenced;self._inline_tail=""
+            self._check_inline_tail(body)
+        else:
+            # Legacy A header+LF+natural-language body; a fenced object with
+            # no inline answer cannot be turned into a synthetic answer.
+            if fenced:
+                self.failure_shape="firstShapeAWithoutAnswer";raise ValueError("fenced A needs explicit answer")
+            tail=body.lstrip(" \t\r")
+            if not tail:
+                self.failure_shape="firstShapeAWithoutAnswer";return None
+            if not tail.startswith("\n"):
+                self.failure_shape="firstShapeTrailingData";raise ValueError("legacy A answer needs LF")
+            result=self._normalize_header(json.dumps(obj,ensure_ascii=False,separators=(",",":"),allow_nan=False))+tail[1:]
+            self.failure_shape=None
+        self._header="";self._header_seen=True
+        return result
+
+    def _check_inline_tail(self,delta,*,terminal=False):
+        self._inline_tail+=delta
+        if _size(self._inline_tail)>128:
+            self.failure_shape="firstShapeTrailingData";raise ValueError("bounded trailing framing")
+        tail=self._inline_tail.strip(" \t\r\n")
+        if self._inline_fence:
+            if tail not in ("","`","``","```"):
+                self.failure_shape="firstShapeTrailingData";raise ValueError("one closing fence only")
+            if terminal and tail!="```":
+                self.failure_shape="firstShapeFenceIncomplete";raise ValueError("unclosed fenced answer")
+        elif tail:
+            self.failure_shape="firstShapeTrailingData";raise ValueError("extra data after explicit answer")
+        self.failure_shape=None
+
     def feed(self,provider,delta):
         with self._lock:
             if self._finished or self._failure:return ""
@@ -318,7 +413,12 @@ class MultiTargetDecisionTurn:
                 _size(delta)
                 if not delta:return ""
                 if not self._live_provider(provider):raise ValueError("wrong provider stream")
-                if not self._header_seen:
+                if self._inline_answer:
+                    self._check_inline_tail(delta);return ""
+                if not self._header_seen and self._allow_answer_overlay:
+                    delta=self._answer_header(delta)
+                    if delta is None:return ""
+                elif not self._header_seen:
                     prefix,sep,tail=delta.partition("\n");self._header+=prefix
                     self.diagnostic="firstHeaderBounds"
                     if _size(self._header)>MAX_HEADER_BYTES:raise ValueError("header bound")
@@ -357,8 +457,14 @@ class MultiTargetDecisionTurn:
             self._finished=True
             if self._failure:return None
             if not self._header_seen or not self._live_provider(provider,finishing=True):
+                if not self._header_seen and self._allow_answer_overlay and self.failure_shape is None:
+                    self.failure_shape="firstShapeEmpty"
                 self.diagnostic="firstTerminalMissingHeader" if not self._header_seen else "firstTerminalStreamRejected"
                 self._failure="unknown_v2_terminal";return None
+            if self._inline_answer:
+                try:self._check_inline_tail("",terminal=True)
+                except (ValueError,TypeError,UnicodeError):
+                    self.diagnostic="firstTerminalStreamRejected";self._failure="invalid_v2_stream";return None
             result=self._legacy.finish(provider,exhausted=exhausted)
             if result is None:
                 self._failure=self._legacy.failure or "unknown_v2_terminal"

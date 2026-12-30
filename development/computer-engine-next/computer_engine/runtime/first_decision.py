@@ -430,8 +430,9 @@ class FirstDecisionAttempt:
                            "用户真实授权与撤权由本机负责，不通过模型回答改变。")
             if (self.binding.source in ("voice","text") and target_set is not None and target_set.target("t1") is not None):
                 self._prompt+=(
-                    '\n先理解完整的自然用户指令，决定当前意图。用户要暂停现有电脑目标（不是结束语音会话）时，'
-                    '返回 {"v":2,"route":"A","disposition":"pause"} 换行后仅写 收到；'
+                    '\n先理解完整的自然用户指令，决定当前意图。用户要暂停现有电脑目标（不是结束语音会话）时，'+
+                    ('返回 {"v":2,"route":"A","disposition":"pause","answer":"收到"}；' if self._answer_overlay else
+                     '返回 {"v":2,"route":"A","disposition":"pause"} 换行后仅写 收到；')+
                     '只有明确要结束旧目标且没有新目标时用 disposition=end。'
                     '这些是无鼠标键盘动作的控制提议，实际暂停以本地回执为准。'
                     '任何自然口头禅、礼貌前缀、改口都由你理解，不要求固定口令。'
@@ -618,6 +619,7 @@ class FirstDecisionAttempt:
                         if type(turn) is MultiTargetDecisionTurn:
                             from .direct_timing import PARSER_FAILURE_COUNTS
                             if turn.diagnostic in PARSER_FAILURE_COUNTS:self._first_failure_count(turn.diagnostic)
+                            if turn.failure_shape in PARSER_FAILURE_COUNTS:self._first_failure_count(turn.failure_shape)
                         return FirstDecisionResult("unknown")
                     if d.route == "C":
                         if is_c3_trial(self._c_trial) and original is not None:
@@ -682,6 +684,7 @@ class FirstDecisionAttempt:
                                                    target_proposal=proposal)
                     if self._answer_overlay and proposal is not None and proposal.route=="A":
                         self._first_failure_count("aInkPlan" if proposal.answer_overlay else "aInkOmitted")
+                        if turn.answer_overlay_declared and not proposal.answer_overlay:self._first_failure_count("aInkMalformed")
                     if proposal is not None and proposal.answer_overlay:
                         # Keep the exact observed source until the original Host A claim.
                         # No C adoption, physical task or second model plan.
@@ -702,6 +705,8 @@ class FirstDecisionAttempt:
                         from .direct_timing import PARSER_FAILURE_COUNTS
                         if turn.diagnostic in PARSER_FAILURE_COUNTS:
                             self._first_failure_count(turn.diagnostic)
+                        if turn.failure_shape in PARSER_FAILURE_COUNTS:
+                            self._first_failure_count(turn.failure_shape)
                     return FirstDecisionResult("unknown")
                 hint = turn.route_hint
                 if hint is not None and hint != route_seen:
