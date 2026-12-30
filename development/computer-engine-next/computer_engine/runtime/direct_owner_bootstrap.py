@@ -226,7 +226,7 @@ class DirectOwnerBootstrap:
         self._c3_new_goal=None # one Host-retained independent goal, no task/physical claim
         self._c3_suspended=[] # bounded retired original queued goals, no active permit
         self._c3_voice_generation=None
-        self._c3_intent_generation=None
+        self._c3_intent_generation=None;self._c3_intent_utterance=None
         self._speech_hold=None
         self._speech_changed=asyncio.Event()
         self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
@@ -354,10 +354,11 @@ class DirectOwnerBootstrap:
                 return self.pending is None and self.executing is None and self._c2_last_transfer is None
             if header["authority_epoch"]!=self.scope_epoch or self.key(header,g)!=self.scope_key:return False
             previous=self._c3_intent_generation
-            if previous is not None and generation<=previous:return generation==previous
+            if previous is not None and generation<=previous:
+                return generation==previous and header["utterance_id"]==self._c3_intent_utterance
             # Veto old permit synchronously BEFORE any asynchronous stop or
             # new model reservation. A failed visual frame cannot undo this.
-            self._c3_intent_generation=generation
+            self._c3_intent_generation=generation;self._c3_intent_utterance=header["utterance_id"]
             lane=self.owner._first_ipc
             p=self.executing
             if p is not None and p._transfer_stop is not None and p.grant.get("c3_intent_generation")!=generation:
@@ -375,7 +376,7 @@ class DirectOwnerBootstrap:
                     park=getattr(seed,"_c3_user_pause",None)
                     if park is not None and park.seed is seed and park.ref==ref:
                         park.superseding=True
-                        seed._c3_goal.reason="intent_superseded_park"
+                        seed._c3_goal.reason="intent_superseded_released" if park.state=="paused" else "intent_superseded_park"
             # Do not end an already parked logical task. Its old seed is
             # already canceled; a newer model can choose continue/revise.
             return True
@@ -470,7 +471,8 @@ class DirectOwnerBootstrap:
         self.cancel_connection_warm()
         g=header["direct_grant"]
         if (is_c3_trial(self.selection.c_trial) and self._c3_intent_generation is not None
-                and g.get("c3_intent_generation")!=self._c3_intent_generation):return unavailable("c3ReserveScope")
+                and (g.get("c3_intent_generation")!=self._c3_intent_generation
+                    or header["utterance_id"]!=self._c3_intent_utterance)):return unavailable("c3ReserveScope")
         if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation","c3_intent_plan"}&set(g) and not is_c3_trial(self.selection.c_trial):return unavailable("c3ReserveMalformed")
         if is_c3_trial(self.selection.c_trial) and header["source"]=="voice":
             from .c3_voice_generation import C3_VOICE_GENERATION_CAPABILITY,advance_voice_generation
@@ -580,7 +582,8 @@ class DirectOwnerBootstrap:
         self.scope_epoch,self.scope_key=epoch,key
         if is_c3_trial(self.selection.c_trial) and self._c3_intent_generation is None:
             gen=g.get("c3_intent_generation")
-            if type(gen) is int and 0<gen<2**63:self._c3_intent_generation=gen
+            if type(gen) is int and 0<gen<2**63:
+                self._c3_intent_generation=gen;self._c3_intent_utterance=header["utterance_id"]
         intent_release=None
         if "c3_intent_plan" in g:
             from .c3_intent_readiness import retained_plan_ready

@@ -1,5 +1,6 @@
 """Real selected native Session, new complete final invalidates old mechanics."""
 import asyncio,json
+from unittest.mock import patch
 from . import test_c3_selected_goal as fixture
 from computer_engine.runtime.multi_target_wire import reserve_message,HostTargetTransaction
 
@@ -52,3 +53,31 @@ class LatestPhysicalGeneration(fixture.SelectedPause):
         stale,_=self.intent(*self.transaction(4,source="voice",final="synthetic stale old final"),1)
         posts=len(self.posts);await self.send(stale);await self.event("unavailable")
         self.assertEqual(len(self.posts),posts);self.assertEqual(rt._c3_intent_generation,3)
+        duplicate,_=self.intent(*self.transaction(5,source="voice",final="different utterance reuses generation"),3)
+        await self.send(duplicate);await self.event("unavailable")
+        self.assertEqual(len(self.posts),posts)
+
+
+    async def test_missing_visual_frame_cannot_keep_old_physical_generation_live(self):
+        from computer_engine.runtime.native_frame_factory import native_factory
+        self.desired=3;self.release_continuation=asyncio.Event()
+        h,tx=self.intent(*self.transaction(1,source="voice"),1)
+        _,r=await self.submit(h,tx);await self.accept(h,tx,r)
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        rt=self.s._direct_owner_runtime;seed=self.s._kouwen_active_c_seed;old=rt.executing
+        posts=len(self.posts);self.assertEqual(len(self.physical()),1)
+        newer,_=self.intent(*self.transaction(2,source="voice",allowed=frozenset(),final="synthetic ordinary question"),2)
+        with patch.object(native_factory(self.s),"latest_fresh",return_value=None):
+            await self.send(newer)
+            reply=await self.event("unavailable")
+            self.assertEqual(reply["request_id"],newer["request_id"])
+            self.assertEqual(rt._c3_intent_generation,2)
+            self.assertFalse(old.execution_current());self.assertTrue(seed._cancelled.is_set())
+            self.assertEqual(len(self.posts),posts)
+        self.release_continuation.set()
+        await asyncio.gather(seed._c3_user_pause.job,return_exceptions=True)
+        await asyncio.sleep(.08);await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertEqual(len(self.physical()),1)
+        self.assertFalse(old.execution_current())
