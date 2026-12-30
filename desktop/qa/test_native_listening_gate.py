@@ -166,6 +166,19 @@ class NativeModeWire(unittest.TestCase):
         self.assertEqual(self.link.model_posts,0)
         self.assertEqual(len(self.hints),4)
 
+    def test_short_incomplete_vad_cue_releases_without_asr_or_mute(self):
+        self.ready=True;self.open()
+        generation=self.h._listening_fixture._approval.activation.generation
+        self.driver.utterance(3500,voiced=1,quiet=33)
+        self.assertTrue(wait(lambda:len(self.hints)==2))
+        self.assertEqual(self.hints,[(generation,1,True),(generation,1,False)])
+        self.assertEqual(self.admitted,[])
+        self.say()
+        self.assertTrue(wait(lambda:len(self.admitted)==1 and len(self.hints)==4))
+        self.assertEqual(self.hints[-2:],[(generation,2,True),(generation,2,False)])
+        self.assertTrue(self.h.native_interaction_actions()["mute"]())
+        self.assertTrue(self.s.join(2))
+
     def test_no_ready_or_recipient_mismatch_means_no_review_capture_or_external_admission(self):
         self.assertFalse(self.h.native_interaction_actions()["enable"]())
         self.ready=True

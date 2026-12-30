@@ -439,6 +439,14 @@ class AdaptiveListeningEndpoint(unittest.TestCase):
         self.assertEqual(self.feed(seg,18,False),[None]*18)
         self.assertEqual(seg.feed(object(),False)[0],"final")
 
+    def test_reviewed_short_control_has_ninety_ms_floor_only(self):
+        from .continuous import _Utterance
+        for voiced,minimum,expected in ((2,3,"short"),(3,3,"final"),(3,4,"short"),(4,4,"final")):
+            seg=_Utterance(max_frames=666,quiet_end=19,trim_limit_tail=True,adaptive=True,min_voiced=minimum)
+            self.feed(seg,voiced,True)
+            self.assertEqual(self.feed(seg,18,False),[None]*18)
+            self.assertEqual(seg.feed(object(),False)[0],expected)
+
     def test_internal_pause_or_long_speech_extends_tail_then_resets(self):
         from .continuous import _Utterance
         for loud,pause in ((10,True),(40,False)):

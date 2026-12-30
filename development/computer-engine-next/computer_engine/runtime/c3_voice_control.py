@@ -11,7 +11,14 @@ C3_PAUSE_CAPABILITY="kouwen.c3.pause.v2"
 def voice_control_phrase(text):
     if type(text) is not str:return None
     line=text.strip().rstrip("。？！?!，,").strip()
-    if line in ("停","停止","等一下","暂停","停一下","先停一下","先等一下","先暂停","暂停一下","稍等一下","让它先停一下","请先停一下"):return "pause"
+    if line in ("停","停止","等一下","暂停","先停一下","停一下","先等一下","先暂停","暂停一下","稍等一下",
+                "让它先停一下","请先停一下","停下","停下吧","先停","暂停吧","马上停","马上停下","立即停",
+                "立即停止","先别动","别动","等等","等一等","等会","等会儿","你先停一下","帮我停一下",
+                "停吧","先停吧","停止操作","停止任务","停一下吧","稍等","等一下吧"):return "pause"
+    # Repeated standalone interjections in one final still mean pause.
+    # Never match a substring inside a compound task.
+    import re
+    if re.fullmatch(r"(?:停[，,、。！!\s]*){2,6}",line):return "pause"
     if line in ("继续","继续任务","继续当前任务","继续吧","接着做"):return "continue"
     if line in ("结束任务","结束当前任务"):return "end"
     return None

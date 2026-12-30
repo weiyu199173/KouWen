@@ -184,8 +184,15 @@ class ListeningFixtureController:
     def _final(self,source,receipt):
         # The matching end only, so an old ASR completion cannot reduce
         # the capture frequency of a newer voice segment.
-        self._capture_end(source,receipt.ordinal)
-        return self._submit(receipt)
+        # Admit the sealed final first, so an exact "pause" can post its
+        # local veto before the transient speech fence is released.
+        try:return self._submit(receipt)
+        finally:self._capture_end(source,receipt.ordinal)
+
+    def _capture_incomplete(self,source,token,ordinal,_reason):
+        if self._source is source and token is source._token:
+            self._capture_end(source,ordinal)
+        return True
 
     def _source_retired(self,source):
         # Driver failure/backlog retires this actual activation, not the
@@ -229,6 +236,7 @@ class ListeningFixtureController:
                     aggregate_timings=self._aggregate_timings,listening_fixture=(lease,owner,self._transcribe),start_capture=self._start_capture,
                     on_open=lambda token,deadline:self._open(source,token,deadline),
                     on_onset=lambda *args:self._capture_onset(source,*args),
+                    on_incomplete=lambda *args:self._capture_incomplete(source,*args),
                     on_final=lambda receipt:self._final(source,receipt),on_retire=lambda *args:self._source_retired(source))
                 self._archive_activation(old)
                 self._source=source;self._revision+=1

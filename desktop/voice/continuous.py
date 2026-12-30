@@ -45,11 +45,13 @@ class _Final:
 
 class _Utterance:
     """Existing followup gate and pre/terminal PCM, with original frame support."""
-    def __init__(self, *, max_frames=MAX_FRAMES, quiet_end=FOLLOW_SILENT_END, trim_limit_tail=False, adaptive=False):
+    def __init__(self, *, max_frames=MAX_FRAMES, quiet_end=FOLLOW_SILENT_END, trim_limit_tail=False, adaptive=False, min_voiced=MIN_VOICED):
         self.max_frames=max_frames
         self.quiet_end=quiet_end
         self._base_quiet_end=quiet_end
         self._adaptive=adaptive
+        if type(min_voiced) is not int or min_voiced not in (3,MIN_VOICED):raise ValueError("reviewed voiced frame bound")
+        self.min_voiced=min_voiced
         self.trim_limit_tail=trim_limit_tail
         self.pre = deque(maxlen=5)
         self.frames = []
@@ -101,7 +103,7 @@ class _Utterance:
             return None
         if self.trim_limit_tail:size=min(size,self.max_frames)
         frames = self.frames[:size]
-        result = ("final", frames) if self.voiced >= MIN_VOICED else ("short", None)
+        result = ("final", frames) if self.voiced >= self.min_voiced else ("short", None)
         self.clear()
         return result
 
@@ -732,8 +734,15 @@ class ContinuousSpeechSource:
         long=self._ordinary_approval is not None and self._ordinary_profile=="long"
         if self._listening is not None:
             from desktop.assistant.ordinary_audio_consent import LISTENING_SEGMENT_MAX_FRAMES
+            from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS
+            activation=self._listening.approval.activation
+            # A 90 ms energy-gated syllable such as “停” may be a complete
+            # command during a reviewed computer voice session. Preserve
+            # the normal semantic endpoint and the original sealed ASR,
+            # never promote raw onset or noise to an executable instruction.
+            short_control=(activation is not None and activation.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS)
             segment=_Utterance(max_frames=LISTENING_SEGMENT_MAX_FRAMES,quiet_end=SILENT_END,
-                               trim_limit_tail=True,adaptive=True)
+                               trim_limit_tail=True,adaptive=True,min_voiced=3 if short_control else MIN_VOICED)
         else:
             segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
                                trim_limit_tail=long) if long else _Utterance()
@@ -1024,6 +1033,7 @@ class ContinuousSpeechSource:
         from desktop.assistant.ordinary_audio_consent import ListeningFinal,ListeningSegment,LISTENING_SEGMENT_MAX_FRAMES
         def current():
             with self._cond:return self._listening_job_current_locked(job)
+        delivered=False
         try:
             if not current():return
             if (type(job.start) is not OrderedSpeechMark or type(job.end) is not OrderedSpeechMark
@@ -1064,6 +1074,7 @@ class ContinuousSpeechSource:
                 self._stream_receipt=r;self._stream_claimed=False
             # No source lock held across the trusted Host callback. The Host
             # must consume this exact record once in its own transaction.
+            delivered=True
             accepted=self._final(r) is True
             with self._cond:
                 if self._stream_claimed and accepted:
@@ -1081,6 +1092,10 @@ class ContinuousSpeechSource:
         except Exception:
             with self._cond:self._stream_issue="asr_unconfirmed"
         finally:
+            # A real sealed segment with no usable transcription must
+            # release its exact VAD cue too. A newer onset is not cleared.
+            if not delivered and current():
+                self._no_final(job.ordinal,job.epoch,"asr_unconfirmed")
             with self._cond:
                 if self._stream_active is job:
                     self._stream_active=self._stream_receipt=self._stream_segment=None
