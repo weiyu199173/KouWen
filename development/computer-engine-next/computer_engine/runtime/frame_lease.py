@@ -86,11 +86,10 @@ class FrameLease:
                 return self._reject("ring_evicted")
             if not matches_frame(newest, latest):
                 return self._reject("latest_mismatch")
-            # A dynamic C3 model reading may use its exact retained signed
-            # reservation even if a fresh heartbeat arrived before the
-            # one-shot handoff. Its actual dynamic witness below still
-            # proves continuous same scope/mapping and current age.
-            if initial and self._c3_factory is None and self._readback is None and (latest != ident or newest is not frame):
+            # Before the first model handoff, renew an unsent reservation
+            # to the newest paired frame. The pin begins at take(), not at
+            # reservation, and protects only the actual in-flight source.
+            if initial and self._readback is None and (latest != ident or newest is not frame):
                 return self._reject("initial_stale")
             if self._readback is not None and not self._readback.admits_frame(
                     self.binding, frame, self._ring):
