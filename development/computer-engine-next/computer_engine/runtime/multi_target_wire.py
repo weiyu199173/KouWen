@@ -80,7 +80,7 @@ def _legacy_header(h):
 
 
 def _legacy_message(m):
-    removed={"target_set_hash","target_alias","execution_ref","transition","retained_goal_deadline_ns"}
+    removed={"target_set_hash","target_alias","execution_ref","transition","retained_goal_deadline_ns","overlay_count","overlay_presented"}
     if m.get("op") in ("claimed","deferred","computer_state","reobserve"):removed.add("receipt_hash")
     if m.get("op")=="computer_state":removed.add("goal_feedback")
     legacy={**{k:v for k,v in m.items() if k not in removed},"v":1}
@@ -268,6 +268,15 @@ def valid_reply_wire(value):
         if ("retained_goal_deadline_ns" in value)!=(transition is not None and op in ("deferred","reobserve")):
             return False
         if "retained_goal_deadline_ns" in value and not _uint(value["retained_goal_deadline_ns"],1):return False
+        if "overlay_count" in value:
+            from .answer_overlay import MAX_LINES
+            if (op!="receipt" or route!="A" or value.get("status")!="completed"
+                    or value.get("disposition")!="ready"
+                    or type(value["overlay_count"]) is not int or not 1<=value["overlay_count"]<=MAX_LINES):
+                return False
+        if "overlay_presented" in value:
+            if (op!="claimed" or route!="A"
+                    or type(value["overlay_presented"]) is not bool):return False
         extra={"target_alias","execution_ref"} & set(value)
         if op in ("claimed","deferred","computer_state","reobserve") and not hex64(value.get("receipt_hash")):return False
         if op not in ("claimed","deferred","computer_state","reobserve") and "receipt_hash" in value:return False
@@ -379,6 +388,8 @@ def accept_message(header,reserved,receipt,*,retained_final=None,retained_goal_d
                 or prior["native_task_id"]!=g["prior_c"]["native_task_id"]
                 or reserved["frame_hash"] is None or g["input"]!="selected-display"):
             raise ValueError("exact C3 voice goal control authority required")
+    if "overlay_count" in receipt and (reserved["frame_hash"] is None or g["screen"]!="selected-display"
+            or g["input"]!="selected-display"):raise ValueError("answer overlay requires exact selected display")
     if [route,rel] not in g["allowed"] or route=="C" and reserved["frame_hash"] is None:
         raise ValueError("route not granted")
     direct={"route":route,"relation":rel,"task_id":header["task_id"] if row is None else row["task_id"],
@@ -417,7 +428,9 @@ def proposal_receipt(header,reserved,proposal):
     if reserved["frame_hash"]!=(None if d.binding.frame_identity is None else digest(asdict(d.binding.frame_identity))):
         raise ValueError("model proposal not from exact reserved frame")
     attrs=dict(status="completed",model_terminal=True,route=d.route)
-    if d.route=="A":attrs.update(disposition=d.disposition,answer=d.answer)
+    if d.route=="A":
+        attrs.update(disposition=d.disposition,answer=d.answer)
+        if proposal.answer_overlay:attrs["overlay_count"]=len(proposal.answer_overlay)
     elif d.route in ("C","D"):
         attrs.update(relation=d.relation,goal=d.goal,target_alias=proposal.alias)
         if d.route=="C":
@@ -437,7 +450,7 @@ def proposal_receipt(header,reserved,proposal):
     return r
 
 
-def owner_claimed(header,reserved,receipt,claim,*,native_ref=None,deferred=False,retained_goal_deadline_ns=None):
+def owner_claimed(header,reserved,receipt,claim,*,native_ref=None,deferred=False,retained_goal_deadline_ns=None,overlay_presented=None):
     """Only after same native parser's real one-use TargetClaim/actual C schedule."""
     if type(claim) is not TargetClaim or claim.proposal.envelope.target_set_hash!=header["target_set_hash"]:
         raise ValueError("actual local target claim required")
@@ -447,6 +460,10 @@ def owner_claimed(header,reserved,receipt,claim,*,native_ref=None,deferred=False
     attrs={"route":route,"local_only":True,"receipt_hash":digest(receipt)}
     if route=="A":
         if claim.target is not None or native_ref is not None or deferred:raise ValueError("A has no target")
+        if "overlay_count" in receipt:
+            if type(overlay_presented) is not bool:raise ValueError("actual presentation result required")
+            attrs["overlay_presented"]=overlay_presented
+        elif overlay_presented is not None:raise ValueError("unexpected presentation result")
         return owner_reply(header,reserved,"claimed",dsh_session_ref=None,**attrs)
     if claim.target is not claim.proposal.envelope.target(claim.proposal.alias) or claim.execution is None:
         raise ValueError("wrong actual target")
@@ -495,6 +512,7 @@ class VerifiedTargetReceipt:
     retained_final:str|None=field(repr=False)
     retained_goal_deadline_ns:int|None=None
     transition:str|None=None
+    overlay_presented:bool=False
 
 
 class HostTargetTransaction:
@@ -597,6 +615,7 @@ class HostTargetTransaction:
             if (op not in ("claimed","deferred") or not valid_reply_wire(reply)
                     or any(reply.get(k)!=v for k,v in _base(self._header,self._reserved,op).items())
                     or reply["route"]!=r["route"] or reply.get("target_alias")!=r.get("target_alias")
+                    or ("overlay_presented" in reply)!=("overlay_count" in r)
                     or reply.get("transition")!=r.get("transition")
                     or reply.get("retained_goal_deadline_ns")!=self._accepted["direct_accept"].get("retained_goal_deadline_ns")
                     or r.get("transition") is not None and op!="deferred"
@@ -617,7 +636,7 @@ class HostTargetTransaction:
                 native_ref=None if n is None else tuple(sorted(n.items())),deferred=op=="deferred",
                 retained_final=self._accepted["direct_accept"].get("retained_final"),
                 retained_goal_deadline_ns=self._accepted["direct_accept"].get("retained_goal_deadline_ns"),
-                transition=r.get("transition"))
+                transition=r.get("transition"),overlay_presented=reply.get("overlay_presented",False))
             with self._lock:
                 if self._state!="claiming":return None
                 self._state="spent"

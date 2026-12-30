@@ -14,15 +14,15 @@ def core(s):
         self.native_c3_annotation_text_capable=self.native_c3_annotation_capable&&effects.c3_annotation_text_available();''')
     s=once(s,'            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}', '''            if self.native_c3_mark_capable{capabilities.push("kouwen.c3.mark.v1".into());}
             if self.native_c3_annotation_capable{capabilities.push("kouwen.c3.annotation.v1".into());}
-            if self.native_c3_annotation_text_capable{capabilities.push("kouwen.c3.annotation-text.v1".into());}''')
-    s=once(s,'    fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{','''    fn run_c3_annotation(&mut self,c:&WireCommand)->Result<Value,String>{
+            if self.native_c3_annotation_text_capable{capabilities.push("kouwen.c3.annotation-text.v1".into());capabilities.push("kouwen.c3.answer-overlay.v1".into());}''')
+    s=once(s,'    fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{','''    fn run_c3_annotation(&mut self,c:&WireCommand,answer_overlay:bool)->Result<Value,String>{
         use crate::c3_annotation::{self,Annotation};
         let err=||"actual reviewed C3 annotation unavailable".to_string();
         if !self.owner_verified||!self.c3_pointer_capable()||!self.native_c3_annotation_capable||self.stopped
            ||self.input_blocked()||self.guard.tripped().is_some()||self.frames_held.is_some()
            ||c.mode!=Some(self.cfg.mode)||c.confirmed.is_some()||c.activate.is_some()||c.target.is_some()
            ||c.element.is_some()||c.kouwen_focus.is_some()||c.kouwen_document_focus.is_some()
-           ||c.kouwen_key_nav.is_some()||c.kouwen_detail.is_some()||self.handoff_active_tasks.len()!=1
+           ||c.kouwen_key_nav.is_some()||c.kouwen_detail.is_some()||(!answer_overlay&&self.handoff_active_tasks.len()!=1)
            ||self.native_detail_main_geometry_seq.is_none()||self.native_detail_main_geometry_seq!=self.native_frame_seq()
            ||self.selected_display_witness_current()!=self.native_display_signature{return Err(err())}
         let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
@@ -32,13 +32,13 @@ def core(s):
           ||!self.geometry_key.as_ref().is_some_and(|g|g.scope==self.cfg.scope&&g.hide==self.cfg.hide_password_managers){
             return Err(err())
         }
-        let shape=c3_annotation::parse(&c.line,m.frame).ok_or_else(err)?;
-        if matches!(shape,Annotation::Text(..))&&!self.native_c3_annotation_text_capable{return Err(err())}
+        let shape=if answer_overlay{c3_annotation::parse_answer(&c.line,m.frame)}else{c3_annotation::parse(&c.line,m.frame)}.ok_or_else(err)?;
+        if matches!(shape,Annotation::Text(..)|Annotation::SizedText(..))&&!self.native_c3_annotation_text_capable{return Err(err())}
         if self.cfg.hide_password_managers&&!matches!(shape,Annotation::Clear){
             let hidden=privacy::hidden_rects(&self.b.capture.password_manager_windows_for(None),m.region);
             // The actual text footprint depends on native glyph metrics. Do
             // not admit it near protected windows; native also checks raster.
-            if matches!(shape,Annotation::Text(..))&&!hidden.is_empty(){return Err(err())}
+            if matches!(shape,Annotation::Text(..)|Annotation::SizedText(..))&&!hidden.is_empty(){return Err(err())}
             if let Some([x,y,right,bottom])=shape.bounds(){
                 let (gx,gy)=m.to_global(x,y)?;let (gr,gb)=m.to_global(right,bottom)?;
                 // Conservative margin for ink width and native arrow head.
@@ -57,9 +57,31 @@ def core(s):
         self.mark_owner_visual_mutation();
         Ok(json!({"kouwen_c3_mark":receipt}))
     }
+    fn run_c3_answer_overlay(&mut self,c:&WireCommand)->Result<Value,String>{
+        let err=||"actual reviewed answer overlay unavailable".to_string();
+        if !self.native_c3_annotation_text_capable||!c.cmd_id.strip_prefix("answer_").is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)))||c.line.len()>8192{return Err(err())}
+        let body=c.line.strip_prefix("answer_overlay ").ok_or_else(err)?;
+        let lines:Vec<String>=serde_json::from_str(body).map_err(|_|err())?;
+        if lines.is_empty()||lines.len()>8||lines.iter().skip(1).any(|l|l=="clear")||!lines.iter().any(|l|l.starts_with("text ")||l.starts_with("text18 ")||l.starts_with("text24 ")){return Err(err())}
+        let seq=c.frame_seq.filter(|seq|c.seq==Some(*seq)).ok_or_else(err)?;
+        let m=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,m)|*m).ok_or_else(err)?;
+        // Parse every primitive before clearing/drawing anything. The original
+        // display mapper and renderer independently recheck each primitive.
+        if lines.iter().any(|l|crate::c3_annotation::parse_answer(l,m.frame).is_none()){return Err(err())}
+        let mut receipts=Vec::new();
+        for line in lines{
+            let mut item=c.clone();item.line=line;
+            let observed=self.run_c3_annotation(&item,true)?;
+            receipts.push(observed.get("kouwen_c3_mark").cloned().ok_or_else(err)?);
+        }
+        Ok(json!({"kouwen_c3_answer_overlay":receipts}))
+    }
     fn run_c3_circle(&mut self,c:&WireCommand)->Result<Value,String>{''')
-    s=once(s,'        // Legacy drawings post no OS input: Guide mode may draw.', '''        if self.cfg.c3_goal&&crate::c3_annotation::is_annotation(&c.line){
-            return self.run_c3_annotation(c);
+    s=once(s,'        // Legacy drawings post no OS input: Guide mode may draw.', '''        if self.cfg.c3_goal&&c.line.starts_with("answer_overlay "){
+            return self.run_c3_answer_overlay(c);
+        }
+        if self.cfg.c3_goal&&crate::c3_annotation::is_annotation(&c.line){
+            return self.run_c3_annotation(c,false);
         }
         // Legacy drawings post no OS input: Guide mode may draw.''')
     return s
@@ -76,3 +98,9 @@ def prepare_c3_annotation(stage:Path):
     l=stage/'clients/linux'
     p=l/'src/lib.rs';p.write_text(once(p.read_text(),'mod c3_x11_mark;','mod c3_x11_mark;\n#[cfg(target_os="linux")]\nmod c3_text_raster;'))
     (l/'src/c3_text_raster.rs').write_text((src/'c3_text_raster.rs').read_text())
+    # Compile the existing client fixture in the Linux test crate too, so
+    # its display-only command can reach the actual X11 backend.
+    with (l/'src/lib.rs').open("a") as output:
+        output.write("\n#[cfg(test)]\nmod answer_ink_fixture;\n")
+    (l/'src/answer_ink_fixture.rs').write_text(
+        (src/'test_c3_mark.rs').read_text()+"\n"+(src/'test_answer_xvfb.rs').read_text())

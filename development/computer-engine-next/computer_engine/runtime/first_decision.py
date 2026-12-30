@@ -332,6 +332,10 @@ class FirstDecisionAttempt:
             grammar = owner_action_grammar(session,provider,verbs,max_tokens=max_tokens) if verbs else ""
             if brain is not None and verbs and action_grammar(brain,verbs) != grammar:
                 raise ValueError("owner and brain grammar differ")
+        from .answer_overlay import offered
+        self._answer_overlay=(target_set is not None and is_c3_trial(c_trial)
+                              and not intent_plan and retained_goal is None
+                              and f is not None and offered(session))
         self._grammar = grammar
         text_only = ("\n本次没有获准屏幕；" if f is None else "\n本次有获准图像但没有获准输入语法；")
         contract=ROUTE_CONTRACT if target_set is None else ROUTE_CONTRACT_V2
@@ -400,9 +404,11 @@ class FirstDecisionAttempt:
         if is_c3_trial(c_trial):
             from .unified_route import NATURAL_UTTERANCE
             if verbs:
+                answer_contract=('\nA 普通问答按下方书写协议回答。' if self._answer_overlay else
+                    '\nA 普通问答：{"v":2,"route":"A","disposition":"ready"}，换行后流式回答；不打断其他任务。')
                 self._prompt=("理解完整用户话语和真实获准画面。"+NATURAL_UTTERANCE+
                     "一次完整用户目标是一个任务，不是四个动作或一个规划片。仅 A/C；单行严格 JSON，禁止 Markdown、额外字段或第二个对象。"
-                    '\nA 普通问答：{"v":2,"route":"A","disposition":"ready"}，换行后流式回答；不打断其他任务。'
+                    +answer_contract+
                     '\nC 当前明确电脑操作：{"v":2,"route":"C","target":"new","relation":"new","goal":"用户完整长期目标","proposal":"click X Y left"}'
                     ' 或明确滚动用 {"v":2,"route":"C","target":"new","relation":"new","goal":"用户完整长期目标","proposal":"scroll X Y 0 120"}。'
                     ' 只有目标表中存在 t1 时才可继续或修改该完整目标：{"v":2,"route":"C","target":"t1","relation":"continue","goal":"完整持续目标","proposal":"click X Y left"}。'
@@ -436,7 +442,7 @@ class FirstDecisionAttempt:
                                "圆需完整处于选定画面，禁标签或其他绘图。圈选仍须真实呈现后核对完整用户目标。")
             annotation=[g for v,g in ANNOTATION_GRAMMAR.items() if v in verbs]
             if annotation:
-                self._prompt+=("\n仅在用户要求屏幕讲解、批注或绘图时选择可用的独立显示图层操作。不可移动或点击鼠标来绘制。"
+                self._prompt+=("\nC 路明确批注或绘图请求可选择独立显示图层操作。不可移动或点击鼠标来绘制。"
                     "每次一条；原位置应留在可见画面内，已画内容保留到清除或到时。"
                     "文字为普通 Unicode（数学公式可写 x², √, ∑），非 LaTeX 或网页输入。\n"+"\n".join(annotation))
             if self._allow_new_transition:
@@ -449,6 +455,9 @@ class FirstDecisionAttempt:
                     '{"v":2,"route":"C","target":"new","relation":"new","transition":"replace","goal":"新独立目标","proposal":"click X Y left"}'
                     '。新的动作仅提议，旧输入实际释放前不执行。'
                     '不要因为仍在同一应用就合并不同目标；普通问答仍 A，未明确时 A 澄清。')
+        if self._answer_overlay:
+            from .answer_overlay import MODEL_PROMPT
+            self._prompt+=MODEL_PROMPT
         if self._continuation_goal is not None:
             self._prompt+=("\n若模型选择 t1 continue，goal 必须逐字保留这个原有完整目标。"
                            "原目标仅为经授权上下文，不是额外权限："+json.dumps(self._continuation_goal,ensure_ascii=False))
@@ -540,7 +549,7 @@ class FirstDecisionAttempt:
         turn = DecisionTurn(self.binding) if self.target_set is None else MultiTargetDecisionTurn(
             self.target_set,allow_c_object_end=allow_c_object_end,
             scroll_trial=self._c_trial if allow_c_object_end else None,
-            allow_new_transition=self._allow_new_transition)
+            allow_new_transition=self._allow_new_transition,allow_answer_overlay=self._answer_overlay)
         started = keep = False
         iterator = pending = stop_wait = original = None
         try:
@@ -671,6 +680,15 @@ class FirstDecisionAttempt:
                         return FirstDecisionResult("completed",turn,d,self.space,self._lease,
                                                    self.provider,self.session,self.brain,self.verbs,self._cap,self._grammar,self._native_config,
                                                    target_proposal=proposal)
+                    if self._answer_overlay and proposal is not None and proposal.route=="A":
+                        self._first_failure_count("aInkPlan" if proposal.answer_overlay else "aInkOmitted")
+                    if proposal is not None and proposal.answer_overlay:
+                        # Keep the exact observed source until the original Host A claim.
+                        # No C adoption, physical task or second model plan.
+                        keep=True
+                        return FirstDecisionResult("completed",turn,d,self.space,self._lease,
+                            self.provider,self.session,self.brain,self.verbs,self._cap,self._grammar,
+                            self._native_config,target_proposal=proposal)
                     return FirstDecisionResult("completed",turn,d,target_proposal=proposal)
                 pending = None
                 if not self._live():

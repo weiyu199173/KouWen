@@ -7,6 +7,7 @@ pub enum Annotation {
     Stroke(Vec<[i64;2]>),
     Highlight([i64;4]),
     Text([i64;2],String),
+    SizedText([i64;2],String,u8),
     Erase([i64;4]),
     Undo,
     Clear,
@@ -14,7 +15,7 @@ pub enum Annotation {
 impl Annotation{
     pub fn kind(&self)->&'static str{
         match self{Self::Line(..)=>"line",Self::Arrow(..)=>"arrow",Self::Stroke(..)=>"stroke",
-           Self::Highlight(..)=>"highlight",Self::Text(..)=>"text",Self::Erase(..)|Self::Undo=>"erase",Self::Clear=>"clear"}
+           Self::Highlight(..)=>"highlight",Self::Text(..)|Self::SizedText(..)=>"text",Self::Erase(..)|Self::Undo=>"erase",Self::Clear=>"clear"}
     }
     pub fn ttl_ms(&self)->u32{if matches!(self,Self::Erase(..)|Self::Undo|Self::Clear){0}else{60_000}}
     pub fn bounds(&self)->Option<[i64;4]>{
@@ -23,7 +24,7 @@ impl Annotation{
             Self::Stroke(pts)=>Some([pts.iter().map(|p|p[0]).min()?,pts.iter().map(|p|p[1]).min()?,
                 pts.iter().map(|p|p[0]).max()?,pts.iter().map(|p|p[1]).max()?]),
             Self::Highlight([x,y,w,h])|Self::Erase([x,y,w,h])=>Some([*x,*y,x.checked_add(*w-1)?,y.checked_add(*h-1)?]),
-            Self::Text([x,y],_)=>Some([*x,*y,*x,*y]), Self::Clear|Self::Undo=>None,
+            Self::Text([x,y],_)|Self::SizedText([x,y],_,_)=>Some([*x,*y,*x,*y]), Self::Clear|Self::Undo=>None,
         }
     }
 }
@@ -88,5 +89,27 @@ pub fn parse(line:&str,frame:[u32;2])->Option<Annotation>{
             "polyline 10 10 50 50","highlight 10 10 1 1","line 010 10 50 50"]{
             assert!(parse(s,[320,180]).is_none(),"{s}")
         }
+    }
+}
+
+/// Only the answer batch can select a larger type size. Reuse every
+/// canonical text, privacy and geometry check from the single mark path.
+pub fn parse_answer(line:&str,frame:[u32;2])->Option<Annotation>{
+    for size in [18,24]{
+        if let Some(body)=line.strip_prefix(&format!("text{size} ")){
+            if let Annotation::Text(p,t)=parse(&format!("text {body}"),frame)?{
+                return Some(Annotation::SizedText(p,t,size))
+            }
+            return None
+        }
+    }
+    parse(line,frame)
+}
+#[test]
+fn answer_font_is_not_an_input_verb(){
+    let frame=[640,480];
+    assert!(matches!(parse_answer(r#"text18 10 20 "x²""#,frame),Some(Annotation::SizedText(_,_,18))));
+    for line in ["type test","text48 10 20 x","press return","text18 640 20 x"]{
+        assert!(parse_answer(line,frame).is_none())
     }
 }

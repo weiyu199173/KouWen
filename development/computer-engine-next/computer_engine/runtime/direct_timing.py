@@ -31,7 +31,7 @@ VISUAL_LEASE_COUNTS={
 }
 VISUAL_FAILURE_COUNTS=(*VISUAL_LEASE_COUNTS.values(),"firstVisualActionInvalid",
     "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified","firstVisualC2TargetBound","firstVisualC2TargetUnavailable","c3FirstMarkProposed","c3FirstPointerProposed","c3FirstKeyProposed")
-FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
+FIRST_FAILURE_COUNTS=("aInkPlan","aInkOmitted","firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
     "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS
 
 C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",
@@ -53,7 +53,7 @@ C2_NATIVE_COUNTS=("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnInten
     "c3RecoveryUnavailable","c3RecoveryFrameMissing","c3RecoveryReleaseAttempt","c3RecoveryReleaseUnconfirmed",
     "c3RecoveryReleaseAcknowledged","c3RecoveryReleaseConfirmed","c3RecoveryObservationUnconfirmed",
     "c3OrphanPriorSettled","c3OrphanReleasePending","c3OrphanReleaseUnconfirmed","c3OrphanRecovered",
-    "c3FirstMarkOffered","c3FirstMarkUnavailable","c3FirstTextMarkOffered","c3FirstTextMarkUnavailable","c3DocumentAfterClick","c3DocumentAfterClickAbsent")
+    "aInkMapped","aInkFallback","c3FirstMarkOffered","c3FirstMarkUnavailable","c3FirstTextMarkOffered","c3FirstTextMarkUnavailable","c3DocumentAfterClick","c3DocumentAfterClickAbsent")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
 EFFECT_COUNTS=("effectPreRejected","effectPostRejected","effectActionMissing","effectScopeLost",

@@ -556,7 +556,7 @@ class FirstOwnerIPC:
                 or not is_c3_trial(getattr(getattr(rt,"selection",None),"c_trial",None))
                 or not valid_request_wire(value)):return False
         rid=value["request_id"];e=self._active.get(rid)
-        if (e is None or e.receipt is None or e.receipt.get("route")!="C"
+        if (e is None or e.receipt is None or not (e.receipt.get("route")=="C" or "overlay_count" in e.receipt)
                 or value["receipt_hash"]!=digest(e.receipt)
                 or any(value.get(k)!=e.reserved.get(k) for k in ("nonce","header_hash","target_set_hash"))):return False
         if rid in self._c3_claim_jobs:return True
@@ -567,9 +567,14 @@ class FirstOwnerIPC:
         exact_request=deepcopy(value)
         async def run():
             try:
-                async with self._c3_claim_lock:
+                if "overlay_count" in e.receipt:
+                    # Display-only A never waits for the old physical scheduler.
                     reply=await self.receive(exact_request)
                     if reply is not None:self.publish_ack(reply)
+                else:
+                    async with self._c3_claim_lock:
+                        reply=await self.receive(exact_request)
+                        if reply is not None:self.publish_ack(reply)
             except asyncio.CancelledError:raise
             except Exception:
                 # Existing exact retire/cancel semantics prove no success.
@@ -1087,6 +1092,13 @@ class FirstOwnerIPC:
                     return None
                 if self._retire(e,transfer=True) is not True:return None
                 return reply
+            if p.route=="A" and p.answer_overlay:
+                from .answer_overlay import present
+                ok=await present(self.session,r,lambda:self._live(e))
+                metrics=getattr(r.provider,"_kouwen_timing",None)
+                if metrics is not None:metrics.count("native","aInkMapped" if ok else "aInkFallback")
+                if not self._live(e):return None
+                return owner_claimed(e.header,e.reserved,e.receipt,claim,overlay_presented=ok)
             return owner_claimed(e.header,e.reserved,e.receipt,claim)
         except (ValueError,TypeError,AttributeError):return self._c3_preallocation_retired(e,m)
         finally:self._retire(e)

@@ -1355,9 +1355,9 @@ class NativeFirstApplication:
                 if new=="goal_paused":self._c3_user_paused=ref
             return True
 
-    def publish_answer(self,ticket,answer,disposition):
+    def publish_answer(self,ticket,answer,disposition,*,overlay_presented=False):
         with self.host.lock:
-            return self._display_ticket(ticket) and self.projection.publish_answer(ticket,answer,disposition)
+            return self._display_ticket(ticket) and self.projection.publish_answer(ticket,answer,disposition,overlay_presented=overlay_presented)
 
     def view(self):
         return self.views()[0]

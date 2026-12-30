@@ -1553,6 +1553,8 @@ class HostFirstIngress:
                     # Model already understood this final. Bound only
                     # physical pending receipt memory, not model admission.
                     self._status(t,"blocked_owner_input");return False
+                if "overlay_count" in receipt and (tkt.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+                        or route!="A" or reserved.get("frame_hash") is None):return False
                 plan=tkt.input.intent_plan
                 if plan is not None and (route!="C" or rel!=plan.physical_relation or receipt.get("goal")!=plan.goal
                         or receipt.get("target_alias")!=plan.physical_alias
@@ -1621,7 +1623,9 @@ class HostFirstIngress:
                 if route=="A":
                     self._mark(t,"claimedA")
                     if fact.disposition not in ("pause","end"):
-                        if not self._task_live(t) or self._answer(tkt,fact.answer,fact.disposition) is not True:
+                        args=(tkt,fact.answer,fact.disposition)
+                        if not self._task_live(t) or (self._answer(*args,overlay_presented=True) if fact.overlay_presented
+                                else self._answer(*args)) is not True:
                             raise RuntimeError("answer withheld")
                         self._mark(t,"publishedA")
                         k=self._intent_wait
@@ -1832,7 +1836,7 @@ class HostFirstProjection:
                 if status in ("unknown","withdrawn_unknown","not_admitted","provider_unavailable",
                               "blocked_visual","blocked_owner_input","route_not_authorized","queue_retired"):item["text"]=""
 
-    def publish_answer(self,ticket,answer,disposition):
+    def publish_answer(self,ticket,answer,disposition,*,overlay_presented=False):
         with self.host.lock:
             if not self._scope_current(ticket) or disposition not in ("ready","clarify"):return False
             text_hash(answer)
@@ -1840,6 +1844,18 @@ class HostFirstProjection:
             item=self._entry(ticket)
             item.update(status="answer",route="A",text=answer,inputText=ticket.input.text)
             self._conversation_record(item)
+            if overlay_presented is True:
+                # Exact mapped ACK already verified by the original A claim.
+                # Keep details but retire this notification and do not replace
+                # any unrelated Host foreground status.
+                self._items.pop(ticket.binding.request_id,None)
+                return True
+            if (disposition=="ready" and getattr(getattr(ticket,"scope",None),"c_trial",None)==C_TRIAL_GOAL_CONTINUOUS
+                    and getattr(ticket.binding,"frame_identity",None) is not None):
+                # Preserve full text only in conversation. A miss must not
+                # look like painted ink or disclose an answer on the desktop.
+                item["text"]="未确认屏幕书写，完整回答已存入对话详情。"
+                return True
             h=self.host
             # Reuse the exact existing local chat projection only when no
             # unrelated foreground task/reply is visible. Otherwise retain

@@ -64,7 +64,9 @@ impl TextApi{
             if let Some(api)=build(){Some(api)}else{libc::dlclose(lib);None}
         }
     }
-    pub fn raster(&self,t:&str)->Option<TextRaster>{
+    pub fn raster(&self,t:&str)->Option<TextRaster>{self.sized(t,13)}
+    pub fn sized(&self,t:&str,size:u8)->Option<TextRaster>{
+        let description=match size{13=>c"Sans 13",18=>c"Sans 18",24=>c"Sans 24",_=>return None};
         if t.is_empty()||t.chars().count()>120||t.len()>480||t.chars().any(char::is_control){return None}
         let _serial=self.raster_lock.lock().ok()?;
         let t=CString::new(t).ok()?;
@@ -74,7 +76,7 @@ impl TextApi{
             let cr=(self.context)(scratch);
             if cr.is_null(){(self.surface_destroy)(scratch);return None}
             let l=(self.layout)(cr);
-            let font=(self.font)(c"Sans 13".as_ptr());
+            let font=(self.font)(description.as_ptr());
             let mut result=None;
             if !l.is_null()&&!font.is_null()&&(self.surface_status)(scratch)==0&&(self.context_status)(cr)==0{
                 (self.set_font)(l,font);(self.set_text)(l,t.as_ptr(),-1);

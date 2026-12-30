@@ -235,8 +235,9 @@ fn annotation_raster(plan:&CapturePlan,size:[u32;2],shape:&Annotation,text:Optio
             if b[0]<=a[0]||b[1]<=a[1]{return None}
             path_raster(plan,&[a,[b[0],a[1]],b,[a[0],b[1]],a])
         },
-        Annotation::Text(p,t)=>{
-            let [x,y]=map(*p)?;let r=text?.raster(t)?;
+        Annotation::Text(p,t)|Annotation::SizedText(p,t,_)=>{
+            let points=if let Annotation::SizedText(_,_,s)=shape{*s}else{13};
+            let [x,y]=map(*p)?;let r=text?.sized(t,points)?;
             Some((checked_rect(plan,x,y,i32::from(r.width),i32::from(r.height))?,r.bits))
         },
         _=>None
@@ -414,6 +415,9 @@ impl NativeEffects for X11Mark{
         assert_eq!(root_pixels(&mark),background,"clear must restore original root pixels");
         assert_eq!(pointer(&mark),initial);
         mark.c3_circle(1,[180,120],24).unwrap();
+        let small=annotation_raster(&p,[1024,768],&Annotation::Text([100,300],"x²".into()),mark.renderer.as_ref().unwrap().text).unwrap().0;
+        mark.c3_annotation(1,&Annotation::SizedText([100,300],"x²".into(),24)).unwrap();
+        assert!(mark.renderer.as_ref().unwrap().layers.last().unwrap().rect.h>small.h);
         mark.frame_lost();
         assert!(mark.renderer.as_ref().unwrap().layers.is_empty());
         mark.stop();assert!(!mark.c3_annotation_available());
