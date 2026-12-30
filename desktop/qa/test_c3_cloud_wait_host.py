@@ -99,7 +99,10 @@ class CloudWaitHost(goal.GoalHost):
         self.writer.plans[command]=("A","pause",None)
         self.native_send(command)
         self.eventually(lambda:self.writer.pauses)
-        self.assertTrue(any(m["text"]==command for m in self.writer.model_requests))
+        # Mechanical fencing can precede the POST. Require the distinct
+        # semantic pause decision before delivering a parked observation.
+        self.eventually(lambda:any(m["text"]==command for m in self.writer.model_requests))
+        self.eventually(lambda:self.app._c3_pause_pending and self.app._c3_pause_pending[0]==old)
         self.assertEqual(self.writer.pauses[-1],dict(self.app.native_c_cancel(old.task_id,old.revision),op="pause"))
         self.send_peer(self.writer.state(old.request_id,"goal_paused"))
         self.eventually(lambda:self.app._c_observed[9]=="goal_paused")
