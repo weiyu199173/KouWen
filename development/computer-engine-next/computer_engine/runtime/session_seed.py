@@ -124,7 +124,7 @@ class SessionSeed:
         self._c3_paused_stop=None
         self._c3_progress_memory=None;self._c3_progress_turn=None
         self._c3_noninput=None
-        self._c3_noninput_turn_count=0;self._c3_noninput_streak=0
+        self._c3_noninput_turn_count=0;self._c3_noninput_streak=0;self._c3_plan_rejected=0
         from .action_ledger import ActionLedger
         self.action_ledger=ActionLedger(self)
 
@@ -359,6 +359,8 @@ class SessionSeed:
         if type(context) is not str:
             memory.discard(turn);return None
         self._c3_progress_turn=turn
+        if self._c3_plan_rejected:
+            context+="\nPrevious proposal was not executable; no input was sent for that proposal. Reobserve the actual screen and choose one valid exact action or read-only goal_check JSON. Do not repeat a stale command."
         return context
 
     def discard_c3_progress(self):
@@ -389,6 +391,29 @@ class SessionSeed:
         def reject(label):
             self._c2_count("continuation",label)
             return None
+        def recover(frame,i,label):
+            # Model output rejected before any input post. Only selected C3
+            # may turn this into a bounded fresh observation; never replay.
+            self._c2_count("continuation",label)
+            if not self.c3_pointer_profile() or self._c3_plan_rejected>=3:return None
+            from .c3_goal_progress import C3Continuation
+            from .c3_noninput import NonInputProposal
+            pending=NonInputProposal.capture(self,frame,i,C3Continuation("observe"))
+            if pending is None:return None
+            self._c3_plan_rejected+=1;self._c3_noninput=pending
+            self._c2_count("continuation","c3PlanRecovery")
+            return pending
+        def recover_current(label):
+            # A slow provider may return after its original observation has
+            # aged out. Never dispatch the stale proposal; use the actual
+            # current retained frame under the same still-settled goal only.
+            if not self.c3_pointer_profile() or not self._task_current() or not self.action_ledger.ready:
+                return reject(label)
+            current=self.continuation_frame(self._brain)
+            identity=self._identity(current) if current is not None else None
+            if (identity is None or identity.mapping!=self.binding.frame_identity.mapping
+                    or not 0<=self.lease._now()-identity.captured_ns<=self.lease._age):return reject(label)
+            return recover(current,identity,label)
         try:
             from .chained_trial import parse_c2_line,parse_c3_line,C3_POINTER_VERBS,C2_MAX_ACTIONS
             from .native_frame_factory import native_factory
@@ -401,17 +426,38 @@ class SessionSeed:
             i=self._identity(frame);f=native_factory(self._owner)
             if (i is None or f is None or not self._checked_next(frame,i)
                     or i.mapping!=self.binding.frame_identity.mapping
-                    or not 0<=self.lease._now()-i.captured_ns<=self.lease._age):return reject("c2SourceRejected")
+                    or not 0<=self.lease._now()-i.captured_ns<=self.lease._age):
+                memory=self._c3_progress_memory;turn=self._c3_progress_turn
+                if self.c3_pointer_profile() and memory is not None and turn is not None and memory._pending is turn:
+                    memory.discard(turn);self._c3_progress_turn=None
+                    return recover_current("c2SourceRejected")
+                return reject("c2SourceRejected")
             c3=self.c3_pointer_profile()
             if self._c3_goal is not None and self._c3_goal.selection is not None and not c3:
                 return reject("c2PlanContextRejected")
             if c3:
-                from .c3_goal_progress import parse_c3_envelope
+                from .c3_goal_progress import parse_c3_envelope,C3Continuation
                 proposal=parse_c3_envelope(raw,frame,self.space,action_parser=parse_c3_line)
+                if proposal is None:
+                    # The underlying original Drive grammar also describes a
+                    # single line: accept only exact same constrained original
+                    # command (not prose, fences, multiple lines or tools).
+                    try:plain=parse_c3_line(raw,frame,self.space)
+                    except (UnicodeError,ValueError,TypeError):plain=None
+                    if plain is not None:
+                        proposal=C3Continuation("action",plain.as_written)
+                        self._c2_count("continuation","c3PlainActionAccepted")
                 turn=self._c3_progress_turn;self._c3_progress_turn=None
-                if (self._c3_progress_memory is None
-                        or not self._c3_progress_memory.accept(turn,frame,proposal) or proposal is None):
-                    return reject("c2LineRejected")
+                if self._c3_progress_memory is None or turn is None or self._c3_progress_memory._pending is not turn:
+                    return reject("c2PlanContextRejected")
+                if proposal is None:
+                    # Consume only the exact current progress turn; a stale
+                    # response or missing scope cannot manufacture recovery.
+                    if not self._c3_progress_memory.accept(turn,frame,C3Continuation("observe")):
+                        return recover_current("c2PlanContextRejected")
+                    return recover(frame,i,"c2LineRejected")
+                if not self._c3_progress_memory.accept(turn,frame,proposal):
+                    return recover_current("c2PlanContextRejected")
                 if proposal.kind!="action":
                     from .c3_noninput import NonInputProposal
                     pending=NonInputProposal.capture(self,frame,i,proposal)
@@ -423,22 +469,23 @@ class SessionSeed:
                     return reject("c2PlanContextRejected")
                 cmd=parse_c3_line(proposal.action_line,frame,self.space)
             else:cmd=parse_c2_line(raw,frame,self.space)
-            if cmd is None:return reject("c2LineRejected")
+            if cmd is None:return recover(frame,i,"c2LineRejected") if c3 else reject("c2LineRejected")
             if cmd.verb=="circle" and (not self.c3_mark_profile() or not self._c3_goal.permits_mark()):
                 return reject("c2PlanContextRejected")
             if cmd.verb in (C3_POINTER_VERBS|{"circle"} if c3 else ("click","scroll")):
                 witness=(f.create_c3_target_witness(self.binding,frame,cmd,identity=i,max_age_ns=self.lease._age)
                     if c3 else f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
                                                    identity=i,max_age_ns=self.lease._age))
-                if not callable(witness):return reject("c2TargetRejected")
+                if not callable(witness):return recover(frame,i,"c2TargetRejected") if c3 else reject("c2TargetRejected")
                 focus=None
             else:
                 focus=self.scoped_focus_for(frame,cmd)
-                if focus is None:return reject("c2FocusUnavailable")
+                if focus is None:return recover(frame,i,"c2FocusUnavailable") if c3 else reject("c2FocusUnavailable")
                 witness=None
             self._c2_plan=(frame,i,self.scoped_action_key(cmd),witness,focus)
             if not self.c2_target_current(frame,cmd):
-                self._c2_plan=None;return reject("c2TargetRejected")
+                self._c2_plan=None;return recover(frame,i,"c2TargetRejected") if c3 else reject("c2TargetRejected")
+            if c3:self._c3_plan_rejected=0
             self._c2_count("continuation","c2PlanAdmitted")
             return cmd.as_written
         except Exception:

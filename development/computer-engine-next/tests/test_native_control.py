@@ -51,6 +51,19 @@ class Test(unittest.IsolatedAsyncioTestCase):
   await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='drive',drive_selected=True,display=2,direct_review=v)
   e={"review":v,"session":"s-direct","display":2,"source":"x11","target_signature":"a"*64}
   return o,r,w,seen,e
+ async def test_c3_exact_terminal_drains_after_closed_only(self):
+  _,_,_,_,e=await self.make_direct()
+  for event,expect in (({"type":"stopped"},True),({"type":"stopped","extra":True},False),(None,False)):
+   r=asyncio.StreamReader(limit=MAX_CONTROL+1);w=Writer();o=NativePipeOwner(r,w)
+   await o.start(brain_url="ws://127.0.0.1:8765/v1/session",mode="drive",drive_selected=True,display=2,
+      direct_review={**e["review"],"action_profile":"c3-goal-v1"})
+   self.assertFalse(await o.consume_closed_c3_stop_receipt())
+   await o.close()
+   if event is not None:r.feed_data(json.dumps(event).encode()+b"\n")
+   r.feed_eof()
+   self.assertEqual(await o.consume_closed_c3_stop_receipt(),expect)
+   self.assertEqual(o.stopped_observed,expect);self.assertTrue(o.closed);self.assertFalse(o.ready)
+   self.assertEqual(w.sent[-1],{"kind":"stop"})
  async def test_c2_review_focus_flag_exact_selected_display_only(self):
   from computer_engine.runtime.native_control import open_control,_direct_evidence
   _,_,_,_,e=await self.make_direct();old=e["review"]

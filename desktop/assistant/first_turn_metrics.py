@@ -88,7 +88,9 @@ class NativeStartupMetrics:
                     "ownerActivationScopeRejected","ownerActivationStatusBusy","ownerActivationStatusUnavailable",
                     "ownerActivationStatusMismatch","ownerActivationLocalMute","ownerActivationShutdown",
                     "ownerGateRejected","ownerAttachRejected",
-                    "ownerPrepareFailed","ownerPrepareTimedOut")
+                    "ownerPrepareFailed","ownerPrepareTimedOut","ownerPollEOF","ownerPollProtocolRejected",
+                    "ownerPollFirstWireRejected","ownerMonitorScopeLost","ownerMonitorEvidenceLost",
+                    "ownerReleaseClean","ownerReleaseStopped","ownerReleaseUnknown","ownerReleaseNotReaped")
     COUNTS=("configAttempt","configVerified","companionPreflightAttempt","companionPreflightVerified","officialSpawnAttempt","officialSpawned",
             "pairedDMetadataObserved","pairedScopeObserved","scopeAccepted",
             "newOwnerAttempt","reuseOwnerAttempt","generationLaunched","typedGateReady",

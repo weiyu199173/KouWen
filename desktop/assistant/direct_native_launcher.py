@@ -278,10 +278,15 @@ class DirectNativeLauncher:
         asyncio.run_coroutine_threadsafe(stop(),self.loop)
         return True
     async def _poll(self,s):
+        metric=getattr(s.activation,"startup_trace",None)
+        def observed(name):
+            if metric is not None:metric.owner_failure(name)
         try:
             while self.state is s and not s.retiring:
                 event=await s.process.owner.poll()
-                if event is False:break
+                if event is False:
+                    if not s.retiring:observed("ownerPollEOF")
+                    break
                 # The original private pipe consumes/validates this metadata
                 # itself. Opt-in retain the last observed copy only for the
                 # local exit report; never feed it to the model or authority.
@@ -290,7 +295,9 @@ class DirectNativeLauncher:
                     diagnostic=s.process.owner.portal_diagnostic
                     if diagnostic is not None:self.host._native_last_portal_diagnostic=diagnostic
         except asyncio.CancelledError:raise
-        except Exception:pass
+        except Exception:
+            if not s.retiring:
+                observed("ownerPollFirstWireRejected" if getattr(s.process.owner,"first_reply_wire_rejected",0)>0 else "ownerPollProtocolRejected")
         finally:
             if not s.retiring:
                 s.activation.owner_lost()
@@ -300,10 +307,14 @@ class DirectNativeLauncher:
             # Preparing is not execution authority. The consent controller
             # promotes only after actual ready; ordinary mute later does not
             # invalidate this original owner authority.
-            if not s.activation.preparing and (not s.activation.owner_scope_current() or self._evidence(s) is None):
-                s.activation.owner_lost()
-                await self._release(s)
-                return
+            if not s.activation.preparing:
+                scope=s.activation.owner_scope_current()
+                if not scope or self._evidence(s) is None:
+                    metric=getattr(s.activation,"startup_trace",None)
+                    if metric is not None:metric.owner_failure("ownerMonitorEvidenceLost" if scope else "ownerMonitorScopeLost")
+                    s.activation.owner_lost()
+                    await self._release(s)
+                    return
             await asyncio.sleep(.15)
     async def _prepare(self,a):
         metric=getattr(a,"startup_trace",None)
@@ -442,6 +453,9 @@ class DirectNativeLauncher:
             await asyncio.shield(s.closing)
             return s.released
         s.closing=asyncio.current_task()
+        metric=getattr(s.activation,"startup_trace",None)
+        def observed(name):
+            if metric is not None:metric.owner_failure(name)
         try:
             if s.application is not None:
                 s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
@@ -451,7 +465,13 @@ class DirectNativeLauncher:
                 if code is None:code=await s.process.wait_exit()
                 native=s.process.client.process.returncode
                 if type(code) is not int or native!=code or s.process.brain.returncode is None:
+                    observed("ownerReleaseNotReaped")
                     return False # actual process release not yet established
+                if (getattr(s.scope,"c_trial",None)==C_TRIAL_GOAL_CONTINUOUS and s.input_possible and code!=0
+                        and not s.process.owner.stopped_observed):
+                    # Reaping precedes this bounded terminal-only drain.
+                    # No fabricated release, no command, no new owner.
+                    await s.process.owner.consume_closed_c3_stop_receipt()
                 # The exact direct native artifact uses checked Stop before
                 # emitting Stopped / exiting normally. An abnormal exit
                 # after the input Gate can leave physical key/button state
@@ -463,9 +483,12 @@ class DirectNativeLauncher:
             if rest:await asyncio.gather(*rest,return_exceptions=True)
             s.reaped=True
             if not confirmed:
+                observed("ownerReleaseUnknown")
                 s.release_unknown=True
                 s.activation.controller.note_owner_release_unknown(s.activation)
                 return False
+            if s.process is not None:
+                observed("ownerReleaseClean" if code==0 else "ownerReleaseStopped")
             s.released=True
             with self.lock:
                 if self.state is s:self.state=None

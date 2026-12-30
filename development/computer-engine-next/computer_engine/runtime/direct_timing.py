@@ -35,7 +35,7 @@ FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisual
     "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS
 
 C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",
-    "c2TargetRejected","c2PlanAdmitted")
+    "c2TargetRejected","c2PlanAdmitted","c3PlanRecovery","c3PlainActionAccepted")
 C2_NATIVE_COUNTS=("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnIntent","c2ClickVerified","c2ScrollVerified","c2TypeVerified","c2ReturnVerified",
     "c2FocusAfterClick","c2FocusAfterClickAbsent","taskRetiredUnknown","taskGoalPaused","c3PointerReceiptRejected","c3SettledObservation","c3SettledPointerFailure","displayMarkIntent","displayMarkAckTrue","displayMarkAckFalse","c3SettledDisplayMark",
     "c2QuietNoHeldReport","c2QuietReportedHeld","c2QuietStaleHeldReport","c2QuietLocalHeld",

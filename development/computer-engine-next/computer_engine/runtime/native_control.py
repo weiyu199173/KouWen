@@ -249,6 +249,29 @@ class NativePipeOwner:
             try:self.on_event(event)
             except Exception:logging.getLogger(__name__).warning('native event presentation callback failed')
             return event
+    async def consume_closed_c3_stop_receipt(self):
+        """Read only the terminal exact event from the original retired pipe.
+        Caller verifies the actual child has exited. No new authority, no
+        re-opening a task, no callback to the old Host or raw log retention.
+        """
+        try:
+            if self.stopped_observed:return True
+            if not self.opened or not self.closed or type(self._direct_review) is not dict or self._direct_review.get("action_profile")!="c3-goal-v1":return False
+            from .first_decision_ipc import strict_pairs
+            async with self._poll_lock:
+                for _ in range(64):
+                    raw=await asyncio.wait_for(self.reader.readline(),.15)
+                    if not raw:return False
+                    if len(raw)>MAX_CONTROL+1 or not raw.endswith(b"\n"):return False
+                    try:event=json.loads(raw,object_pairs_hook=strict_pairs)
+                    except (ValueError,UnicodeError):continue
+                    if type(event) is dict and set(event)=={"type"} and event["type"]=="stopped":
+                        self.stopped_observed=True
+                        return True
+        except asyncio.CancelledError:raise
+        except Exception:return False
+        return False
+
     async def close(self):
         # Ask native Stop first. EOF also stops the native owner if the control
         # could not be delivered. Do not manufacture a stopped/released event.

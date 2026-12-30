@@ -31,8 +31,8 @@ WAIT_MS_MIN = 100
 WAIT_MS_MAX = 1200
 
 C3_CONTINUATION_PROMPT = (
-    '\nC3: exactly ONE single-line JSON object (optional final newline), '
-    'no prose, list, multiple objects, tool calls or second action. '
+    '\nC3 continuation output overrides any earlier shell/line-format instruction: prefer exactly ONE single-line JSON object (optional final newline). An exact one allowed native action line alone is also accepted, '
+    'but no prose, list, multiple objects, tool calls or second action. '
     '{"v":1,"kind":"action","action":"one original allowed action line"} '
     'OR {"v":1,"kind":"observe"} '
     'OR {"v":1,"kind":"wait","wait_ms":100} (integer 100..1200) '

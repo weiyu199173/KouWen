@@ -148,7 +148,15 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
                         self.goal_frames.append(asyncio.create_task(fresh_goal()))
                 else:
                     value=self.plans[self.plan_count];self.plan_count+=1
-                if c3:text=json.dumps(value if type(value) is dict else dict(v=1,kind="action",action=value))
+                if c3 and type(value) is tuple and len(value)==2 and value[0]=="raw":
+                    text=value[1]
+                    # Only tests intentionally inject a new real synthetic observation
+                    # for the no-input repair path.
+                    async def fresh_repair():
+                        await asyncio.sleep(.15)
+                        await self.frame("blue",self.at+.15)
+                    self.goal_frames.append(asyncio.create_task(fresh_repair()))
+                elif c3:text=json.dumps(value if type(value) is dict else dict(v=1,kind="action",action=value))
                 else:text=value
                 complete=not self.truncated
             return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text,complete=complete))
