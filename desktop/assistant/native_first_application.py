@@ -161,6 +161,7 @@ class NativeFirstApplication:
         self._c3_suspended=[] # bound LIFO; only actual new/restored native claims push/pop
         self._c3_user_paused=None # exact actual user pause, never a guessed model state
         self._c3_pause_pending=None # exact ref, activation, one already claimed continue final
+        self._c3_fenced_ref=None # mechanically superseded old native plan, not explicit user end
         self._c3_end_requested=None # exact original logical goal, not a native release proof
         self._c_trial_claim=None   # admitted C1 whose actual terminal may still be unknown
         self.projection=HostFirstProjection(host)
@@ -433,7 +434,7 @@ class NativeFirstApplication:
             self._physical_detached=False
             self._c_observed=None;self._c_observed_voice_generation=None;self._c_observed_voice_activation=None
             self._c_observed_goal=None;self._c_trial_claim=None;self._c3_suspended.clear()
-            self._c3_user_paused=None;self._c3_pause_pending=None;self._c3_end_requested=None
+            self._c3_user_paused=None;self._c3_pause_pending=None;self._c3_end_requested=None;self._c3_fenced_ref=None
             previous=pipe.on_event
             def event(receipt):
                 if not self.ingress.on_native_event(owner_generation,receipt):previous(receipt)
@@ -573,6 +574,39 @@ class NativeFirstApplication:
                 pending=self._c3_pause_pending
                 if pending is not None and pending[1] is ticket.input.voice_activation:self._c3_pause_pending=None
             return False
+
+    def fence_latest_final(self,ticket):
+        # Trusted Host external complete-input ticket only, never a model
+        # phrase or a retained visual replan. This invalidates older native
+        # mechanics; semantic continuation remains cloud-owned separately.
+        with self.host.lock:
+            p=ticket.selection.target;ad=ticket.input
+            g=getattr(ad,"intent_generation",None)
+            if (type(g) is not int or g<=0 or not self.host.lock._is_owned()
+                    or not self._standalone_c3(ticket.scope) or not self.grant_current(ticket)
+                    or not self._voice_c_live(ad,ticket.scope,p.consent)
+                    or ad.intent_plan is not None or ad.retained_new is not None):return False
+            ref=self.native_c_prior();entry=self._c_observed
+            if (self._physical_detached or ref is None or entry is None
+                    or self._c_observed_seq>=ad.request_seq
+                    or entry[9] not in ("scheduled","running","goal_paused","unknown","handoff")):return True
+            # Do not rebrand this mechanical cancellation as an explicit
+            # user's end instruction. Only actual typed terminal/release
+            # observations can advance the old historical native state.
+            self._c3_fenced_ref=ref
+            wire=self.native_c_cancel(ref.task_id,ref.revision)
+            if wire is None:return False
+            # Exact park destroys the old running seed/provider/job, but
+            # retains its stable logical cursor for a fresh model revision.
+            wire=dict(wire,op="pause")
+            physical_pipe=self.pipe;generation=self.generation
+            async def cancel():
+                if self.pipe is not physical_pipe or self.generation!=generation:return
+                try:await physical_pipe.send("kouwen.first.v1",wire)
+                except Exception:pass # old exact generation gate remains independent
+            try:self.loop.call_soon_threadsafe(lambda:asyncio.create_task(cancel()))
+            except RuntimeError:return False
+            return True
 
     def retire_voice_activation(self,activation):
         # Mute is the end of this voice control session. Veto only C from
@@ -1037,6 +1071,14 @@ class NativeFirstApplication:
             # Earlier/retained finals cannot clear a newer cue. A
             # transport failure or an unknown decision never resumes old
             # input; a new full utterance or mic close can still intervene.
+            # A purely text-only answer during unknown old physical
+            # retirement must not send a resume cue to that old seed.
+            # A new exact native C claim (or native A claim under its newer
+            # checked intent generation) independently fences old input.
+            if reason=="intent_answer" and not self._physical_detached and self._c3_fenced_ref is not None:
+                entry=self._c_observed
+                if entry is not None and entry[6]==self._c3_fenced_ref and entry[9] in ("scheduled","running","unknown","handoff"):
+                    return
             listener=getattr(self.host,"_listening_fixture",None)
             if listener is not None:
                 plan=admission.intent_plan
@@ -1218,6 +1260,7 @@ class NativeFirstApplication:
                         if p.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
                             self._c_trial_claim=value.request_id
                             self._c_observed_seq=ticket.input.request_seq
+                            if self._c3_fenced_ref!=value:self._c3_fenced_ref=None
                         if self._c_observed_voice_generation is not None and not self._voice_c_live(ticket.input,p.scope,p.consent):
                             self._stop_c(value.task_id,value.revision)
                 self.projection.report(ticket,status,value)
@@ -1260,6 +1303,12 @@ class NativeFirstApplication:
             if not self._c_state_matches(entry,receipt,ref):return False
             old,new=entry[9],receipt["status"]
             feedback=receipt.get("goal_feedback")
+            mechanical=ref==self._c3_fenced_ref
+            if mechanical and new=="stopped":
+                # Actual native Stop closes old mechanics. In this case
+                # user did not semantically command "end"; preserve that
+                # old goal as interrupted historical context only.
+                new="interrupted";feedback=None
             if "goal_feedback" in receipt and (receipt.get("v")!=2 or new!="verified" or entry[4].c_trial!=C_TRIAL_GOAL_CONTINUOUS):return False
             if new=="retired_unknown" and (receipt.get("v")!=2 or entry[4].c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION):return False
             if new=="goal_paused" and (receipt.get("v")!=2 or entry[4].c_trial!=C_TRIAL_GOAL_CONTINUOUS):return False
@@ -1284,10 +1333,11 @@ class NativeFirstApplication:
                 row=rows[rid]={"taskId":ref.task_id,"revision":ref.revision,"requestId":rid,
                                "route":"C","status":"computer_scheduled","text":""}
                 while len(rows)>3:rows.popitem(last=False)
+            shown=("interrupted" if mechanical and new=="goal_paused" else "unknown" if new=="retired_unknown" else new)
             if row is not None and (row["taskId"],row["revision"],row.get("route"))==(ref.task_id,ref.revision,"C"):
-                row.update(status="computer_"+("unknown" if new=="retired_unknown" else new),text="")
+                row.update(status="computer_"+shown,text="")
                 if feedback is not None:row["goalFeedback"]=feedback
-            self.projection.conversation_status(rid,ref.task_id,ref.revision,"computer_"+("unknown" if new=="retired_unknown" else new),goal_feedback=feedback)
+            self.projection.conversation_status(rid,ref.task_id,ref.revision,"computer_"+shown,goal_feedback=feedback)
             self._c_observed=(*entry[:9],new,*entry[10:])
             pending=self._c3_pause_pending
             if new=="stopped" and self._c3_end_requested==ref:self._c3_end_requested=None

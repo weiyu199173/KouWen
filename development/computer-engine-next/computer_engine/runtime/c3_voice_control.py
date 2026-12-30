@@ -23,6 +23,7 @@ class UserGoalPause:
     terminal:object=field(default=None,repr=False)
     release_identity:object=field(default=None,repr=False)
     cooperative:bool=False
+    superseding:bool=False
     worker:object=field(default=None,repr=False)
     def current(self):
         o=self.runtime.owner;s=self.seed
@@ -171,7 +172,7 @@ async def finish_pause(p):
                     s._proof=proof
                 if l.ready and ledger_issue(s) is None:
                     p.release_identity=i
-                    p.state="paused";s._c3_goal.state="paused";s._c3_goal.reason="user_pause_released"
+                    p.state="paused";s._c3_goal.state="paused";s._c3_goal.reason="intent_superseded_released" if p.superseding else "user_pause_released"
                     s._c3_paused_stop=p.end
                     if p.runtime.metrics is not None:p.runtime.metrics.count("native","c3CooperativeParkConfirmed" if p.cooperative else "c3UserPauseConfirmed")
                     p.finish("goal_paused");return

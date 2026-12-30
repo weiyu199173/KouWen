@@ -226,6 +226,7 @@ class DirectOwnerBootstrap:
         self._c3_new_goal=None # one Host-retained independent goal, no task/physical claim
         self._c3_suspended=[] # bounded retired original queued goals, no active permit
         self._c3_voice_generation=None
+        self._c3_intent_generation=None
         self._speech_hold=None
         self._speech_changed=asyncio.Event()
         self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
@@ -238,6 +239,12 @@ class DirectOwnerBootstrap:
                 and describe_direct_first(o.cfg)==self.receiver and local_clock_ref()==self.selection.clock_ref)
     def current(self,permit):
         g=permit.grant;h=permit.header
+        # Newest trusted complete final permanently invalidates older
+        # physical plan generations. Scope/OS/frame still independently
+        # gate new execution. Exact Stop/held-input release does not use
+        # this positive execution-current predicate.
+        if (is_c3_trial(self.selection.c_trial) and self._c3_intent_generation is not None
+                and g.get("c3_intent_generation")!=self._c3_intent_generation):return False
         if (is_c3_trial(self.selection.c_trial) and h["source"]=="voice"
                 and g.get("c3_voice_generation")!=self._c3_voice_generation):return False
         if (not self.live() or h["provider_name"]!=NAME or g["configuration"]!=self.receiver.configuration
@@ -320,6 +327,60 @@ class DirectOwnerBootstrap:
             except Exception:pass
         self._cold_warm_task=asyncio.create_task(warm())
         return True
+    def fence_new_intent(self,header):
+        """Negative-only mechanical retirement from a verified newer final.
+
+        Called from the original authenticated native reserve reader before
+        frame availability or physical scheduler can stall newer model work.
+        A fresh internal visual replan carries its original intent generation.
+        """
+        try:
+            g=header["direct_grant"];generation=g.get("c3_intent_generation")
+            if (not is_c3_trial(self.selection.c_trial) or not self.live() or header.get("v")!=2
+                    or type(generation) is not int or not 0<generation<2**63 or not valid_direct_grant(g)
+                    or header["provider_name"]!=NAME
+                    or header["owner_generation"]!=self.selection.generation or header["clock_ref"]!=self.selection.clock_ref
+                    or g["configuration"]!=self.receiver.configuration or g["screen"]!="selected-display"
+                    or g["input"]!="selected-display" or self.owner.mode!="drive" or self.owner.consent is not True
+                    or not direct_trial_source_allowed(self.selection.c_trial,header["source"])):return False
+            if header["source"]=="voice":
+                auth=g.get("c3_voice_generation")
+                if (type(auth) is not int or not 0<auth<2**63 or self._c3_voice_generation is not None
+                        and auth<self._c3_voice_generation):return False
+            # First genuine physical reservation has no prior native
+            # scope/seed to invalidate. Actual prepare below still proves
+            # the real scope/frame before adopting this first generation.
+            if self.scope_epoch is None:
+                return self.pending is None and self.executing is None and self._c2_last_transfer is None
+            if header["authority_epoch"]!=self.scope_epoch or self.key(header,g)!=self.scope_key:return False
+            previous=self._c3_intent_generation
+            if previous is not None and generation<=previous:return generation==previous
+            # Veto old permit synchronously BEFORE any asynchronous stop or
+            # new model reservation. A failed visual frame cannot undo this.
+            self._c3_intent_generation=generation
+            lane=self.owner._first_ipc
+            p=self.executing
+            if p is not None and p._transfer_stop is not None and p.grant.get("c3_intent_generation")!=generation:
+                wire,ref,job,seed=p._transfer_stop
+                if (header["request_seq"]>p.header["request_seq"] and p.native_ref==ref
+                        and seed._owner is self.owner and seed.binding is p.binding):
+                    # Exact mechanical park synchronously cancels the old
+                    # seed, provider and job. Only the logical task/cursor
+                    # and real release witness remain for a fresh revision.
+                    if not lane._stop_transferred(dict(wire,op="pause")):
+                        lane._stop_transferred(dict(wire))
+            if self._c2_last_transfer is not None:
+                old,ref,job,seed=self._c2_last_transfer
+                if old.grant.get("c3_intent_generation")!=generation and header["request_seq"]>old.header["request_seq"]:
+                    park=getattr(seed,"_c3_user_pause",None)
+                    if park is not None and park.seed is seed and park.ref==ref:
+                        park.superseding=True
+                        seed._c3_goal.reason="intent_superseded_park"
+            # Do not end an already parked logical task. Its old seed is
+            # already canceled; a newer model can choose continue/revise.
+            return True
+        except Exception:return False
+
     def supersede_unsent(self,previous,header):
         # Only the exact original still-prepared C3 permit on the same
         # reviewed actual scope. A newly sealed user final must not wait for
@@ -408,6 +469,8 @@ class DirectOwnerBootstrap:
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
+        if (is_c3_trial(self.selection.c_trial) and self._c3_intent_generation is not None
+                and g.get("c3_intent_generation")!=self._c3_intent_generation):return unavailable("c3ReserveScope")
         if {"c3_new_goal","c3_reobserve_new","c3_resume_suspended","c3_voice_generation","c3_intent_plan"}&set(g) and not is_c3_trial(self.selection.c_trial):return unavailable("c3ReserveMalformed")
         if is_c3_trial(self.selection.c_trial) and header["source"]=="voice":
             from .c3_voice_generation import C3_VOICE_GENERATION_CAPABILITY,advance_voice_generation
@@ -515,6 +578,9 @@ class DirectOwnerBootstrap:
                 if retired is not None:asyncio.create_task(retired)
             self._c3_suspended.clear()
         self.scope_epoch,self.scope_key=epoch,key
+        if is_c3_trial(self.selection.c_trial) and self._c3_intent_generation is None:
+            gen=g.get("c3_intent_generation")
+            if type(gen) is int and 0<gen<2**63:self._c3_intent_generation=gen
         intent_release=None
         if "c3_intent_plan" in g:
             from .c3_intent_readiness import retained_plan_ready
@@ -594,7 +660,7 @@ class DirectOwnerBootstrap:
         lane=FirstOwnerIPC(session=self.owner,generation=self.selection.generation,clock_ref=self.selection.clock_ref,
             now_ns=time.monotonic_ns,channel_current=self.channel_current,prepare=self.prepare,emit=lambda _:None,
             accept_c=self.accept_c,multi_target=True,cancel_transferred=self.cancel_transferred,pending_frame_wait=self.pending_frame_wait,
-            supersede_unsent=self.supersede_unsent)
+            supersede_unsent=self.supersede_unsent,fence_new_intent=self.fence_new_intent)
         return self.owner.bind_first_ipc(lane,native_wire=True)
     def cancel_transferred(self,value):
         # Original claimed Stop and claim-ack-gap Stop are the same exact
