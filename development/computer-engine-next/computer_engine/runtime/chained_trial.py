@@ -177,7 +177,7 @@ C3_CONTINUE_PROMPT=(
     "drag X1 Y1 X2 Y2 (different endpoints on selected screen; one bounded straight drag), "
     "scroll X Y DX DY (nonzero multiples of 120, combined magnitude at most 480). "
     "Pointer actions use current visible coordinates. No held input, arbitrary hotkeys, open, clipboard, element IDs, scripts, "
-    "or batches. A short printable type line or plain press return may be available under the current native keyboard focus proof described below. "
+    "or batches. A short printable type line or plain press return may be available under the current reviewed native keyboard capability described below. "
     "Use the current visible ordinary input location and user goal; do not type secrets or shell commands. Every action requires actual "
     "native acknowledgement, settled input and a fresh actual observation before the next. "
     "Settlement is not semantic effect success. Only the independent whole-goal check establishes completion; "
