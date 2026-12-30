@@ -24,6 +24,7 @@ class GoalPeer(base.AOnlyWriter):
         self.plans={};self.defer_once=set();self.reobservations={};self.claimed={}
         self.accepted=[];self.held_text=set();self.observed_inputs={};self.app=None
         self.replies=[];self.next_native_id=11;self.cancelled=[];self.pauses=[]
+        self.hold_claim_text=set();self.delayed_claims={}
 
     def write(self,raw):
         Writer.write(self,raw)
@@ -83,7 +84,9 @@ class GoalPeer(base.AOnlyWriter):
             n=asdict(NativeCTaskRef.from_binding(x,native))
             n["phase"]="scheduled"
             self.claimed[rid]=dict(kw,native_ref=n)
-            self._reply(wire.owner_reply(h,r,"claimed",dsh_session_ref=None,**self.claimed[rid]))
+            reply=wire.owner_reply(h,r,"claimed",dsh_session_ref=None,**self.claimed[rid])
+            if text in self.hold_claim_text:self.delayed_claims[rid]=reply
+            else:self._reply(reply)
         elif op=="pause":
             self.pauses.append(d) # no fabricated released/paused result
         elif op=="cancel":
@@ -150,6 +153,51 @@ class GoalHost(unittest.TestCase):
         self.assertTrue(wait(lambda:src.diagnostic_view()["quietGatePasses"]==1))
         self._voice_driver=driver;self._voice_src=src
         return src
+
+    def test_capture_failure_in_native_claim_gap_does_not_orphan_new_goal_model_admission(self):
+        from desktop.voice.test_continuous import Driver
+        self.warm();driver=Driver(self,ordered=True)
+        first="滚动网页，第一次原生声明未收到"
+        second="重新开麦后打开计算器"
+        self.writer.plans[first]=("C","new","Initial synthetic goal")
+        self.writer.plans[second]=("C","new","New independent synthetic goal")
+        self.writer.hold_claim_text.add(first)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,side_effect=[first,second]):
+            src=self.open_voice(driver);activation=self.consent._active
+            driver.utterance(3700,voiced=10,quiet=33)
+            rid=self.eventually(lambda:next(iter(self.writer.delayed_claims),None))
+            # Model accepted and native peer has its actual scheduled
+            # identity, but the Host has not consumed the claim. Reproduce
+            # real source retirement while original await is in the gap.
+            self.assertTrue(self.app.ingress._active_turn.accepted)
+            self.assertIsNone(self.app.native_c_prior())
+            self.assertTrue(src.stop("capture_failed"));self.assertTrue(src.join(2))
+            self.eventually(lambda:self.app.ingress._active_turn is None)
+            self.eventually(lambda:any(c["request_id"]==rid for c in self.writer.cancelled))
+            self.assertIsNone(self.app.native_c_prior())
+            self.assertIsNone(self.app._c_trial_claim)
+            self.assertFalse(activation.local_current())
+            # Same scoped review, next genuine microphone activation. An
+            # old local latch must not erase the new request's C candidate.
+            src2=self.open_voice(driver);self.assertIsNot(self.consent._active,activation)
+            driver.utterance(3700,voiced=10,quiet=33)
+            new=self.eventually(lambda:(ref if (ref:=self.app.native_c_prior()) and ref.request_id!=rid else None))
+            self.eventually(lambda:self.app.ingress._active_turn is None)
+            self.assertEqual([t["alias"] for t in self.writer.headers[new.request_id]["targets"]],["new"])
+            self.assertNotIn("prior_c",self.writer.headers[new.request_id]["direct_grant"])
+            self.assertEqual(self.app._c_trial_claim,new.request_id)
+            self.assertEqual(len([m for m in self.writer.model_requests if m["text"]==second]),1)
+            # Late old authenticated native state and claim are historical
+            # only. They cannot revive old input or replace the new exact
+            # foreground (never fabricate old claim/complete evidence).
+            self.send_peer(self.writer.delayed_claims[rid])
+            self.send_peer(self.writer.state(rid,"running"));self.send_peer(self.writer.state(rid,"stopped"))
+            self.native_send("ordinary answer after late old claim")
+            self.eventually(lambda:self.answered("ordinary answer after late old claim"))
+            self.assertEqual(self.app.native_c_prior(),new)
+            self.assertFalse(any(row.get("requestId")==rid and row.get("status") in ("computer_scheduled","computer_verified")
+                                 for row in self.app.projection.view()))
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src2.join(2))
 
     def test_durable_c2_scope_not_inherited_and_new_goal_target(self):
         from desktop.qa.native_startup_guide import Display,_NativeGuideReview

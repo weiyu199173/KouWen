@@ -584,12 +584,18 @@ class NativeFirstApplication:
         return k.resume_started
 
     def _trial_fresh_c_permitted(self,prior,request_id,*,c_trial=None):
-        # Actual existing Host ingress owns candidate identities. Reserve
-        # at most one potentially executable C1; queued ordinary answers
-        # do not consume it. A missing claim/ACK/readback is not a terminal
-        # and must not silently make another input candidate executable.
+        # C3 manifest eligibility is a model proposal, not a physical
+        # input authorization. A lost claim ACK/capture retirement can
+        # leave an orphan Host ID while the original native owner has
+        # already stopped. Never hide NEW from a subsequent authenticated
+        # final for that reason or another unstarted reservation. Only the
+        # native owner can prove idle/held/ledger settlement before acting.
+        # If there is an actual selectable prior, _bind_multi separately
+        # offers new+t1, with exact old-goal transition requirements.
+        if c_trial==C_TRIAL_GOAL_CONTINUOUS:
+            return self._fresh_c_permitted(prior,c_trial=c_trial)
+        # Preserve original C1/C2 admission policy unchanged.
         if not self._fresh_c_permitted(prior,c_trial=c_trial):return False
-        if c_trial==C_TRIAL_GOAL_CONTINUOUS and self.ingress.pending_c3_new() is not None:return False
         if self._c_trial_claim is not None and c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION:
             if (prior is None or prior.request_id!=self._c_trial_claim
                     or self._c_observed is None or not self._trial_terminal_releases(self._c_observed,c_trial)):return False
@@ -795,10 +801,12 @@ class NativeFirstApplication:
         # bool from renderer creates a task or grants input.
         if self._authorize_owner(ticket,proposal,reserved,p.c_prior,d_prior) is not True:return False
         p.route,p.relation=r,rel;p.selected_target=selected;p.transition=proposal.get("transition")
-        # An independent transition can only be deferred. The original
-        # physical claim latch advances on actual new admission, not on a
-        # queued goal with no native task or input authority.
-        if p.capability.c_trial is not None and r=="C" and p.transition is None:self._c_trial_claim=ticket.binding.request_id
+        # C1/C2 retain their original one-shot gate. C3 model acceptance
+        # is not a native claim; a lost reply must not create an orphan
+        # Host task latch. C3 tracks this only after the actual exact
+        # scheduled receipt, never at model authorization.
+        if (p.capability.c_trial not in (None,C_TRIAL_GOAL_CONTINUOUS)
+                and r=="C" and p.transition is None):self._c_trial_claim=ticket.binding.request_id
         return True
 
     def revision_current(self,result,claim,prior_ref):
@@ -1001,6 +1009,8 @@ class NativeFirstApplication:
                         self._c_observed_voice_activation=(ticket.input.voice_activation
                             if p.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and ticket.input.source=="voice" else None)
                         self._c_observed_goal=goal;self._c3_user_paused=None
+                        if p.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS:
+                            self._c_trial_claim=value.request_id
                         if self._c_observed_voice_generation is not None and not self._voice_c_live(ticket.input,p.scope,p.consent):
                             self._stop_c(value.task_id,value.revision)
                 self.projection.report(ticket,status,value)

@@ -110,3 +110,41 @@ class CloudWaitHost(goal.GoalHost):
             self.wait_voice(lambda:self.writer.cancelled,driver,src)
             self.assertTrue(any(m["text"]==end for m in self.writer.model_requests))
             self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
+
+    def test_audio_reader_contention_during_exact_c_claim_does_not_revoke_or_block_new_goal(self):
+        # Full authentic Host+source fixture. A consumer mutex collision
+        # while the native claim is in flight must not end open-mic authority.
+        import threading
+        self.warm();driver=Driver(self,ordered=True)
+        first="synthetic first goal";second="synthetic second new goal"
+        self.writer.plans[first]=("C","new","first goal")
+        self.writer.plans[second]=("C","new","second goal","replace")
+        self.writer.hold_claim_text.add(first)
+        with patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,side_effect=[first,second]):
+            src=self.open_voice(driver);activation=self.consent._active
+            driver.utterance(3700,voiced=10,quiet=33)
+            rid=self.wait_voice(lambda:next(iter(self.writer.delayed_claims),None),driver,src)
+            self.assertTrue(self.app.ingress._active_turn.accepted)
+            errors=[]
+            def feed():
+                try:
+                    for _ in range(4):driver.device.feed(driver.frame(0))
+                except Exception as e:errors.append(type(e).__name__)
+            capture=src._capture
+            with capture._cond:
+                t=threading.Thread(target=feed);t.start();t.join(.25)
+                self.assertFalse(t.is_alive());self.assertEqual(errors,[])
+                self.assertIsNone(capture.failure_observation())
+            self.assertIs(self.consent._active,activation);self.assertTrue(activation.local_current())
+            self.send_peer(self.writer.delayed_claims[rid])
+            old=self.wait_voice(lambda:self.app.native_c_prior(),driver,src)
+            self.wait_voice(lambda:self.app.ingress._active_turn is None,driver,src)
+            self.assertEqual(old.request_id,rid)
+            self.send_peer(self.writer.state(rid,"running"))
+            self.wait_voice(lambda:self.app._c_observed[9]=="running",driver,src)
+            driver.utterance(3700,voiced=10,quiet=33)
+            k=self.wait_voice(lambda:x if (x:=self.app.ingress.pending_c3_new()) and x.confirmed else None,driver,src)
+            self.assertEqual(k.prior,old)
+            self.assertEqual({t["alias"] for t in self.writer.headers[k.request_id]["targets"]},{"new","t1"})
+            self.assertIs(self.consent._active,activation);self.assertIsNone(src.reason)
+            self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
