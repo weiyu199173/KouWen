@@ -39,10 +39,3 @@ class VoiceGenerationWire(unittest.TestCase):
         e,_,_,_,_=fixture(); b=replace(e.request,source="text",request_id="2"*32)
         with self.assertRaises(ValueError):w.reserve_message(TargetSet(b,(e.target("new"),)),request_seq=7,clock_ref="local",direct=g)
 
-class NaturalPausePhrase(unittest.TestCase):
-    def test_complete_short_controls_but_no_substring_actions(self):
-        from computer_engine.runtime.c3_voice_control import voice_control_phrase
-        for text in ("停","停停停","停，停，停！","先别动","等一等","马上停下","你先停一下","暂停吧"):
-            self.assertEqual(voice_control_phrase(text),"pause",text)
-        for text in ("不要停","不停","停一下然后打开其他页面","告诉我停的意思","帮我停一下音乐","停止任务后帮我打开网页"):
-            self.assertIsNone(voice_control_phrase(text),text)

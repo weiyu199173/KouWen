@@ -98,7 +98,20 @@ class GoalPeer(base.AOnlyWriter):
 class GoalHost(unittest.TestCase):
     c_trial=C_TRIAL_GOAL_CONTINUOUS
     capture_with_driver=True
-    eventually=base.StandaloneIntegration.eventually
+    def eventually(self,check,timeout=5):
+        # Real Capture keeps providing quiet PCM while model/native owner
+        # release is pending. Keep the synthetic driver fed as well; never
+        # suppress the actual source's stall detection or fake authority.
+        import time
+        end=time.monotonic()+timeout
+        while time.monotonic()<end:
+            result=check()
+            if result:return result
+            d=getattr(self,"_voice_driver",None);src=getattr(self,"_voice_src",None)
+            if d is not None and src is not None and src.reason is None and d.q.qsize()<2:
+                d.push(d.frame(0))
+            time.sleep(.02)
+        self.fail("fixture condition not reached")
     native_send=base.StandaloneIntegration.native_send
     guide_review=base.StandaloneIntegration.guide_review
     answered=base.StandaloneIntegration.answered
@@ -135,6 +148,7 @@ class GoalHost(unittest.TestCase):
         self.assertTrue(wait(lambda:src._scope is not None))
         for _ in range(34):driver.push(driver.frame(0))
         self.assertTrue(wait(lambda:src.diagnostic_view()["quietGatePasses"]==1))
+        self._voice_driver=driver;self._voice_src=src
         return src
 
     def test_durable_c2_scope_not_inherited_and_new_goal_target(self):
