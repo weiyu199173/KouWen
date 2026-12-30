@@ -61,3 +61,22 @@ fn cached_portal_does_not_gain_capture_time_from_new_native_frame_sequence(){
  assert!(a["captured_mono_ns"].is_null());assert!(b["captured_mono_ns"].is_null());assert_ne!(a["seq"],b["seq"]);
  assert_eq!(*h.grabs.borrow(),2);
 }
+
+#[test]
+fn precise_owner_pixel_commands_use_native_region_centres_once(){
+    use freefall_client_core::{lines::parse,plan::{Mapping,plan,PlannedEvent}};
+    // Canonical pixel lines asserted separately by the actual Python
+    // NORM1000 parser/FrameFactory regression. This is the original native
+    // mapping/plan, not a simulated second coordinate transformation.
+    let m=Mapping{region:[0.,0.,1440.,900.],frame:[1280,800]};
+    for (line,expected) in [("click 0 0 left",(0,0)),("click 640 400 left",(720,450)),
+                           ("click 320 600 left",(360,675)),("click 1278 799 left",(1438,899))]{
+        let events=plan(&parse(line).unwrap(),&m).unwrap();
+        let PlannedEvent::MouseMove{x,y}=events[0] else{panic!("missing native pointer movement")};
+        assert_eq!((x.floor() as i64,y.floor() as i64),expected);
+        assert_eq!(events.len(),3);
+    }
+    let odd=Mapping{region:[173.,29.,1441.,901.],frame:[1280,800]};
+    let (x,y)=odd.to_global(640,400).unwrap();assert_eq!((x.floor() as i64,y.floor() as i64),(894,480));
+    assert!(odd.to_global(1280,800).is_err());
+}
