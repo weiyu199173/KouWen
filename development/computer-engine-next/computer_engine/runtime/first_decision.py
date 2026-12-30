@@ -657,7 +657,13 @@ class FirstDecisionAttempt:
                         from .direct_timing import VISUAL_LEASE_COUNTS
                         action_issue,command=(None,None) if original is None else _proposal_check(
                             d,original,self.space,self.verbs,c_trial=self._c_trial)
+                        if is_c3_trial(self._c_trial) and action_issue and type(d.proposal) is str and d.proposal.split(" ",1)[0] in ("type","press"):
+                            self._first_failure_count("c3FirstKeyLineRejected")
                         if is_c3_trial(self._c_trial) and command is not None:
+                            metrics=getattr(self.provider,"_kouwen_timing",None)
+                            if metrics is not None:
+                                try:metrics.visual_proposal(command,self.binding.frame_identity,space=self.space,role="first")
+                                except Exception:pass
                             self._first_failure_count("c3FirstMarkProposed" if command.verb in MARK_VERBS else
                                 "c3FirstPointerProposed" if command.verb in C3_POINTER_VERBS else "c3FirstKeyProposed")
                         if (allow_c_object_end and proposal is not None

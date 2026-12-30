@@ -412,6 +412,8 @@ class SessionSeed:
         if type(context) is not str:
             memory.discard(turn);return None
         self._c3_progress_turn=turn
+        from .visual_grounding import settled_pointer_context
+        context+=settled_pointer_context(self,frame)
         if self._c3_plan_rejected:
             context+="\nPrevious proposal was not executable; no input was sent for that proposal. Reobserve the actual screen and choose one valid exact action or read-only goal_check JSON. Do not repeat a stale command."
         return context
@@ -503,6 +505,8 @@ class SessionSeed:
                 if self._c3_progress_memory is None or turn is None or self._c3_progress_memory._pending is not turn:
                     return reject("c2PlanContextRejected")
                 if proposal is None:
+                    from .visual_grounding import key_proposal_hint
+                    if key_proposal_hint(raw):self._c2_count("continuation","c3KeyProposalLineRejected")
                     # Consume only the exact current progress turn; a stale
                     # response or missing scope cannot manufacture recovery.
                     if not self._c3_progress_memory.accept(turn,frame,C3Continuation("observe")):
@@ -522,6 +526,12 @@ class SessionSeed:
                 cmd=parse_c3_line(proposal.action_line,frame,self.space)
             else:cmd=parse_c2_line(raw,frame,self.space)
             if cmd is None:return recover(frame,i,"c2LineRejected") if c3 else reject("c2LineRejected")
+            if c3:
+                metrics=getattr(self.provider,"_kouwen_timing",None)
+                if metrics is not None:
+                    try:metrics.visual_proposal(cmd,i,space=self.space,role="continuation")
+                    except Exception:pass
+                if cmd.verb in ("type","press"):self._c2_count("continuation","c3KeyProposalParsed")
             if cmd.verb in MARK_VERBS and (not self.c3_mark_profile() or cmd.verb not in available_verbs(self._owner.capabilities) or not self._c3_goal.permits_mark()):
                 return reject("c2PlanContextRejected")
             from .native_key_nav import key_nav_command,window_keyboard_command
@@ -532,6 +542,7 @@ class SessionSeed:
                 if not callable(witness):
                     if self.c3_window_keyboard_profile() and (key_nav_command(cmd) or window_keyboard_command(cmd)):
                         self._c2_count("continuation","c3DesktopKeyboardScopeUnavailable")
+                        self._c2_count("continuation","c3KeyProposalScopeRejected")
                     return recover(frame,i,"c2TargetRejected") if c3 else reject("c2TargetRejected")
                 if self.c3_window_keyboard_profile() and (key_nav_command(cmd) or window_keyboard_command(cmd)):
                     self._c2_count("continuation","c3DesktopKeyboardScopeCurrent")
@@ -555,6 +566,7 @@ class SessionSeed:
                 witness=None
             self._c2_plan=(frame,i,self.scoped_action_key(cmd),witness,focus)
             if not self.c2_target_current(frame,cmd):
+                if c3 and cmd.verb in ("type","press"):self._c2_count("continuation","c3KeyProposalScopeRejected")
                 self._c2_plan=None;return recover(frame,i,"c2TargetRejected") if c3 else reject("c2TargetRejected")
             if c3:self._c3_plan_rejected=0
             self._c2_count("continuation","c2PlanAdmitted")

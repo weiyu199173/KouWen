@@ -92,7 +92,10 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         metrics=getattr(self,"_kouwen_timing",None)
         if metrics is not None:
             from .direct_timing import DirectTransportProbe
-            self.timing._kouwen_direct_probe=DirectTransportProbe(metrics,self._kouwen_role,sum(len(f.jpeg) for f in images))
+            from .visual_grounding import image_post_metadata
+            metadata=(image_post_metadata(images) if getattr(self,"_kouwen_c3_coordinate_frame",False)
+                      and self._kouwen_role in ("first","continuation") else None)
+            self.timing._kouwen_direct_probe=DirectTransportProbe(metrics,self._kouwen_role,sum(len(f.jpeg) for f in images),metadata)
         return body
     async def stream(self,messages,*,images=(),tools=(),max_tokens=800,full_completion=False):
         if not self._check():raise ProviderError("retired direct first receiver")

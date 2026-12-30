@@ -5,7 +5,8 @@ from threading import Lock
 from time import monotonic_ns
 import json
 from copy import deepcopy
-from .visual_grounding import GEOMETRY_WINDOW,checked_geometry_record
+from .visual_grounding import (GEOMETRY_WINDOW,checked_geometry_record,VISUAL_WINDOW,
+    checked_proposal_record,checked_image_post_record,proposal_geometry)
 
 MARKER="KOUWEN_DIRECT_TIMINGS_V1"
 PREFIX=b"kouwen-native-timings-v1 "
@@ -34,13 +35,14 @@ VISUAL_LEASE_COUNTS={
     "no_original":"firstVisualNoOriginal","other":"firstVisualLeaseOther",
 }
 VISUAL_FAILURE_COUNTS=(*VISUAL_LEASE_COUNTS.values(),"firstVisualActionInvalid",
-    "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified","firstVisualC2TargetBound","firstVisualC2TargetUnavailable","c3FirstMarkProposed","c3FirstPointerProposed","c3FirstKeyProposed")
+    "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified","firstVisualC2TargetBound","firstVisualC2TargetUnavailable","c3FirstMarkProposed","c3FirstPointerProposed","c3FirstKeyProposed","c3FirstKeyLineRejected")
 from .answer_overlay import PLAN_SHAPE_COUNTS,INK_FALLBACK_COUNTS
 FIRST_FAILURE_COUNTS=("aInkPlan","aInkOmitted","aInkMalformed","aInkNonReady","aInkReadyUndeclared","firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
     "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS+PLAN_SHAPE_COUNTS
 
 C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",
-    "c2TargetRejected","c2PlanAdmitted","c3PlanRecovery","c3PlainActionAccepted","c3FocusCapabilityAbsent","c3FocusReceiptMissing","c3FocusReceiptMismatch","c3FocusAnchorMissing","c3DesktopKeyboardScopeCurrent","c3DesktopKeyboardScopeUnavailable")
+    "c2TargetRejected","c2PlanAdmitted","c3PlanRecovery","c3PlainActionAccepted","c3FocusCapabilityAbsent","c3FocusReceiptMissing","c3FocusReceiptMismatch","c3FocusAnchorMissing","c3DesktopKeyboardScopeCurrent","c3DesktopKeyboardScopeUnavailable",
+    "c3KeyProposalParsed","c3KeyProposalLineRejected","c3KeyProposalScopeRejected")
 C2_NATIVE_COUNTS=INK_FALLBACK_COUNTS+("c2ClickIntent","c2ScrollIntent","c2TypeIntent","c2ReturnIntent","c2ClickVerified","c2ScrollVerified","c2TypeVerified","c2ReturnVerified",
     "c2FocusAfterClick","c2FocusAfterClickAbsent","taskRetiredUnknown","taskGoalPaused","c3PointerReceiptRejected","c3KeyNavIntent","c3KeyNavReceiptRejected","c3DesktopKeyboardReceiptRejected","c3SettledObservation","c3SettledPointerFailure","displayMarkIntent","displayMarkAckTrue","displayMarkAckFalse","c3SettledDisplayMark",
     "c2QuietNoHeldReport","c2QuietReportedHeld","c2QuietStaleHeldReport","c2QuietLocalHeld",
@@ -74,6 +76,8 @@ ACTION_SPANS=("reserveFrameAge","reserveToFirstInputIntent","inputIntentToAck","
 class DirectTiming:
     def __init__(self):
         self._lock=Lock();self._counts=Counter();self._samples={};self._emitted=False;self._geometry=deque(maxlen=GEOMETRY_WINDOW)
+        self._proposals=deque(maxlen=VISUAL_WINDOW);self._visual_posts=deque(maxlen=VISUAL_WINDOW)
+        self._last_proposal=None;self._last_post_digest=None
     def count(self,lane,name):
         with self._lock:self._counts[lane,name]+=1
     def sample(self,lane,name,value):
@@ -85,9 +89,33 @@ class DirectTiming:
     def geometry(self,record):
         if checked_geometry_record(record):
             with self._lock:self._geometry.append(deepcopy(record))
+    def visual_proposal(self,cmd,identity,*,space,role):
+        record=proposal_geometry(cmd,identity,space=space)
+        if record is None:return
+        try:
+            current=(identity.epoch,identity.frame_seq,identity.content_sha256)
+            age=(monotonic_ns()-identity.captured_ns)//1_000_000
+            with self._lock:
+                last=self._last_proposal
+                same_epoch=last is not None and last[0]==current[0]
+                record.update(role=role,frame_advanced=current[1]>last[1] if same_epoch else None,
+                              same_jpeg=current[2]==last[2] if same_epoch else None,age_ms=age if 0<=age<=180000 else None)
+                if checked_proposal_record(record):
+                    self._proposals.append(record);self._last_proposal=current
+        except Exception:pass
+    def visual_post(self,role,metadata):
+        if metadata is None:return
+        try:
+            sizes,digest=metadata
+            with self._lock:
+                record={"role":role,"sizes":sizes,"same_jpeg":None if self._last_post_digest is None else digest==self._last_post_digest}
+                if checked_image_post_record(record):
+                    self._visual_posts.append(record);self._last_post_digest=digest
+        except Exception:pass
     def snapshot(self):
         with self._lock:
             counts=dict(self._counts); samples={k:tuple(x) for k,x in self._samples.items()}; geometry=deepcopy(list(self._geometry))
+            proposals=deepcopy(list(self._proposals));visual_posts=deepcopy(list(self._visual_posts))
         out={}
         for lane in (*ROLES,"native"):
             cn=ACTION_COUNTS if lane=="native" else COUNTS
@@ -102,7 +130,8 @@ class DirectTiming:
             optional=FRAME_COUNTS+C2_NATIVE_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else EFFECT_COUNTS if lane=="verify" else C2_CONTINUATION_COUNTS)
             cn=(*cn,*(n for n in optional if (lane,n) in counts))
             out[lane]={"counts":{n:counts.get((lane,n),0) for n in cn},"samples":durations}
-        return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out,**({"geometry":geometry} if geometry else {})}
+        return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out,**({"geometry":geometry} if geometry else {}),
+                **({"visual_proposals":proposals} if proposals else {}),**({"visual_posts":visual_posts} if visual_posts else {})}
     def emit_once(self):
         if self._emitted:return
         self._emitted=True
@@ -121,7 +150,7 @@ def checked_summary(raw):
             if len(d)!=len(items):raise ValueError("duplicate timing field")
             return d
         out=json.loads(raw[len(PREFIX):],object_pairs_hook=pairs)
-        if (set(out)-{"geometry"}!={"schema","evidence","window","lanes"} or type(out["schema"]) is not int or out["schema"]!=1
+        if (set(out)-{"geometry","visual_proposals","visual_posts"}!={"schema","evidence","window","lanes"} or type(out["schema"]) is not int or out["schema"]!=1
                 or out["evidence"]!="original-owner-boundaries" or type(out["window"]) is not int or out["window"]!=WINDOW
                 or set(out["lanes"])!=set((*ROLES,"native"))):return None
         for lane,node in out["lanes"].items():
@@ -136,6 +165,8 @@ def checked_summary(raw):
                         or not 0<=v["p50"]<=v["p95"]<2**53):return None
         if "geometry" in out and (type(out["geometry"]) is not list or not 1<=len(out["geometry"])<=GEOMETRY_WINDOW
                 or not all(checked_geometry_record(r) for r in out["geometry"])):return None
+        for key,check in (("visual_proposals",checked_proposal_record),("visual_posts",checked_image_post_record)):
+            if key in out and (type(out[key]) is not list or not 1<=len(out[key])<=VISUAL_WINDOW or not all(check(r) for r in out[key])):return None
         return out
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
 
@@ -184,8 +215,9 @@ def transport_failure(exc):
 
 class DirectTransportProbe:
     """One original provider stream; only the send boundary for its actual POST."""
-    def __init__(self,metrics,role,byte_count):
+    def __init__(self,metrics,role,byte_count,image_metadata=None):
         self.metrics=metrics;self.role=role;self.byte_count=byte_count;self.started=None;self.closed=False
+        self.image_metadata=image_metadata
     def before_send(self):
         # Original _http builds the request first, then reaches this point
         # immediately before httpx.send. This counts attempted submissions,
@@ -193,6 +225,10 @@ class DirectTransportProbe:
         if self.started is not None or self.closed:return
         self.started=monotonic_ns()
         self.metrics.count(self.role,"postAttempt");self.metrics.sample(self.role,"jpegBytes",self.byte_count)
+        if self.image_metadata is not None:
+            try:self.metrics.visual_post(self.role,self.image_metadata)
+            except Exception:pass
+        self.image_metadata=None
     def close(self,timing,exhausted,failure=None):
         if self.closed:return
         self.closed=True

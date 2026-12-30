@@ -49,7 +49,8 @@ def scope_keyboard_command(cmd):
 
 def scope_keyboard_prompt():
     return ("\nCurrent authorized selected desktop has checked native keyboard input. Use the actual current screen and user goal to choose one "
-            "ordinary keyboard action: short printable type, plain press return, or one listed reviewed navigation key/chord. "
+            "ordinary keyboard action: exact command type TEXT (short printable), press return, or one listed reviewed navigation key/chord. "
+            "Write only the exact command in the requested JSON action/proposal field, without an extra command, quotes around type content or Markdown. "
             "The operating system delivers keys normally; there is no local focus/interface confirmation. "
             "Use the visual evidence to decide where input will go. Never enter secrets, credentials or shell commands, "
             "or send, purchase, submit sensitive information, or perform another external consequential action without explicit user intent.")

@@ -61,3 +61,100 @@ def grounding_geometry(cmd,identity,reply,*,space):
              "mark_box":raw["mark_box"]}
         return out if checked_geometry_record(out) else None
     except (TypeError,ValueError,KeyError,AttributeError,OverflowError):return None
+
+
+# These diagnostics are bounded, anonymous numbers/enums/booleans only.
+# Image digests and native frame identity stay ephemeral in the timing object.
+VISUAL_WINDOW=16
+PROPOSAL_ROLES=frozenset(("first","continuation"))
+
+def proposal_geometry(cmd,identity,*,space):
+    try:
+        if space!=NORM1000 or type(cmd) is not Command or cmd.verb not in GEOMETRY_KINDS:return None
+        parser=LineParser(width=1001,height=1001,space=PIXELS)
+        parsed=parser.feed(cmd.as_written+"\n")
+        if len(parsed)!=1 or type(parsed[0]) is not Command or parsed[0].verb!=cmd.verb or parser.prose:return None
+        mapping=identity.mapping
+        axes=(("x1","y1"),("x2","y2")) if cmd.verb=="drag" else (("x","y"),)
+        pts=[]
+        for kx,ky in axes:
+            nx,ny=parsed[0].args[kx],parsed[0].args[ky]
+            px,py=cmd.args[kx],cmd.args[ky]
+            mapping.to_region(px,py)
+            pts.append([nx,ny,px,py])
+        return {"kind":cmd.verb,"frame":[mapping.frame_width,mapping.frame_height],
+                "points":pts}
+    except (TypeError,ValueError,KeyError,AttributeError,OverflowError):return None
+
+def checked_proposal_record(d):
+    try:
+        return (type(d) is dict and set(d)=={"kind","frame","points","role","frame_advanced","same_jpeg","age_ms"}
+                and d["kind"] in GEOMETRY_KINDS and d["role"] in PROPOSAL_ROLES and _ints(d["frame"],2,1,MAX_PX)
+                and type(d["points"]) is list and len(d["points"])==(2 if d["kind"]=="drag" else 1)
+                and all(type(p) is list and len(p)==4 and _ints(p[:2],2,0,1000)
+                        and _ints(p[2:],2,0,MAX_PX) and all(x<n for x,n in zip(p[2:],d["frame"])) for p in d["points"])
+                and all(d[k] is None or type(d[k]) is bool for k in ("frame_advanced","same_jpeg"))
+                and (d["age_ms"] is None or type(d["age_ms"]) is int and 0<=d["age_ms"]<=180000))
+    except (TypeError,ValueError,KeyError):return False
+
+def image_post_metadata(images):
+    # Original provider sends Frame.data_url(), an exact base64 encoding.
+    # Read only JPEG header dimensions; never decode pixels or retain JPEG.
+    try:
+        from PIL import Image
+        from io import BytesIO
+        from hashlib import sha256
+        if not 1<=len(images)<=2:return None
+        sizes=[]
+        for f in images:
+            with Image.open(BytesIO(f.jpeg),formats=["JPEG"]) as im:
+                sizes.append([f.width,f.height,im.width,im.height])
+        return sizes,sha256(images[0].jpeg).digest()
+    except Exception:return None
+
+def checked_image_post_record(d):
+    try:
+        return (type(d) is dict and set(d)=={"role","sizes","same_jpeg"}
+                and d["role"] in PROPOSAL_ROLES and type(d["sizes"]) is list
+                and 1<=len(d["sizes"])<=2 and all(_ints(s,4,1,MAX_PX) for s in d["sizes"])
+                and (d["same_jpeg"] is None or type(d["same_jpeg"]) is bool))
+    except (TypeError,ValueError,KeyError):return False
+
+def settled_pointer_context(seed,frame):
+    """Only actual current same-goal settled input facts, never a retry rule."""
+    try:
+        a=seed._action;cmd=seed._c2_action_cmd or seed.command
+        i=seed._identity(frame)
+        if (a is None or cmd.as_written!=a.line or cmd.verb not in ("click","double","drag","scroll","move")
+                or seed._ack.get("ok") is not True or seed._proof is None
+                or seed._proof.command_id!=a.cmd_id or seed._proof.source_identity!=a.identity
+                or i is None or not seed._checked_next(frame,i)):return ""
+        rows=seed.action_ledger.actions
+        if (not rows or rows[-1].cmd_id!=a.cmd_id or rows[-1].native_ok is not True
+                or seed.action_ledger.settled_identity(rows[-1])!=seed._proof.identity):return ""
+        p=proposal_geometry(cmd,a.identity,space=seed.space)
+        if p is None:return ""
+        from math import floor
+        points=[p[:2] for p in p["points"]]
+        physical=[[floor(x) for x in a.identity.mapping.to_region(*row[2:])] for row in p["points"]]
+        same=i.content_sha256==a.identity.content_sha256
+        return (f"\nActual last settled {cmd.verb}: normalized points {points}, mapped native desktop target pixels (mechanical reach checked) {physical}. "
+                f"The current fresh screenshot is {'byte-identical to' if same else 'different from'} its pre-action JPEG. "
+                "Mechanical input reached the specified point; this does not establish that the intended visual target was reached or the goal succeeded. "
+                "Inspect the new observation. If the intended effect is absent, re-ground the visible target or choose a different next step instead of blindly repeating the same mistaken point. "
+                "Repeat a point only when the current image and goal actually call for it (for example, deliberate repeated scroll). "
+                "Plan new coordinates in the normalized image grid, not desktop pixels.")
+    except (TypeError,ValueError,KeyError,AttributeError,OverflowError):return ""
+
+def key_proposal_hint(raw):
+    """Diagnostic classification only, never a recovered or executable line."""
+    try:
+        import json
+        if type(raw) is not str or len(raw)>4096:return False
+        line=raw.strip()
+        if line.startswith("{"):
+            d=json.loads(line)
+            if type(d) is not dict:return False
+            line=d.get("action",d.get("proposal"))
+        return type(line) is str and line.split(" ",1)[0] in ("type","press")
+    except (TypeError,ValueError,AttributeError):return False
