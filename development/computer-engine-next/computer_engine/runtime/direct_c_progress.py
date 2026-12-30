@@ -119,6 +119,9 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                                 and _released_settled(slot) and emit("interrupted") is True)
                     seed._c3_interrupted_emit=interrupted
                 emit("handoff");return
+            user_pause=getattr(seed,"_c3_user_pause",None)
+            if user_pause is not None and user_pause.job is ended:
+                return # exact worker alone reports actual release/park or failure
             if ended.cancelled():emit("stopped");return
             if ended.exception() is not None or ref!=o._kouwen_c_native.get(key):
                 if getattr(seed,"_c2",False) and metrics is not None:metrics.count("native","c2QuietTerminalMismatch")
@@ -196,6 +199,7 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
             if getattr(seed,"_effect_pin",None) is not None:seed._effect_pin=None
             if getattr(seed,"_c2",False):
                 seed._c2_focus=None;seed._c2_candidate_focus=None;seed._c2_plan=None
+    seed._kouwen_c_state_emit=emit
     seed._kouwen_progress=running
     job.add_done_callback(terminal)
     return True

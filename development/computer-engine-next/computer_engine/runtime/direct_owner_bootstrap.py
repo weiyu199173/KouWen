@@ -283,6 +283,8 @@ class DirectOwnerBootstrap:
         # No C3 model reservation or new v2 control is possible without
         # the actual native peer's exact protocol capability.
         if is_c3_trial(self.selection.c_trial) and C3_WIRE_CAPABILITY not in self.owner.capabilities:return None
+        from .c3_voice_control import C3_PAUSE_CAPABILITY
+        if is_c3_trial(self.selection.c_trial) and any(row[0]=="C" for row in header["direct_grant"]["allowed"]) and C3_PAUSE_CAPABILITY not in self.owner.capabilities:return None
         # Never let optional DNS/TLS setup delay an actual model reservation.
         self.cancel_connection_warm()
         g=header["direct_grant"]
@@ -401,12 +403,18 @@ class DirectOwnerBootstrap:
                         and header["context_allowed"] is True and b.frame_identity is not None
                         and fact is not None and fact[:3]==(self.scope_epoch,self.scope_key,b.frame_identity.epoch)):
                     prior_scroll=fact[3]
+                from .c3_voice_control import voice_control_phrase
+                resumed=None
+                if is_c3_trial(self.selection.c_trial) and b.source=="voice" and voice_control_phrase(b.final_text)=="continue" and targets is not None and len(targets.targets)==1 and targets.targets[0].alias=="t1":
+                    old=self._c2_last_transfer;goal=old[3]._c3_goal if old is not None else None
+                    if goal is not None and goal.state=="paused":resumed=goal.goal_text
                 return FirstDecisionAttempt(b,p.provider,session=self.owner,verbs=verbs,frame_lease=p.lease,
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
                     on_route=on_route,on_text=on_text,target_set=targets,c_trial=self.selection.c_trial,
                     prior_verified_scroll=prior_scroll,allow_new_transition=g.get("c3_new_goal") is True,
-                    retained_goal=self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else None)
+                    retained_goal=self._c3_new_goal.goal if g.get("c3_reobserve_new") and self._c3_new_goal is not None else resumed,
+                    retained_goal_relation="continue" if resumed is not None else "new")
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return None
@@ -429,6 +437,10 @@ class DirectOwnerBootstrap:
         # only to the identical actual owner, job, seed and execution ref.
         p=self.executing;o=self.owner
         if o.owner is not True or o.ws is not self.ws:return None
+        if value.get("op")=="pause":
+            from .c3_voice_control import begin_pause
+            return begin_pause(self,value)
+        if value.get("op")!="cancel":return None
         def matches(ref,job,seed):
             return (o.current==ref.native_task_id and o.job is job and not job.done()
                     and getattr(o,"_kouwen_active_c_job",None) is job
@@ -437,6 +449,13 @@ class DirectOwnerBootstrap:
                     and ref.matches(seed.execution,ref.native_task_id)
                     and getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))==ref)
         try:
+            if is_c3_trial(self.selection.c_trial) and self._c2_last_transfer is not None:
+                _,pref,pjob,ps=self._c2_last_transfer
+                proof=getattr(ps,"_kouwen_exact_cancel",None);pause=getattr(ps,"_c3_user_pause",None)
+                if (pause is not None and type(proof) is tuple and len(proof)==3 and dict(proof[0])==value
+                        and proof[1]==pref and proof[2] is pjob):
+                    stopped=pause.end()
+                    if stopped is not None:return stopped
             slot=self._c3_new_goal
             if slot is not None and slot.cancel_witness==value:
                 slot.cancel()

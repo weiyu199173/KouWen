@@ -513,6 +513,9 @@ class FirstOwnerIPC:
             # arrives. The exact original cancel may follow that transfer.
             # Ask only the sole existing direct permit; a stale/replayed
             # or unrelated A/D request cannot touch another execution.
+            if value.get("op")=="pause" and value["v"]==2 and exact(value,base):
+                self._stop_transferred(value) # goal_paused only after actual owner observation
+                return None
             if value.get("op")=="cancel" and exact(value,base) and self._stop_transferred(value):
                 return {**value,"op":"retired","local_only":True}
             return None
@@ -921,7 +924,7 @@ class FirstOwnerIPC:
             if value.get("v")==2:
                 from .multi_target_wire import valid_request_wire as validate
             else:validate=valid_request_wire
-            if value.get("op")!="cancel" or not validate(value):return False
+            if value.get("op") not in ("cancel","pause") or not validate(value):return False
             stop=self._cancel_transferred(deepcopy(value))
             if not inspect.isawaitable(stop):return False
             async def finish():

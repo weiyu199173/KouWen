@@ -25,6 +25,8 @@ class SelectedGoal(unittest.IsolatedAsyncioTestCase):
                 caps=list(data.get("capabilities",[]))
                 if getattr(self,"fixture_pointer_capability",True):caps.append(C3_POINTER_CAPABILITY)
                 if getattr(self,"fixture_wire_capability",True):caps.append(C3_WIRE_CAPABILITY)
+                from computer_engine.runtime.c3_voice_control import C3_PAUSE_CAPABILITY
+                if getattr(self,"fixture_pause_capability",True):caps.append(C3_PAUSE_CAPABILITY)
                 return await create(owner,dict(data,capabilities=caps))
         with patch.object(ComputerSession,"create",selected_create):
             await fixture.C2Trial.asyncSetUp(self)
@@ -312,6 +314,59 @@ class SelectedPause(SelectedGoal):
         self.assertEqual([c["line"] for c in self.physical()],["click 160 90 left","click 240 90 left"])
         self.assertEqual(self.states,["running","verified"]);self.assertFalse(handoffs(self.s))
 
+    async def test_user_voice_pause_real_job_then_continue_same_task(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c()
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed;task=old["native_ref"]
+        exact=dict(seed._kouwen_exact_cancel[0],op="pause")
+        # Wrong nonce cannot park or touch this actual original job.
+        await self.send(dict(exact,nonce="b"*64))
+        self.assertEqual(seed._c3_goal.state,"running")
+        await self.send(exact)
+        self.assertEqual(seed._c3_goal.state,"pause_pending")
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        # Positive real simulated native state and a new retained frame,
+        # not merely job.done, prove the park.
+        self.assertNotIn("goal_paused",self.states)
+        await asyncio.sleep(.08)
+        await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.s.tasks.get(task["native_task_id"]).status,"queued")
+        self.assertTrue(seed.action_ledger.ready)
+        self.assertEqual(seed._c3_goal.state,"paused")
+        self.release_continuation=None;self.states.clear();self.desired=2
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        h,tx=self.followup(task,final="继续")
+        self.first_wire_override=json.dumps(dict(v=2,route="C",target="t1",relation="continue",goal=seed._c3_goal.goal_text,proposal="click 750 500"))
+        _,r=await self.submit(h,tx);self.assertEqual(r["route"],"C")
+        new=await self.accept(h,tx,r);await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+        self.assertEqual(len(self.physical()),2)
+        self.assertEqual(new["native_ref"]["native_task_id"],task["native_task_id"])
+        self.assertEqual(new["native_ref"]["task_id"],task["task_id"])
+        self.assertEqual(new["native_ref"]["revision"],2)
+        self.assertEqual(self.seed()._c3_goal.earlier_observed,1)
+        self.assertEqual(self.seed()._c3_goal.earlier_verified,0)
+
+    async def test_user_voice_pause_requires_actual_new_state_then_end(self):
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c();await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed
+        await self.send(dict(seed._kouwen_exact_cancel[0],op="pause"))
+        await asyncio.gather(self.s.job,return_exceptions=True)
+        await asyncio.sleep(.08)
+        await self.frame("yellow",self.at+.15) # deliberately no fresh native held report
+        self.assertNotIn("goal_paused",self.states)
+        await self.send(dict(seed._kouwen_exact_cancel[0]))
+        async with asyncio.timeout(2):
+            while self.states[-1]!="stopped":await asyncio.sleep(.01)
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.s.tasks.get(old["native_ref"]["native_task_id"]).status,"done")
+        self.assertEqual(seed._c3_goal.state,"stopped")
+
 class MissingPointerCapability(SelectedGoal):
     test_c3_feedback_only_after_whole_goal_proof=None
     fixture_pointer_capability=False
@@ -371,3 +426,4 @@ class SelectionContract(unittest.TestCase):
                          (C2_TRIAL,4,30),(None,4,30),(C3_TRIAL,True,30)):
                 with self.assertRaises(ValueError):
                     DirectOwnerSelection(4,CLOCK,512,*args)
+

@@ -33,6 +33,14 @@ class TargetedStopMixin:
         finally:
             self._selected_stop_id = None
 
+    async def _cancelled_job(self,task):
+        seed=getattr(self,"_kouwen_active_c_seed",None)
+        pause=getattr(seed,"_c3_user_pause",None)
+        if pause is not None and pause.matches(self,task):
+            from .c3_voice_control import park_task
+            if await park_task(self,task,pause):return
+        return await super()._cancelled_job(task)
+
     async def stop_task(self, tid: int, *, _handoff=None):
         if type(tid) is not int:
             raise ValueError('expected original native task id')

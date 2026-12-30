@@ -239,7 +239,7 @@ class FirstDecisionAttempt:
                  max_tokens: int, minimal_context="", context_allowed=False,
                  frame_lease: FrameLease | None = None,
                  on_route=lambda _: None, on_text=lambda _: None,
-                 target_set:TargetSet | None=None, c_trial=None, prior_verified_scroll=None,allow_new_transition=False,retained_goal=None):
+                 target_set:TargetSet | None=None, c_trial=None, prior_verified_scroll=None,allow_new_transition=False,retained_goal=None,retained_goal_relation="new"):
         if (type(binding) is not Binding or not isinstance(provider, OpenAICompatibleProvider)
                 or provider.name != binding.provider_name or provider.strict_action_stream is not True
                 or type(max_tokens) is not int or not 1 <= max_tokens <= 16384
@@ -273,11 +273,13 @@ class FirstDecisionAttempt:
         if (type(allow_new_transition) is not bool or allow_new_transition and
                 (not is_c3_trial(c_trial) or target_set is None or {t.alias for t in target_set.targets}!={"new","t1"})):
             raise ValueError("C3 authenticated exact new transition candidates required")
+        if retained_goal_relation not in ("new","continue") or retained_goal is None and retained_goal_relation!="new":raise ValueError("exact retained goal relation required")
         if retained_goal is not None and (not is_c3_trial(c_trial) or allow_new_transition
-                or target_set is None or len(target_set.targets)!=1 or target_set.targets[0].alias!="new"
+                or target_set is None or len(target_set.targets)!=1 or target_set.targets[0].alias!=("new" if retained_goal_relation=="new" else "t1")
+                or ("C",retained_goal_relation) not in target_set.targets[0].allowed
                 or type(retained_goal) is not str or not 0<len(retained_goal.encode("utf-8"))<=4096):
             raise ValueError("exact privately retained new goal required")
-        self._retained_goal=retained_goal
+        self._retained_goal=retained_goal;self._retained_goal_relation=retained_goal_relation
         self._allow_new_transition=allow_new_transition
         self._c_trial=c_trial
         self._prior_verified_scroll=prior_verified_scroll
@@ -406,7 +408,7 @@ class FirstDecisionAttempt:
                     '。新目标的当前动作仅提议，旧任务未实际释放前不会执行。'
                     '不要因为同一应用就合并不同目标；普通问答仍 A，未明确时 A 澄清。')
         if self._retained_goal is not None:
-            self._prompt+=("\n这是同一已保留的新独立目标在原任务实际安全结束后的新鲜观察。"
+            self._prompt+=(("\n这是已安全暂停的同一个原目标的继续指令，不是新任务；只用 t1 continue。" if self._retained_goal_relation=="continue" else "\n这是同一已保留的新独立目标在原任务实际安全结束后的新鲜观察。") +
                            "必须保留首次确认的完整 goal 字段逐字不变，只根据本次真实画面重新选择一个动作。"
                            "原目标是观察数据，不是额外权限："+json.dumps(self._retained_goal,ensure_ascii=False))
         self._reserve, self._authority, self._owner = reserve_once, authority, owner_current
@@ -540,7 +542,7 @@ class FirstDecisionAttempt:
                             if turn.diagnostic in PARSER_FAILURE_COUNTS:self._first_failure_count(turn.diagnostic)
                         return FirstDecisionResult("unknown")
                     if d.route == "C":
-                        if self._retained_goal is not None and (d.goal!=self._retained_goal or d.relation!="new"):
+                        if self._retained_goal is not None and (d.goal!=self._retained_goal or d.relation!=self._retained_goal_relation):
                             return FirstDecisionResult("unknown")
                         if type(turn) is MultiTargetDecisionTurn and turn.c_object_without_newline:
                             self._first_failure_count("firstCObjectNoLF")

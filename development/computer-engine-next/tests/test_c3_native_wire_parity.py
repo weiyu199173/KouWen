@@ -51,3 +51,13 @@ class NativeWireParity(unittest.TestCase):
         objects=json.loads(p.read_text())
         self.assertEqual(len(objects),17)
         self.assertEqual(objects,current_python_cases())
+
+    def test_actual_python_pause_matches_exact_native_fixture(self):
+        p=Path(__file__).resolve().parents[1]/"computer_engine/native/common/first_wire_c3_pause_case.json"
+        saved=json.loads(p.read_text())
+        rows=current_python_cases()
+        value=w.pause_message(rows["replace_reserve"],rows["replace_reserved"])
+        self.assertEqual(saved,value)
+        self.assertTrue(w.valid_request_wire(value))
+        self.assertFalse(w.valid_request_wire(dict(value,v=1)))
+        self.assertFalse(w.valid_request_wire(dict(value,extra=True)))

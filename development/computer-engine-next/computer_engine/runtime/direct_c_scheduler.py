@@ -163,6 +163,14 @@ class DirectCScheduler:
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")
+            if c3 and b.source=="voice":
+                from .c3_voice_control import voice_control_phrase
+                if voice_control_phrase(b.final_text)=="continue":
+                    old=permit.runtime._c2_last_transfer
+                    goal=getattr(old[3],"_c3_goal",None) if old is not None else None
+                    if (d.relation!="continue" or old is None or old[1]!=previous or goal is None
+                            or goal.state!="paused" or d.goal!=goal.goal_text):
+                        return reject("exact paused original goal required for explicit continue","owner_input_unavailable")
             if continuation:
                 if (type(previous) is not NativeCTaskRef or prior_g!=asdict(previous)
                         or x.revision!=previous.revision+1 or b.request_id==previous.request_id
@@ -249,6 +257,11 @@ class DirectCScheduler:
                         and hs.seed.action_ledger.ready and hs.latest_update.matches(b,d.relation,execution=x)
                         and lane is not None and lane.release_current(hs,result.lease.original_for_owner(),i))
                 old_seed=getattr(old_brain,"_kouwen_session_seed",None)
+                if c3 and old_seed is None and permit.runtime._c2_last_transfer is not None:
+                    actual=permit.runtime._c2_last_transfer[3]
+                    park=getattr(actual,"_c3_user_pause",None)
+                    if park is not None and park.state=="paused" and park.current() and not actual._sent:
+                        old_seed=actual
                 proof=old_seed._proof if old_seed is not None else None
                 old_job=o.job
                 if c3:
@@ -258,7 +271,9 @@ class DirectCScheduler:
                     floor=proof.identity if proof is not None else old_seed.binding.frame_identity
                     return (old is not None and old[1]==prior and old[2] is old_job and old[3] is old_seed
                             and goal is not None and goal.state=="paused" and goal.selection is permit.runtime.selection
-                            and o.last_planned==(tid,old_brain) and old_seed.action_ledger.ready
+                            and (o.last_planned==(tid,old_brain) or (old_brain is None and not old_seed._sent and
+                                getattr(getattr(old_seed,"_c3_user_pause",None),"state",None)=="paused"))
+                            and old_seed.action_ledger.ready
                             and old_seed.binding.authority_epoch==b.authority_epoch
                             and floor.epoch==i.epoch and floor.mapping==i.mapping
                             and i.frame_seq>floor.frame_seq and i.captured_ns>floor.captured_ns

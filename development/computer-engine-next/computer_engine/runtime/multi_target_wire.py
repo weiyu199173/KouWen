@@ -214,6 +214,8 @@ def valid_request_wire(value):
             if a["route"]=="A":return exact(value,fields) and v1_request(_legacy_message(value))
             return (exact(value,fields|{"target_alias"}) and _alias(value["target_alias"])
                     and v1_request(_legacy_message(value)))
+        if op=="pause":
+            return exact(value,V2_BASE) and v1_request(_legacy_message(dict(value,op="cancel")))
         fields=V2_BASE|({"text","context"} if op=="request" else set())
         return op in ("request","cancel") and exact(value,fields) and v1_request(_legacy_message(value))
     except (ValueError,TypeError,KeyError,UnicodeError):return False
@@ -319,6 +321,9 @@ def request_message(header,reserved,binding,context):
 
 def cancel_message(header,reserved):
     return _base(header,reserved,"cancel")
+
+def pause_message(header,reserved):
+    return _base(header,reserved,"pause")
 
 
 def owner_reserved(header,*,nonce,frame_hash,max_tokens):
