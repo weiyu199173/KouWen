@@ -1135,8 +1135,16 @@ class NativeFirstApplication:
         allowed=("computer_update_unverified","computer_update_expired","computer_update_stopped","computer_reobserved")
         with self.host.lock:
             grant=self._consent(k.scope)
+            # A real local Stop can withdraw an existing logical goal while
+            # the old physical owner is detached, including unknown release.
+            # Recheck the actual configured scope and durable review even here;
+            # projection changes never assert mechanical release or success.
+            selected_current=(self.selected()==k.scope or self._physical_detached
+                and self.host._interaction_consent is not None
+                and self.host._interaction_consent._scope()==k.scope
+                and self.offline_scope_available(k.scope))
             if (status not in allowed or self._closing or self.host.assistant is not k.profile
-                    or self.host.dsh_project!=k.project or self.selected()!=k.scope
+                    or self.host.dsh_project!=k.project or not selected_current
                     or grant is None or grant[1:]!=(k.binding.authority_epoch,k.binding.profile_ref)
                     or self._display_key!=(k.profile,self.host._visual_selection,k.project,grant[0],grant[1])
                     or self._display_scope is None):return

@@ -348,6 +348,33 @@ class NoFrameHost(unittest.TestCase):
             self.assertTrue(self.consent.mute(self.owner))
             self.assertTrue(src.join(2))
 
+    def test_detached_unknown_release_stop_updates_same_logical_conversation(self):
+        from desktop.voice.test_continuous import Driver
+        driver=Driver(self,ordered=True);src=self.open_voice(driver)
+        self.processes[0].exit_code=1
+        self.launcher.loop.call_soon_threadsafe(self.writer.reader.feed_eof)
+        self.eventually(lambda:self.app.ingress._physical_detached and self.consent._owner_release_unknown)
+        text="synthetic detached keyboard retained goal"
+        self.outputs[text]=json.dumps(dict(v=2,route="C",target="new",relation="new",goal="independent synthetic objective"))
+        self.native_send(text)
+        plan=self.eventually(lambda:self.app.ingress._intent_wait)
+        self.eventually(lambda:not self.app.ingress._turns)
+        target=plan.decision.envelope.target(plan.decision.alias)
+        actions=self.h.native_first_user_actions()
+        choices=actions["stop_choices"]()
+        choice=next(x for x in choices if x.intent_request_id==plan.original.binding.request_id)
+        self.assertEqual((choice.task_id,choice.revision),(target.task_id,target.revision))
+        self.assertEqual(actions["stop_choice"](choice),"pending_requested")
+        self.assertIsNone(self.app.ingress._intent_wait)
+        rid=plan.original.binding.request_id
+        self.assertEqual(self.app.projection._items[rid]["status"],"computer_update_stopped")
+        self.assertEqual(self.app.projection._conversation[rid]["status"],"computer_update_stopped")
+        self.assertFalse(actions["stop_choice"](choice))
+        self.assertIsNotNone(self.consent._owner_release_unknown)
+        self.assertEqual(len(self.processes),1)
+        self.assertEqual(self.calls,[text]);self.assertIsNone(self.app.native_c_prior())
+        self.assertTrue(self.consent.revoke(self.owner));self.assertTrue(src.join(2))
+
     def test_keyboard_while_release_unknown_reaches_only_authorized_text_provider(self):
         from desktop.voice.test_continuous import Driver
         driver=Driver(self,ordered=True)

@@ -422,6 +422,41 @@ class GoalHost(unittest.TestCase):
             self.assertEqual([r["text"] for r in self.writer.model_requests[-3:]],[first,question,new])
             self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
 
+    def test_exact_stop_menu_handles_pending_claim_side_lane_not_newer_goal(self):
+        from dataclasses import replace
+        self.warm();old="synthetic pending C claim"
+        self.writer.plans[old]=("C","new","synthetic old goal")
+        self.writer.hold_claim_text.add(old)
+        self.native_send(old)
+        rid=self.eventually(lambda:next(iter(self.writer.delayed_claims),None))
+        self.eventually(lambda:self.app.ingress._claim_lane(self.app.ingress._turns[rid]))
+        self.assertIsNone(self.app.ingress._active_turn)
+        self.assertIsNone(self.app.native_c_prior())
+        actions=self.h.native_first_user_actions()
+        self.assertTrue(self.h.snapshot(native=True)["nativeFirstControls"]["stop"])
+        choice=next(x for x in actions["stop_choices"]() if x.intent_request_id==rid)
+        target=self.app.ingress._turns[rid].ticket.selection.target.selected_target
+        self.assertEqual((choice.task_id,choice.revision),(target.task_id,target.revision))
+        self.assertFalse(actions["stop_choice"](replace(choice,intent_request_id="stale")))
+        self.assertFalse(actions["stop_choice"](replace(choice,revision=choice.revision+1)))
+        self.assertFalse(self.app.ingress._turns[rid].veto.is_set())
+        self.assertEqual(actions["stop_choice"](choice),"pending_requested")
+        self.eventually(lambda:rid not in self.app.ingress._turns)
+        self.eventually(lambda:any(c["request_id"]==rid for c in self.writer.cancelled))
+        self.assertEqual(len([c for c in self.writer.cancelled if c["request_id"]==rid]),1)
+        self.assertEqual(self.writer.cancelled[-1]["nonce"],self.writer.reservations[rid]["nonce"])
+        self.assertEqual(self.app.projection._items[rid]["status"],"withdrawn_unknown")
+        self.assertIsNone(self.app.native_c_prior())
+        self.assertFalse(actions["stop_choice"](choice))
+        new="synthetic different new goal";self.writer.plans[new]=("C","new","new objective")
+        self.native_send(new)
+        ref=self.eventually(lambda:self.app.native_c_prior())
+        self.assertNotEqual(ref.request_id,rid)
+        self.send_peer(self.writer.delayed_claims[rid])
+        self.assertFalse(actions["stop_choice"](choice))
+        self.assertEqual(self.app.native_c_prior(),ref)
+        self.assertFalse(any(c["request_id"]==ref.request_id for c in self.writer.cancelled))
+
     def test_c3_pending_claim_retired_on_exact_voice_mute(self):
         from desktop.voice.test_continuous import Driver
         self.warm();driver=Driver(self,ordered=True)

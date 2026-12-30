@@ -1203,6 +1203,50 @@ class HostFirstIngress:
                 and (k.execution_ref or k.binding).task_id==task_id and (k.execution_ref or k.binding).revision==revision}
             return next(iter(matches)) if len(matches)==1 else None
 
+    def pending_claim_target(self,t,*,verify=False):
+        # Only a selected and accepted C3 terminal whose native claim is
+        # genuinely still pending. Neither a model hint nor an eventual
+        # native task number can mint a Stop target. This includes the
+        # separate exact claim lane, not just the model FIFO foreground.
+        with self.host.lock:
+            if (type(t) is not _Turn or self._closed or self._physical_detached
+                    or self._turns.get(t.ticket.binding.request_id) is not t
+                    or not (t is self._active_turn or self._claim_lane(t))
+                    or t.superseded or t.veto.is_set() or not t.accepted or not t.terminal_seen
+                    or t.target_claim is not None or t.target_tx is None or t.reserved is None
+                    or t.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or t.header.get("v")!=2
+                    or t.ticket.binding.owner_generation!=self.generation
+                    or t.ticket.input.intent_generation!=self._intent_choice_seq):return None
+            p=t.ticket.selection.target;target=t.target_tx.envelope.target(t.accepted_alias)
+            if (target is None or getattr(p,"route",None)!="C" or getattr(p,"selected_target",None) is not target
+                    or target.alias in t.target_veto):return None
+            app=getattr(self.host,"_native_first_application",None)
+            if verify and (app is None or app.ingress is not self or app.grant_current(t.ticket) is not True):return None
+            return target
+
+    def stop_pending_claim(self,request_id,task_id,revision):
+        # Exact menu gesture: match the selected original reservation by
+        # request id AND logical target. Do not call broad task/revision
+        # cancellation which could match a newer correction of that goal.
+        if type(request_id) is not str or type(task_id) is not str or type(revision) is not int:return False
+        with self.host.lock:
+            t=self._turns.get(request_id)
+            target=self.pending_claim_target(t,verify=True)
+            if target is None or (target.task_id,target.revision)!=(task_id,revision):return False
+            t.veto.set();t.target_veto.add(target.alias)
+            # If the exact current retained attempt was still present, its
+            # user-selected logical goal is also withdrawn, never restored.
+            if t.ticket.input.intent_plan is not None and self._intent_wait is t.ticket.input.intent_plan:
+                self._intent_wait=None;self._intent_frame_cue=False
+            # A native claim might already have crossed the wire. Report
+            # only the local withdrawal/result uncertainty; actual physical
+            # release is separately established by the original native owner.
+            try:self._status(t,"withdrawn_unknown",allow_retired=True)
+            except Exception:pass
+            try:self.loop.call_soon_threadsafe(lambda:asyncio.create_task(self._cancel(t)))
+            except RuntimeError:pass # local veto still applies, no fiction of release
+            return True
+
     def stop(self,task_id,revision,*,c_prior=None):
         """Host exact TaskID/revision Stop, separate from mute and other turns."""
         with self.host.lock:

@@ -485,6 +485,7 @@ class CompanionHost(Host):
         # plus an exact pending C1-eligible reviewed binding. Ordinary A
         # and other unclassified first decisions never become Stop targets.
         from desktop.assistant import delegation
+        from desktop.assistant.native_c_trial import C_TRIAL_GOAL_CONTINUOUS
         with self.lock:
             c=self._interaction_consent;app=self._native_first_application
             if (self._closing or c is None or owner is not c._owner or app is None
@@ -505,8 +506,16 @@ class CompanionHost(Host):
             observed=getattr(app,"_c_observed",None)
             if ref is not None and observed is not None and len(observed)>9 and observed[9] in ("scheduled","running","handoff","goal_paused"):
                 choices.append(NativeFirstStopChoice(app,"C",ref.task_id,ref.revision,"停止电脑操作（当前任务）"))
+            # Actual accepted C3 claim may outlive the active model FIFO.
+            # Keep the original reservation identity in the menu choice.
+            for pending in tuple(app.ingress._turns.values()):
+                selected=app.ingress.pending_claim_target(pending,verify=True)
+                if selected is not None and not any((x.task_id,x.revision)==(selected.task_id,selected.revision) for x in choices):
+                    choices.append(NativeFirstStopChoice(app,"C",selected.task_id,selected.revision,
+                        "停止等待原生接纳的电脑操作",pending.ticket.binding.request_id))
             turn=app.ingress._active_turn
-            if turn is not None and turn.accepted and not turn.veto.is_set():
+            if (turn is not None and turn.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+                    and turn.accepted and not turn.veto.is_set()):
                 permit=turn.ticket.selection.target;b=turn.ticket.binding
                 if getattr(permit,"route",None)=="C" and app.grant_current(turn.ticket):
                     selected=getattr(permit,"selected_target",None)
@@ -574,6 +583,8 @@ class CompanionHost(Host):
             app=choice.application
             if matched.route=="P":
                 return "pending_requested" if app.ingress.stop(choice.task_id,choice.revision) else "unconfirmed"
+            if matched.route=="C" and choice.intent_request_id is not None:
+                return "pending_requested" if app.ingress.stop_pending_claim(choice.intent_request_id,choice.task_id,choice.revision) else "unconfirmed"
             if matched.route=="D":
                 # D's precise original Session local veto/Stop is independent
                 # of an unclassified or ordinary A first request sharing an
@@ -889,6 +900,9 @@ class CompanionHost(Host):
                         if (getattr(p,"route",None) in ("C","D") and
                                 (t.target_tx is None or x is not None and t.accepted_alias==x.alias)):
                             stop_ok=True
+                    if not stop_ok:
+                        stop_ok=any(first.ingress.pending_claim_target(p,verify=False) is not None
+                                    for p in first.ingress._turns.values())
                     if not stop_ok:
                         stop_ok=any(self._pending_c1_stop_binding(first,p,verify=False) is not None
                                     for p in first.ingress._turns.values())
