@@ -416,6 +416,7 @@ class HostFirstIngress:
         for old in tuple(self._turns.values()):
             if old is turn or old.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or old.ticket.input.intent_generation>=g:continue
             old.superseded=True;old.veto.set()
+            self._mark(old,"turnSuperseded")
             old.target_veto.update(x.alias for x in old.ticket.selection.targets or () if any(r=="C" for r,_ in x.allowed))
             if old is self._active_turn:self._active_turn=None
             if old.task is None:self._finish_queued_locked(old)
@@ -526,6 +527,8 @@ class HostFirstIngress:
                     if type(receipt.source) is ContinuousSpeechSource:
                         voice_marks=receipt.source._timing_marks_for_claimed_final(receipt)
                 turn.metrics=self._metrics.begin(source,voice_marks)
+                if external:self._mark(turn,"intentGeneration")
+                elif kept is not None:self._mark(turn,"retainedReobserve")
             if resume_new is not None:resume_new.resume_started=True
             keep=True
             # Establish chronological input feedback before the original model
@@ -746,6 +749,11 @@ class HostFirstIngress:
         plan=t.ticket.input.intent_plan
         return plan.original.input.intent_generation if plan is not None else t.ticket.input.intent_generation
 
+    def _mark_decision(self,t,relation):
+        event={"pause":"decisionPause","end":"decisionEnd","new":"decisionNew",
+               "continue":"decisionContinue","revise":"decisionRevise"}.get(relation)
+        if event is not None:self._mark(t,event)
+
     def _select_intent_locked(self,t,*,control=None):
         seq=self._choice_seq(t)
         if seq!=self._intent_choice_seq or t.superseded:return False
@@ -800,8 +808,11 @@ class HostFirstIngress:
             if provider is None:return False
             a=t.ticket.input
             history=a.historical_context if a.historical_epoch==t.ticket.binding.authority_epoch else ""
+            self._mark(t,"textOnlyAttempt")
             decision=await IntentOnlyAttempt(t.target_tx.envelope,provider,current=current,max_tokens=t.ticket.selection.max_tokens,now_ns=self._now,historical_context=history).run()
             if type(decision) is not IntentOnlyDecision or decision.envelope is not t.target_tx.envelope or not current():return False
+            self._mark(t,"textOnly"+decision.route)
+            self._mark_decision(t,decision.relation if decision.route=="C" else decision.disposition)
             if decision.route=="A" and decision.disposition in ("ready","clarify"):
                 with self.host.lock:
                     if not current() or self._answer(t.ticket,decision.answer,decision.disposition) is not True:return False
@@ -864,6 +875,7 @@ class HostFirstIngress:
             if not made:return
             ticket,header,tx=made
             t=_Turn(ticket,header,target_tx=tx)
+            if self._metrics is not None:t.metrics=self._metrics.begin_visual_plan(a.source)
             self._turns[a.request_id]=t;keep=True
             self._advance_locked()
         finally:
@@ -1346,6 +1358,8 @@ class HostFirstIngress:
                 self._mark(t,"replyStreamMismatch")
                 raise RuntimeError("different final stream")
             if t.target_tx is not None:
+                if self._c3_external(t.ticket.scope) and route in ("A","C"):
+                    self._mark_decision(t,rel if route=="C" else r.get("disposition"))
                 final=await self._complete_multi(t,a,r)
                 return
             if ((route,rel) not in sel.allowed or route=="D" and

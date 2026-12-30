@@ -14,12 +14,15 @@ class FirstTurnMetrics:
     """
     CAP=128
     EVENTS=frozenset(("admitted","drive","reserved","requestWriteStart","requestWritten","submitted","routeHint",
+        "intentGeneration","turnSuperseded","retainedReobserve","textOnlyAttempt","textOnlyA","textOnlyC",
+        "decisionPause","decisionEnd","decisionContinue","decisionRevise","decisionNew",
         "terminalA","terminalC","terminalD","claimPending","claimReceipt","claimedA","claimedC","claimedD","scheduledC",
         "deferredC","publishedA","submittedD","unknownD","deniedD","unavailable","nonterminal",
         "cancelled","queuedRetired","unknown","rejected","replyDeltaCoalesced","replyQueueFull",
         "replyWaitRetired","replyWaitDeadline","replyWaitAuthorityLost","replyStreamMismatch",
         "replyWireRejected","replyBeforeTerminalRetired"))
-    SPANS=(("admitted","drive","queue"),("drive","reserved","reserveIPC"),
+    SPANS=(("textOnlyAttempt","textOnlyA","textOnlyToA"),("textOnlyAttempt","textOnlyC","textOnlyToC"),
+        ("admitted","drive","queue"),("drive","reserved","reserveIPC"),
         ("requestWriteStart","routeHint","requestToRoute"),("requestWriteStart","terminalA","requestToA"),
         ("requestWriteStart","terminalC","requestToC"),("requestWriteStart","terminalD","requestToD"),
         ("terminalC","claimPending","terminalCToAcceptWritten"),("claimPending","claimReceipt","nativeClaimWait"),
@@ -38,6 +41,13 @@ class FirstTurnMetrics:
                 and 0<=voice_marks[0]<=voice_marks[1]<=trace[1]["admitted"]):
             trace[1].update(voiceObserved=voice_marks[0],voiceSealed=voice_marks[1])
         return trace
+    def begin_visual_plan(self,source):
+        # A native readiness probe can stop before any model request.
+        # Keep its entire trace outside the user admission counters.
+        if source not in ("voice","text"):return None
+        trace=(source+"Visual",{})
+        self.mark(trace,"admitted")
+        return trace
     def mark(self,trace,event):
         if trace is None or event not in self.EVENTS:return
         source,marks=trace
@@ -54,7 +64,8 @@ class FirstTurnMetrics:
         with self._lock:
             counts=dict(self._counts); samples={k:tuple(v) for k,v in self._samples.items()}
         result={}
-        for source in ("voice","text"):
+        for source in ("voice","text","voiceVisual","textVisual"):
+            if source.endswith("Visual") and (source,"admitted") not in counts:continue
             spans={}
             for _,_,name in self.SPANS:
                 values=sorted(samples.get((source,name),()))
@@ -62,8 +73,9 @@ class FirstTurnMetrics:
                 def q(frac):return round(values[ceil(len(values)*frac)-1]/1e6,3)
                 spans[name]={"n":len(values),"p50Ms":q(.5),"p95Ms":q(.95)}
             result[source]={"counts":{e:counts.get((source,e),0) for e in sorted(self.EVENTS)},"durations":spans}
+        visual={source:result.pop(source+"Visual") for source in ("voice","text") if source+"Visual" in result}
         return {"schema":1,"clock":"host.monotonic","evidence":"local-host-observation",
-                "sampleWindowPerSpan":self.CAP,"sources":result}
+                "sampleWindowPerSpan":self.CAP,"sources":result,**({"visualPlans":visual} if visual else {})}
 
 
 class NativeStartupMetrics:

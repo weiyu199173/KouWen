@@ -56,6 +56,7 @@ class NoFrameHost(unittest.TestCase):
         self.enterContext(patch.object(base,"AOnlyWriter",BlindPeer))
         self.enterContext(patch("desktop.assistant.direct_native_launcher.NativeFirstApplication",side_effect=lambda *a,**k:NativeFirstApplication(*a,**dict(k,enable_intent_only=True))))
         base.StandaloneIntegration.setUp(self)
+        self.h._measure_native_first=True
         self.warm();self.initial=len(self.writer.model_requests)
         self.calls=[];self.outputs={}
         async def respond(req):
@@ -132,6 +133,17 @@ class NoFrameHost(unittest.TestCase):
             self.assertEqual(self.writer.model_requests[-1]["text"],goal)
             self.assertEqual(self.writer.headers[ref.request_id]["direct_grant"]["c3_intent_plan"],"new")
             self.assertEqual(self.calls,[final]);self.assertEqual(len(self.writer.model_requests),self.initial+1)
+            snapshot=self.app.ingress.performance_snapshot()
+            counts=snapshot["sources"]["voice"]["counts"]
+            self.assertEqual(counts["intentGeneration"],1)
+            self.assertEqual(counts["textOnlyC"],1)
+            self.assertEqual(counts["scheduledC"],0)
+            visual=snapshot["visualPlans"]["voice"]["counts"]
+            self.assertEqual(visual["unavailable"],1)
+            self.assertEqual(visual["submitted"],1)
+            self.assertEqual(visual["scheduledC"],1)
+            for private in (final,goal,ref.request_id,ref.task_id):
+                self.assertNotIn(private,json.dumps(snapshot,ensure_ascii=False))
             self.frame(3);time.sleep(.1);self.assertEqual(len(self.writer.model_requests),self.initial+1)
             self.assertTrue(self.consent.mute(self.owner));self.assertTrue(src.join(2))
     def test_exact_unsent_refusal_after_reserve_allows_text_intent(self):
@@ -250,6 +262,9 @@ class NoFrameHost(unittest.TestCase):
         self.assertIn(old,h["direct_grant"]["c3_previous_context"])
         self.launcher.loop.call_soon_threadsafe(self.writer._reply,old_packet);time.sleep(.10)
         self.assertFalse(any(x["request_id"]==rid for x in self.writer.accepted));self.assertIsNone(self.app.native_c_prior())
+        counts=self.app.ingress.performance_snapshot()["sources"]["text"]["counts"]
+        self.assertEqual(counts["intentGeneration"],3)  # includes warm-up
+        self.assertEqual(counts["turnSuperseded"],1)
         self.assertIsNone(self.app.ingress._intent_wait)
 
     def test_second_A_does_not_restore_older_retained_native_goal_after_release(self):
