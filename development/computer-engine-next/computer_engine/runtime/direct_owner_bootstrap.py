@@ -390,12 +390,29 @@ class DirectOwnerBootstrap:
                     old,ref,job,seed=previous;goal=getattr(seed,"_c3_goal",None)
                     if (asdict(ref)!=g["prior_c"] or seed.binding.authority_epoch!=header["authority_epoch"]
                             or seed._owner is not self.owner or goal is None or goal.selection is not self.selection
-                            or goal.state not in (("completed","stopped","interrupted","paused") if fresh and slot is not None and slot.parked_for_new
-                                                 else ("completed","stopped","interrupted") if fresh else
-                                                 ("running","paused","handoff","completed","stopped") if initial
-                                                 else ("running","paused","handoff"))
                             or self.owner._kouwen_c_native.get((ref.profile_ref,ref.task_id))!=ref):
                         return None
+                    if fresh:
+                        states=("completed","stopped","interrupted","paused") if slot is not None and slot.parked_for_new else ("completed","stopped","interrupted")
+                        if goal.state not in states:return None
+                    elif goal.state not in ("running","paused","handoff","completed","stopped","interrupted"):
+                        # A previous real C candidate may be in retirement
+                        # during a very fast subsequent complete utterance.
+                        # Reserve the exact current target manifest for A
+                        # or a deferred C; actual execution remains separately
+                        # fenced. A technical C pause never silences A.
+                        from .active_c_handoff import handoffs
+                        prior_h=handoffs(self.owner).get((ref.profile_ref,ref.task_id))
+                        exact_park=getattr(seed,"_c3_user_pause",None)
+                        if (goal.state not in ("pause_pending","pause_unknown") or exact_park is None
+                                or exact_park.seed is not seed or exact_park.ref!=ref or exact_park.job is not job
+                                or exact_park.state not in ("pending","unknown","ending")):
+                            return None
+                        if goal.state=="pause_pending" and not (
+                                prior_h is not None and prior_h.cooperative and prior_h.seed is seed and prior_h.prior==ref and prior_h.job is job
+                                or slot is not None and slot.seed is seed and slot.prior==ref and slot.job is job
+                                or exact_park.current()):
+                            return None
         # Native session's actual no-device capability is fixed at the
         # original authenticated startup. Never downgrade a selected screen
         # or use a no-screen parent request on a real capture owner.

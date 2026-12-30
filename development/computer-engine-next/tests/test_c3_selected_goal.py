@@ -308,6 +308,55 @@ class SelectedPause(SelectedGoal):
         self.assertEqual([c["line"] for c in self.physical()],["click 160 90 left","click 240 90 left"])
         self.assertEqual(self.states,["running","verified"]);self.assertFalse(handoffs(self.s))
 
+    async def test_fast_two_revisions_one_actual_park_and_A_remains_independent(self):
+        from computer_engine.runtime.active_c_handoff import handoffs
+        from computer_engine.runtime.multi_target_wire import cancel_message
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed
+        h1,tx=self.followup(prior,relation="revise",final="synthetic first revision")
+        res1,r=await self.submit(h1,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True,retained_final="a"*64))
+        await self.event("deferred")
+        key=(prior["profile_ref"],prior["task_id"]);park=handoffs(self.s)[key];worker=park.freeze_worker
+        self.assertEqual(seed._c3_goal.state,"pause_pending")
+        # Ordinary A with the exact old native t1 *still advertised* while
+        # physical park has no fresh release state must not be rejected.
+        q,tx=self.followup(prior,seq=3,relation="continue",final="synthetic ordinary question")
+        self.first_wire_override='{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
+        _,r=await self.submit(q,tx);self.assertEqual(r["route"],"A")
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        self.assertEqual((await self.event("claimed"))["route"],"A")
+        self.assertEqual(len(self.physical()),1);self.assertIs(handoffs(self.s)[key].freeze_worker,worker)
+        h2,tx=self.followup(prior,seq=4,relation="revise",final="synthetic latest final")
+        _,r=await self.submit(h2,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True,retained_final="b"*64))
+        await self.event("deferred")
+        self.assertIs(handoffs(self.s)[key],park);self.assertIs(park.freeze_worker,worker)
+        self.assertEqual(park.latest_request_id,h2["request_id"])
+        await self.send(cancel_message(h1,res1));self.assertIs(handoffs(self.s)[key],park)
+        self.assertNotIn("goal_paused",self.states)
+        await asyncio.sleep(.08);await self.frame("yellow",self.at+.15);await self.native_state()
+        while True:
+            ready=await self.event("reobserve")
+            if ready["request_id"]==h2["request_id"]:break
+            self.assertEqual(ready["status"],"unverified")
+        self.assertEqual(ready["status"],"ready")
+        self.assertEqual(len(self.physical()),1)
+        self.states.clear();self.desired=2;self.release_continuation=None
+        await self.frame("cyan",self.at+.15);await self.native_state()
+        h3,tx=self.followup(prior,seq=5,relation="revise",final="synthetic latest final",utterance_id=h2["utterance_id"])
+        _,r=await self.submit(h3,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True,retained_final="b"*64))
+        actual=await self.event("claimed");self.assertIsNotNone(tx.claim(actual,now_ns=0,current=lambda *_:True))
+        await self.finish()
+        self.assertEqual(actual["native_ref"]["native_task_id"],prior["native_task_id"])
+        self.assertEqual(actual["native_ref"]["revision"],2)
+        self.assertEqual(self.seed()._c3_goal.goal_text,"synthetic latest final")
+        self.assertFalse(handoffs(self.s));self.assertEqual(len(self.physical()),2)
+        self.assertEqual(self.states,["running","verified"])
+
     async def test_pending_revision_cancel_mute_then_reopen_fresh_same_scope(self):
         from computer_engine.runtime.active_c_handoff import handoffs
         from computer_engine.runtime.multi_target_wire import cancel_message

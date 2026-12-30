@@ -407,3 +407,40 @@ class IndependentGoal(SelectedGoal):
         stale,_=self.suspended_continue(prior,goal,entry.token,seq=5)
         await self.send(stale);await self.event("unavailable")
         self.assertEqual(len(self.posts),count);self.assertEqual(len(self.physical()),10)
+
+    async def test_rapid_new_temporary_supersedes_old_revision_using_same_park(self):
+        from tests.test_c3_selected_goal import SelectedPause
+        from computer_engine.runtime.active_c_handoff import handoffs
+        self.desired=3;self.release_continuation=asyncio.Event()
+        old=await self.start_c();prior=old["native_ref"]
+        await asyncio.wait_for(self.continuation_started.wait(),2)
+        seed=self.s._kouwen_active_c_seed;rt=self.s._direct_owner_runtime
+        h1,tx=SelectedPause.followup(self,prior,relation="revise",final="synthetic obsolete revision")
+        _,r=await self.submit(h1,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True,retained_final="a"*64))
+        await self.event("deferred")
+        key=(prior["profile_ref"],prior["task_id"]);worker=handoffs(self.s)[key].freeze_worker
+        self.assertEqual(seed._c3_goal.state,"pause_pending");self.assertEqual(len(self.physical()),1)
+        h2=await self.retain(prior,"suspend",seq=3,token="b"*64,goal="synthetic newer temporary goal")
+        slot=rt._c3_new_goal
+        self.assertIs(slot.prior_park_worker,worker)
+        self.assertFalse(handoffs(self.s));self.assertEqual(len(self.physical()),1)
+        await asyncio.sleep(.08);await self.frame("yellow",self.at+.15);await self.native_state()
+        async with asyncio.timeout(2):
+            while self.states[-1]!="goal_paused":await asyncio.sleep(.01)
+        self.assertTrue(worker.done());self.assertTrue(seed.action_ledger.ready)
+        await asyncio.sleep(.04);await self.frame("cyan",self.at+.15);await self.native_state()
+        while True:
+            ready=await self.event("reobserve")
+            if ready["request_id"]==h2["request_id"]:break
+            self.assertEqual(ready["status"],"unverified")
+        self.assertEqual(ready["status"],"ready")
+        self.assertEqual(len(self.physical()),1)
+        self.states.clear();self.release_continuation=None;self.desired=2
+        await self.frame("red",self.at+.15);await self.native_state()
+        fresh,tx=self.new_goal(prior,seq=4,base=h2,token="b"*64,goal="synthetic newer temporary goal")
+        _,r=await self.submit(fresh,tx);actual=await self.accept(fresh,tx,r);await self.finish()
+        self.assertNotEqual(actual["native_ref"]["task_id"],prior["task_id"])
+        self.assertEqual(len(self.physical()),2);self.assertEqual(len(rt._c3_suspended),1)
+        self.assertEqual(self.s.tasks.get(prior["native_task_id"]).status,"queued")
+        self.assertIs(rt._c3_suspended[-1].seed,seed)

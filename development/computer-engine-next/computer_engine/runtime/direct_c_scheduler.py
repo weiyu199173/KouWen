@@ -163,6 +163,11 @@ class DirectCScheduler:
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")
+            if c3 and continuation and permit.runtime._c3_new_goal is not None:
+                # A newer retained independent final already owns the old
+                # cooperative park. A can still answer independently, but
+                # the superseded revision cannot post or resume stale input.
+                return reject("newer independent goal retains the original release","owner_input_unavailable")
             suspended=permit._c3_resume_suspended if c3 else None
             if suspended is not None:
                 from .c3_suspended_goals import latest_physical_terminal

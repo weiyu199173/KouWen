@@ -22,13 +22,13 @@ _FINAL_FIELDS=("profile_ref","project_ref","owner_generation","source","source_e
 
 class PendingNewGoal:
     __slots__=("runtime","old_permit","prior","job","seed","header","token","deadline","transition",
-               "goal","cancel_witness","state","handoff","worker","frame_floor","parked_for_new")
+               "goal","cancel_witness","state","handoff","worker","frame_floor","parked_for_new","prior_park_worker")
     def __init__(self,rt,old,header,a,goal):
         self.runtime=rt;self.old_permit,self.prior,self.job,self.seed=old
         self.header=deepcopy(header);self.token=a["retained_final"];self.deadline=a["retained_goal_deadline_ns"]
         self.transition=a["transition"];self.goal=goal
         self.cancel_witness=None;self.state="retained";self.handoff=None;self.worker=None
-        self.frame_floor=None;self.parked_for_new=False
+        self.frame_floor=None;self.parked_for_new=False;self.prior_park_worker=None
     def live(self):
         rt=self.runtime;o=rt.owner
         return (rt._c3_new_goal is self and self.state not in ("cancelled","expired","spent")
@@ -105,7 +105,7 @@ def retain_new_goal(rt,permit,result,claim):
                 or not 0<a["retained_goal_deadline_ns"]-time.monotonic_ns()<=rt.selection.c3_max_seconds*1_000_000_000
                 or permit.request_current() is not True or o._kouwen_c_native.get((old[1].profile_ref,old[1].task_id))!=old[1]
                 or type(old[3]._c3_goal) is not GoalSliceLifecycle or old[3]._c3_goal.selection is not rt.selection
-                or old[3]._c3_goal.state not in ("running","paused","completed","stopped")
+                or old[3]._c3_goal.state not in ("running","paused","completed","stopped","pause_pending")
                 or C3_POINTER_CAPABILITY not in o.capabilities):
             return None
         if a["transition"]=="suspend":
@@ -116,9 +116,23 @@ def retain_new_goal(rt,permit,result,claim):
         # Selected C3 replacement uses its actual cancellable cooperative
         # park, not a persistent native handoff pause. Earlier strict native
         # handoff protocol remains available to its original legacy paths.
+        # A rapid independent new final can supersede a previously
+        # retained same-goal revision while its single original park is
+        # still settling. Transfer no old action or physical authority.
+        prior_h=handoffs(o).get((old[1].profile_ref,old[1].task_id))
+        if old[3]._c3_goal.state=="pause_pending":
+            if (a["transition"] not in ("replace","suspend") or prior_h is None or not prior_h.cooperative
+                    or prior_h.seed is not old[3] or prior_h.prior!=old[1] or prior_h.job is not old[2]
+                    or prior_h.freeze_worker is None):return None
+        if prior_h is not None and a["transition"] in ("replace","suspend"):
+            if not prior_h.cooperative or prior_h.seed is not old[3] or prior_h.prior!=old[1] or prior_h.job is not old[2] or prior_h.freeze_worker is None:return None
         slot=PendingNewGoal(rt,old,h,a,result.decision.goal)
         if not result._adoption.acquire(blocking=False):return None
         result.lease.cancel() # the old-view proposed new input is NEVER adopted
+        if prior_h is not None and a["transition"] in ("replace","suspend"):
+            from .active_c_handoff import cancel_cooperative_candidate
+            slot.prior_park_worker=prior_h.freeze_worker
+            if not cancel_cooperative_candidate(o,prior_h):return None
         rt._c3_new_goal=slot
         if old[3]._c3_goal.state=="paused" and rt.metrics is not None:rt.metrics.count("native","c3ParkedNewRetained")
         return slot
@@ -191,9 +205,13 @@ async def observe_new_goal(o,header,receipt,emit):
         left=(slot.deadline-time.monotonic_ns())/1e9
         async with asyncio.timeout(left):
             old=slot.seed;goal=old._c3_goal;ref=slot.prior;closed_ns=None
-            if slot.transition in ("suspend","replace") and (not slot.job.done() or slot.transition=="suspend"):
+            if slot.transition in ("suspend","replace") and (not slot.job.done() or slot.transition=="suspend" or slot.prior_park_worker is not None):
                 from .c3_voice_control import begin_suspend
-                if not slot.job.done():
+                if slot.prior_park_worker is not None:
+                    # Exactly the same original already-running park worker.
+                    # Never make a second release attempt for this revision.
+                    await asyncio.shield(slot.prior_park_worker)
+                elif not slot.job.done():
                     park=begin_suspend(rt,slot)
                     if park is None:return
                     # Cancelling a new candidate cannot strand its old
