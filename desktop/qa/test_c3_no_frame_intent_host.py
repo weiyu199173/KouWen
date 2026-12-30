@@ -256,7 +256,14 @@ class NoFrameHost(unittest.TestCase):
         target=kept.decision.envelope.target(kept.decision.alias)
         self.assertFalse(self.app.stop_task(target.task_id,target.revision+1))
         self.assertIs(self.app.ingress._intent_wait,kept)
-        self.assertTrue(self.app.stop_task(target.task_id,target.revision))
+        actions=self.h.native_first_user_actions()
+        choices=actions["stop_choices"]()
+        self.assertEqual([(x.task_id,x.revision) for x in choices],[(target.task_id,target.revision)])
+        from dataclasses import replace
+        self.assertFalse(actions["stop_choice"](replace(choices[0],intent_request_id="stale")))
+        self.assertIs(self.app.ingress._intent_wait,kept)
+        self.assertEqual(actions["stop_choice"](choices[0]),"pending_requested")
+        self.assertFalse(actions["stop_choice"](choices[0]))
         self.assertIsNone(self.app.ingress._intent_wait)
         self.assertEqual(self.app.projection._items[kept.original.binding.request_id]["status"],"computer_update_stopped")
         self.writer.blind=False

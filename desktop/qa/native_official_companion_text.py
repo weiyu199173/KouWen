@@ -129,6 +129,7 @@ class NativeFirstStopChoice:
     task_id:str
     revision:int
     label:str
+    intent_request_id:str|None=None
 
 
 class CompanionHost(Host):
@@ -493,6 +494,13 @@ class CompanionHost(Host):
                 b=self._pending_c1_stop_binding(app,pending,verify=True)
                 if b is not None:
                     choices.append(NativeFirstStopChoice(app,"P",b.task_id,b.revision,"停止本次待判别指令"))
+            plan=app.ingress._intent_wait
+            if (plan is not None and plan.deadline>app.ingress._now()
+                    and app.ingress._intent_live(plan.original)):
+                target=plan.decision.envelope.target(plan.decision.alias)
+                if not any((x.task_id,x.revision)==(target.task_id,target.revision) for x in choices):
+                    choices.append(NativeFirstStopChoice(app,"P",target.task_id,target.revision,"取消等待中的电脑操作",
+                                                        plan.original.binding.request_id))
             ref=app.native_c_prior()
             observed=getattr(app,"_c_observed",None)
             if ref is not None and observed is not None and len(observed)>9 and observed[9] in ("scheduled","running","handoff","goal_paused"):
@@ -559,6 +567,7 @@ class CompanionHost(Host):
             # between the user's menu opening and clicking it. No other
             # route/revision/request may inherit that trusted choice.
             matched=next((x for x in current if x.application is choice.application
+                and x.intent_request_id==choice.intent_request_id
                 and (x.task_id,x.revision)==(choice.task_id,choice.revision)
                 and (x.route==choice.route or choice.route=="P" and x.route=="C")),None)
             if matched is None:return False
@@ -883,6 +892,10 @@ class CompanionHost(Host):
                     if not stop_ok:
                         stop_ok=any(self._pending_c1_stop_binding(first,p,verify=False) is not None
                                     for p in first.ingress._turns.values())
+                    if not stop_ok:
+                        plan=first.ingress._intent_wait
+                        stop_ok=(plan is not None and plan.deadline>first.ingress._now()
+                                 and plan.original.profile is self.assistant and plan.original.project==self.dsh_project)
                     if not stop_ok:
                         stop_ok=any(k.confirmed and k.deadline>time.monotonic_ns()
                                     and k.profile is self.assistant and k.project==self.dsh_project

@@ -14,8 +14,9 @@ class PendingC1StopTests(unittest.TestCase):
         self.owner=object()
         self.host._interaction_consent=N(_owner=self.owner,store=N(app=self.host.assistant))
         self.now=time.monotonic_ns()
-        self.ingress=N(host=self.host,_turns={},_kept_c={},_active_turn=None,
+        self.ingress=N(host=self.host,_turns={},_kept_c={},_intent_wait=None,_active_turn=None,
             _now=lambda:self.now,loop=N(call_soon_threadsafe=Mock()))
+        self.ingress._claim_lane=MethodType(HostFirstIngress._claim_lane,self.ingress)
         self.ingress.stop=MethodType(HostFirstIngress.stop,self.ingress)
         self.ingress._expire_queued=Mock()
         self.app=N(_closing=False,dsh=None,ingress=self.ingress,native_c_prior=lambda:None,
@@ -28,9 +29,9 @@ class PendingC1StopTests(unittest.TestCase):
         binding=N(task_id=name,revision=1,request_id=name,source=source,deadline_ns=self.now+1000000000)
         permit=N(capability=N(c_trial=trial),retired=False,route=route,selected_target=target)
         ticket=N(binding=binding,scope=N(screen="selected-display",input="selected-display",dsh_receiver=None,c_trial=trial),
-            input=N(source=source),profile=self.host.assistant,project=self.host.dsh_project,
+            input=N(source=source,intent_plan=None,retained_new=None),profile=self.host.assistant,project=self.host.dsh_project,
             selection=N(target=permit,allowed=allowed,targets=(target,)))
-        turn=N(ticket=ticket,accepted=False,veto=threading.Event(),target_veto=set(),accepted_alias=None,
+        turn=N(ticket=ticket,claim_pending=False,accepted=False,veto=threading.Event(),target_veto=set(),accepted_alias=None,
             target_tx=N(envelope=N(targets=(target,))))
         self.ingress._turns[name]=turn
         return turn
