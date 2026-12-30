@@ -156,6 +156,16 @@ class DirectCScheduler:
                         or not slot.fresh_current(h,result.lease.original_for_owner(),i)):
                     return reject("exact retained new goal observation unavailable","owner_input_unavailable")
             orphan_ready=False
+            if c3 and slot is None:
+                # A background exact old cleanup can still own the original
+                # command lane. Cloud decisions already succeeded; do not
+                # let a plain new/revision post ahead of release confirmation,
+                # even if a positive held report arrived mid-cleanup.
+                recovery=getattr(permit.runtime,"_c3_physical_recovery",None)
+                worker=getattr(recovery,"worker",None)
+                if worker is not None and not worker.done():
+                    if permit.runtime.metrics is not None:permit.runtime.metrics.count("native","c3OrphanReleasePending")
+                    return reject("old native cleanup still pending; no input","owner_input_unavailable")
             if c3 and d.relation=="new" and slot is None:
                 old=permit.runtime._c2_last_transfer
                 from .c3_orphan_release import orphan_new_decision

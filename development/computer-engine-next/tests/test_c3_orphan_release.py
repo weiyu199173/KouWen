@@ -104,3 +104,36 @@ class OrphanRecovery(fixture.PhysicalRecovery):
         self.assertEqual(len(self.physical()),1)
         self.assertEqual(len(self.cleanup),0)
         self.assertEqual(seed._c3_terminal_status,"unknown")
+
+    async def test_positive_held_mid_cleanup_cannot_overtake_release_worker(self):
+        seed=await self._stop_before_claim_seen()
+        self.fixture_voice_generation=2;self.desired=1
+        receive=self.s.receive;posted=asyncio.Event();acks=[]
+        async def hold_release(raw):
+            if not isinstance(raw,bytes):
+                m=json.loads(raw)
+                if m.get("type")=="computer.command.results":
+                    row=m["data"]["results"][0]
+                    cmd=next((c for c in self.commands if c["cmd_id"]==row["cmd_id"]),None)
+                    if cmd is not None and cmd["line"]=="release all":
+                        row["observed"]={"via":"hid-events","released":[]}
+                        acks.append(json.dumps(m));posted.set();return
+            return await receive(raw)
+        self.s.receive=hold_release
+        self.s.state.pop("held",None)
+        await self.frame("yellow",self.at+.15)
+        await self._new_no_prior(2,should_schedule=False)
+        await asyncio.wait_for(posted.wait(),2)
+        rt=self.s._direct_owner_runtime
+        self.assertFalse(rt._c3_physical_recovery.worker.done())
+        # A held-empty report on its own does not serialize the delayed
+        # actual cleanup ACK. The next model may decide but must not post.
+        await self.native_state();await self.frame("red",self.at+.15)
+        await self._new_no_prior(3,should_schedule=False)
+        self.assertFalse(self.physical())
+        self.assertFalse(rt._c3_physical_recovery.worker.done())
+        await receive(acks[0]);await self.frame("cyan",self.at+.15);await self.native_state()
+        self.assertTrue(await asyncio.wait_for(asyncio.shield(rt._c3_physical_recovery.worker),2))
+        fresh=await self._new_no_prior(4);await self.finish()
+        self.assertNotEqual(fresh["native_ref"]["native_task_id"],seed._native_id)
+        self.assertEqual(len(self.physical()),1)
