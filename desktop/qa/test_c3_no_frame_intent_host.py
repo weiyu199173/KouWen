@@ -189,6 +189,32 @@ class NoFrameHost(unittest.TestCase):
         self.assertEqual([v["text"] for v in self.writer.model_requests].count(goal),1)
         self.assertIsNone(self.app.ingress._intent_wait)
 
+    def test_invalid_unclaimed_fresh_plan_retains_same_selected_goal(self):
+        final="original sealed operation";goal="model selected retained operation"
+        self.writer.plans[final]=("C","new",goal)
+        self.writer.technical_c=True;self.writer.block_plan=True
+        self.native_send(final)
+        k=self.eventually(lambda:self.app.ingress._intent_wait)
+        self.assertEqual(k.goal,goal)
+        task_id=k.decision.envelope.request.task_id
+        # Native readiness is now positive in this fixture, but the next
+        # visual model returns A instead of the authorized C-only plan.
+        self.writer.technical_c=False;self.writer.block_plan=False
+        self.frame(1)
+        self.eventually(lambda:any(m["text"]==goal for m in self.writer.model_requests))
+        self.eventually(lambda:self.app.ingress._intent_wait is k and k.rejected_plans>=1)
+        self.assertIsNone(self.app.native_c_prior())
+        self.assertEqual([m["text"] for m in self.writer.model_requests].count(final),1)
+        # A later fresh observation can plan the same goal, not re-submit
+        # or classify the original request.
+        self.writer.plans[goal]=("C","new",goal)
+        self.eventually(lambda:self.app.ingress._now()>=k.next_probe_ns,timeout=4)
+        self.frame(2)
+        r=self.eventually(lambda:self.app.native_c_prior(),timeout=4)
+        self.assertEqual(r.task_id,task_id)
+        self.assertEqual([m["text"] for m in self.writer.model_requests].count(final),1)
+        self.assertIsNone(self.app.ingress._intent_wait)
+
     def test_late_exact_retired_old_visual_cannot_overwrite_new_model_choice(self):
         old="old command delayed receipt";new="new command exact decline"
         self.writer.plans[old]=("C","new","old selected goal")
