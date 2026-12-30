@@ -204,14 +204,24 @@ def core(s):
     s=once(s,'''        if self.cfg.c2_focus&&line.posts_input()&&!c2_key{''','''        if (self.cfg.c2_focus||self.cfg.c3_key_nav)&&line.posts_input()&&!c2_key{''')
     s=once(s,'''                if !c3_pointer&&!matches!(&line,Line::Release{..}){''','''                if !c3_pointer&&!c3_key_nav&&!matches!(&line,Line::Release{..}){''')
     s=once(s,'''        if c2_key{
-            if c.kouwen_document_focus.is_some()''','''        if c3_key_nav{
+            if c.kouwen_document_focus.is_some()''','''        let mut c3_scope_keyboard_armed=false;
+        if c3_key_nav{
             if self.cfg.hide_password_managers&&!self.b.capture.password_manager_windows_for(None).is_empty(){
                 return Err("C3 navigation unavailable with protected surfaces".into())
             }
-            if self.c3_window_keyboard_capable(){self.c3_arm_scope_keyboard(c,&line)?;}else{self.c3_arm_key_nav(c,&line)?;}
+            if self.c3_window_keyboard_capable(){
+                // Only the positively armed, reviewed desktop keyboard lane
+                // avoids the old unknown-bound-window => password fallback.
+                // An already-known protected field is still not eligible.
+                if self.secure_focus{return Err(privacy::SECURE_FIELD.into())}
+                self.c3_arm_scope_keyboard(c,&line)?;
+                c3_scope_keyboard_armed=true;
+            }else{self.c3_arm_key_nav(c,&line)?;}
         }
         if c2_key{
             if c.kouwen_document_focus.is_some()''')
+    s=once(s,'''        if !c2_key&&mapping.is_none()''','''        if !c2_key&&!c3_scope_keyboard_armed&&mapping.is_none()''')
+    s=once(s,'''        if !c2_key&&c.confirmed != Some(true)''','''        if !c2_key&&!c3_scope_keyboard_armed&&c.confirmed != Some(true)''')
     s=once(s,'''        let via = self.post(&c.cmd_id, &events, target)?;''','''        let via = self.post(&c.cmd_id, &events, target)?;
         let type_receipt=if c3_window_type{
             Some(self.b.input.take_owner_c3_window_type_receipt().filter(|r|r.matches_line(&line))

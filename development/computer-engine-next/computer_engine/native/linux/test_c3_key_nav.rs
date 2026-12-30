@@ -15,6 +15,7 @@ impl Capture for Screen{
  fn displays(&self)->Vec<DisplayInfo>{let mut d=self.inner.displays();if !self.single.get(){let mut second=d[0].clone();second.id=2;second.origin=[1280.,0.];d.push(second)}d}
  fn display_bounds(&self,id:u32)->Option<[f64;4]>{self.inner.display_bounds(id)}
  fn windows(&self)->Vec<WindowInfo>{self.inner.windows()}
+ fn password_manager_windows_for(&self,pid:Option<u32>)->Vec<[f64;4]>{self.inner.password_manager_windows_for(pid)}
  fn owner_geometry_supported(&self)->bool{true}
  fn owner_selected_display_witness(&self,id:u32)->Option<String>{(id==1).then(sig)}
  fn owner_command_clock(&self)->Option<NativeCommandClock>{Some(NativeCommandClock{clock_ref:clock(),mono_ns:self.clock.get()})}
@@ -142,6 +143,7 @@ impl F{
 #[test]fn actual_scope_type_and_return_receipts_without_any_focus_sample(){
  let mut f=F::new_window(true,true,true,true);assert!(f.proof().is_null());
  f.focus.set(false); // no app/OS focus proof needed, actual frame and scope only
+ *f.h.ax_fail.borrow_mut()=Some("AX fixture deliberately unavailable".into());
  let current=f.item("type fixture",None);let r=f.run(current.clone());assert_eq!(r["ok"],true,"{r:?}");
  assert_eq!(r["observed"]["kouwen_c3_window_type"],json!({"v":1,"char_count":7,"release_known":true}));
  f.deny(current); // consumed source frame cannot replay
@@ -150,5 +152,20 @@ impl F{
  f.capture();f.deny(f.item("press control+v",None));f.deny(f.item("hold cmd",None));
  f.deny(f.item(&format!("type {}","x".repeat(129)),None));
  f.return_receipt.set(false);let r=f.run(f.item("type fixture",None));assert_eq!(r["ok"],false);
+ assert!(f.h.ax_reads.borrow().is_empty());
  assert!(f.h.held.borrow().is_empty());
+}
+
+#[test]fn scope_keyboard_still_requires_reviewed_frame_and_no_known_protected_surfaces(){
+ let mut f=F::new_window(true,true,true,true);f.focus.set(false);
+ let mut fake=f.item("type fixture",None);fake["confirmed"]=json!(true);f.deny(fake);
+ f.h.password_managers.borrow_mut().push([0.,0.,100.,100.]);
+ let r=f.run(f.item("type fixture",None));assert_eq!(r["ok"],false);
+ assert!(f.h.posted.borrow().is_empty());
+ assert!(f.h.ax_reads.borrow().is_empty());
+ f.h.password_managers.borrow_mut().clear();
+ f.capture();let r=f.run(f.item("type fixture",None));assert_eq!(r["ok"],true,"{r:?}");
+ assert!(f.h.ax_reads.borrow().is_empty());
+ f.capture();f.clock.set(f.clock.get()+3_000_000_001);f.deny(f.item("press return",None));
+ f.capture();f.c.stop_owner().unwrap();f.deny(f.item("type fixture",None));
 }
