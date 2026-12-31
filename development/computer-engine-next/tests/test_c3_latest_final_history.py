@@ -21,7 +21,7 @@ class LatestHistory(fixture.SelectedGoal):
         h=reserve_message(tx.envelope,request_seq=1,clock_ref=h["clock_ref"],direct=g);self.assertTrue(valid_header(h))
         for field,value in (("c3_intent_generation",0),("c3_intent_generation",True),("c3_intent_generation",2**63),("c3_previous_context","x"*4097),("c3_previous_context","bad\x00text"),("target_signature","invalid")):
             bad=dict(h,direct_grant=dict(h["direct_grant"],**{field:value}));self.assertFalse(valid_header(bad))
- 
+
     async def test_confirmed_dialogue_reaches_same_original_provider(self):
         import json
         previous=json.dumps([{"用户":"synthetic prior question","叩问已确认回答":"synthetic confirmed answer"}],ensure_ascii=False)
