@@ -495,6 +495,10 @@ class DirectCScheduler:
         def observation_current(bound,frame,owner,nid):
             return current_identity(bound,frame,owner,nid) is not None
 
+        def scope_reject(label):
+            if c3 and permit.runtime.metrics is not None:permit.runtime.metrics.count("native",label)
+            return False
+
         def scope_current(bound,cmd,frame,owner,nid):
             try:
                 ident=current_identity(bound,frame,owner,nid)
@@ -502,9 +506,10 @@ class DirectCScheduler:
                 # newest frame mapping. The scope-only half-frame grace is
                 # never accepted by this input admission.
                 latest=f.latest_fresh(result.lease._age)
-                if (ident is None or latest is None or type(cmd) is not Command
-                        or not 0<=f.now_ns()-ident.captured_ns<=result.lease._age):
-                    return False
+                if ident is None:return scope_reject("c3GateScopeIdentityUnavailable")
+                if latest is None:return scope_reject("c3GateScopeLatestUnavailable")
+                if type(cmd) is not Command:return scope_reject("c3GateScopeCommandInvalid")
+                if not 0<=f.now_ns()-ident.captured_ns<=result.lease._age:return scope_reject("c3GateScopeSourceExpired")
                 if single_scroll:
                     from .verified_readback import native_clock_required
                     seed=context_holder["seed"];receipt=f.receipt_for(frame)
@@ -518,7 +523,7 @@ class DirectCScheduler:
                 # retain the original full-screen exact witness.
                 if c2:
                     seed=context_holder["seed"]
-                    if seed is None or not seed.c2_target_current(frame,cmd):return False
+                    if seed is None or not seed.c2_target_current(frame,cmd):return scope_reject("c3GateScopeTargetUnconfirmed")
                 elif single_scroll and result.lease.scroll_target_bound:
                     if ident!=i or not result.lease.scroll_target_current(frame,cmd):return False
                 elif f.exact_target_current(ident,latest) is not True:return False
@@ -535,11 +540,18 @@ class DirectCScheduler:
                         if type(w) is not int or type(h) is not int or w<1 or h<1:return False
                         ident.mapping.to_region(cmd.args["x"]+w-1,cmd.args["y"]+h-1)
                 elif cmd.verb in SINGLE_DISPLAY:
-                    # Native full-screen selection maps pointer commands to
-                    # the selected display. Unmapped key/open commands have
-                    # global focus: without a proved focus-on-display/native
-                    # target binding, admit only a real one-display topology.
-                    if set(o.displays)!={o.display}:return False
+                    # The selected C3 desktop-keyboard command already passed
+                    # the exact current native scope witness above. It accepts
+                    # an actually selected signed whole X11 root (which also
+                    # advertises its physical monitors), or the one physical
+                    # display plus reserved root metadata; native core still
+                    # checks full actual root scope and release. Do not apply
+                    # the obsolete single-display-list/focus veto twice.
+                    from .native_key_nav import C3_WINDOW_KEYBOARD_CAPABILITY,scope_keyboard_command
+                    desktop_key=(c3 and c2 and C3_WINDOW_KEYBOARD_CAPABILITY in o.capabilities
+                                 and scope_keyboard_command(cmd))
+                    if not desktop_key and set(o.displays)!={o.display}:
+                        return scope_reject("c3GateScopeTopologyDenied")
                     if cmd.verb=="open" and OPEN_CAPABILITY not in o.capabilities:return False
                 elif cmd.verb not in NONACTING:return False
                 return permit.execution_current() is True and mapping(nid)

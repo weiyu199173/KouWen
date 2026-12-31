@@ -236,18 +236,23 @@ class SessionSeed:
     def gate_scope(self, cmd, frame):
         """Per-instance original gate hook, never an answer or permission flag."""
         b,s=self._brain,self._owner
+        def decline(label):
+            if self.c3_pointer_profile():self._c2_count("native",label)
+            return False
         try:
             # Original release cleanup must not be trapped by a revoked lease.
             if b._releasing and cmd.verb=="release":return True
-            if not self._task_current() or s.frame_hold(frame) is not None:return False
+            if not self._task_current():return decline("c3GateScopeTaskUnavailable")
+            if s.frame_hold(frame) is not None:return decline("c3GateScopeFrameHeld")
             if self._first_active:
-                if (not self._offered or frame is not self._first_frame()
-                        or cmd.as_written!=self.command.as_written or cmd.verb!=self.command.verb
-                        or any(cmd.args.get(k)!=v for k,v in self.command.args.items())):return False
-            elif not self._checked_next(frame):return False
-            return (self.scope_current(self.binding,cmd,frame,s,self._native_id) is True
-                    and self._task_current())
-        except Exception:return False
+                if not self._offered:return decline("c3GateScopeFirstUnoffered")
+                if frame is not self._first_frame():return decline("c3GateScopeFirstFrameUnavailable")
+                if (cmd.as_written!=self.command.as_written or cmd.verb!=self.command.verb
+                        or any(cmd.args.get(k)!=v for k,v in self.command.args.items())):return decline("c3GateScopeFirstCommandMismatch")
+            elif not self._checked_next(frame):return decline("c3GateScopeContinuationUnavailable")
+            if self.scope_current(self.binding,cmd,frame,s,self._native_id) is not True:return decline("c3GateScopeNativeRejected")
+            return self._task_current() or decline("c3GateScopeTaskUnavailable")
+        except Exception:return decline("c3GateScopeException")
 
     def pending_effect(self):
         # The existing ledger is the authority; never plan again from an

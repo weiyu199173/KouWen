@@ -65,6 +65,10 @@ C2_NATIVE_COUNTS=INK_FALLBACK_COUNTS+("c2ClickIntent","c2ScrollIntent","c2TypeIn
     "c3KeyMetadataPending","c3KeyMetadataReady","c3KeyMetadataMiss","c3KeyGateAllowed","c3KeyGateScopeDenied","c3KeyGateUnknownFocus",
     "c3KeyGateUnseenLine","c3KeyGateSystemDenied","c3KeyGateProtectedOrRisk","c3KeyGateRepeated","c3KeyGateOtherDenied",
     "c3KeyDispatchDenied","c3KeyDispatchError","c3KeyDispatchFinished","c3KeyPrePostAdmitted","c3KeyPrePostRejected",
+    "c3GateScopeTopologyDenied","c3GateScopeIdentityUnavailable","c3GateScopeLatestUnavailable","c3GateScopeCommandInvalid",
+    "c3GateScopeSourceExpired","c3GateScopeTargetUnconfirmed","c3GateScopeTaskUnavailable","c3GateScopeFrameHeld",
+    "c3GateScopeFirstUnoffered","c3GateScopeFirstFrameUnavailable","c3GateScopeFirstCommandMismatch",
+    "c3GateScopeContinuationUnavailable","c3GateScopeNativeRejected","c3GateScopeException",
     "aInkMapped","aInkFallback","c3FirstMarkOffered","c3FirstMarkUnavailable","c3FirstTextMarkOffered","c3FirstTextMarkUnavailable","c3DocumentAfterClick","c3DocumentAfterClickAbsent")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")

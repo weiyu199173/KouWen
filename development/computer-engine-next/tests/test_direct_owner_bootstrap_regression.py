@@ -212,19 +212,20 @@ class ActualDirectC(DirectBootstrap):
         self.witness_signature=getattr(self,"fixture_witness_signature",None)
         if self.witness_signature is None and self._testMethodName=="test_actual_signed_display_never_admits_missing_or_wrong_target":
             self.witness_signature="f"*64
+        selected_display=getattr(self,"fixture_selected_display",1)
         async def frame(color,at,*,metadata=True):
             self.at=at;self.seq+=1;s=self.s
             await s.receive(HEADER.pack(1,at+.01,self.seq)+jpeg(color))
-            g=dict(v=1,native_session=s.id,seq=self.seq,display=1,scope_kind="screen",scope_ref="b"*64,
+            g=dict(v=1,native_session=s.id,seq=self.seq,display=selected_display,scope_kind="screen",scope_ref="b"*64,
                 source_ref="c"*64,source_kind="x11_sync",clock_ref=CLOCK,capture_epoch=1,layout_revision=1,
                 source_size=[320,180],frame_size=[320,180],region=[0.,0.,320.,180.],width_cap=1280,
                 captured_mono_ns=time.monotonic_ns()-100,buffer_observed_ns=None,buffer_seq=None,native_captured=at)
             if self.witness_signature is not None:
                 from hashlib import sha256
                 g["target_signature"]=self.witness_signature
-                g["source_ref"]=sha256(f"{s.id}:1:x11_sync:{self.witness_signature}".encode()).hexdigest()
+                g["source_ref"]=sha256(f"{s.id}:{selected_display}:x11_sync:{self.witness_signature}".encode()).hexdigest()
             meta=json.dumps(dict(type="media.frame.meta",id="fixture",session=s.id,ts=at+.02,
-                data=dict(seq=self.seq,width=320,height=180,display=1,scale=1.,captured=at,kouwen_geometry=g)))
+                data=dict(seq=self.seq,width=320,height=180,display=selected_display,scale=1.,captured=at,kouwen_geometry=g)))
             if metadata:await s.receive(meta)
             return meta
         self.frame=frame
@@ -290,7 +291,7 @@ class ActualDirectC(DirectBootstrap):
         from computer_engine.runtime.native_frame_factory import DISPLAY_WITNESS_CAPABILITY
         caps=[CAPABILITY]+([DISPLAY_WITNESS_CAPABILITY] if self.witness_signature is not None else [])
         await self.s.create({"modes":["dry-run","drive"],"mode":"drive","drive_consent":True,"platform":"linux",
-            "capture":"screen","capabilities":caps,"displays":[{"id":1,"x":0,"y":0,"width":320,"height":180}]})
+            "capture":"screen","capabilities":caps,"displays":getattr(self,"fixture_displays",[{"id":1,"x":0,"y":0,"width":320,"height":180}])})
         self.s.state={"held":[]}
         await frame("blue",self.at)
 
